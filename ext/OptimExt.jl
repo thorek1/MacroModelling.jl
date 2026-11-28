@@ -3,6 +3,9 @@ module OptimExt
 import MacroModelling: find_shocks_conditional_forecast, find_SS_solver_parameters!, Tolerances, ℳ, calculate_SS_solver_runtime_and_loglikelihood, solver_parameters, find_shocks_workspace, solve_nsss_wrapper
 import Optim
 
+# Optim 2 requires an ADTypes backend, Optim 1 takes a Symbol.
+forward_autodiff() = pkgversion(Optim) >= v"2" ? Optim.ADTypes.AutoForwardDiff() : :forward
+
 # Helper function for LBFGS optimization objective
 function minimize_distance_to_conditions(X::Vector{S}, p)::S where S
     Conditions, State_update, Shocks, Cond_var_idx, Free_shock_idx, State, Pruning, precision_factor = p
@@ -74,7 +77,7 @@ function find_shocks_conditional_forecast(::Val{:LBFGS},
                       zeros(length(free_shock_idx)), 
                       Optim.LBFGS(linesearch = Optim.LineSearches.BackTracking(order = 3)), 
                       options; 
-                      autodiff = :forward) 
+                      autodiff = forward_autodiff()) 
     
     matched = Optim.minimum(res) < 1e-12
     
@@ -85,7 +88,7 @@ function find_shocks_conditional_forecast(::Val{:LBFGS},
                           zeros(length(free_shock_idx)), 
                           Optim.LBFGS(), 
                           options; 
-                          autodiff = :forward) 
+                          autodiff = forward_autodiff()) 
         
         matched = Optim.minimum(res) < 1e-12
     end
