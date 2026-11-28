@@ -1,6 +1,7 @@
 ```@autodocs
 Modules = [
     MacroModelling,
+    Base.get_extension(MacroModelling, :EnzymeExt),
     Base.get_extension(MacroModelling, :ForwardDiffExt),
     Base.get_extension(MacroModelling, :MooncakeExt),
     Base.get_extension(MacroModelling, :OptimExt),
