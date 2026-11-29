@@ -4231,7 +4231,7 @@ get_statistics(RBC, RBC.parameter_values, correlation = [:c, :k])
 #   :correlation => [1.0 0.999812; 0.999812 1.0]
 ```
 """
-function get_statistics(𝓂::ℳ,
+Base.@noinline function get_statistics(𝓂::ℳ,
                         parameter_values::Vector{T};
                         parameters::Union{Vector{Symbol},Vector{String}} = 𝓂.constants.post_complete_parameters.parameters,
                         steady_state_function::SteadyStateFunctionType = missing, 
@@ -4251,6 +4251,8 @@ function get_statistics(𝓂::ℳ,
                         tol::Tolerances = Tolerances(),
                         caching::Bool = DEFAULT_CACHING,
                         use_workspaces::Bool = DEFAULT_USE_WORKSPACES) where T
+
+    @enzyme_inference_barrier(Dict{Symbol,AbstractArray{T}}, get_statistics, (𝓂, parameter_values), (parameters, steady_state_function, non_stochastic_steady_state, mean, standard_deviation, variance, covariance, correlation, autocorrelation, autocorrelation_periods, algorithm, quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, verbose, tol, caching, use_workspaces))
 
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces

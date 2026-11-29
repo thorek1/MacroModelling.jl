@@ -54,6 +54,15 @@ end
         @test isapprox(enzyme_gradient(irf_summary, parameters), ForwardDiff.gradient(irf_summary, parameters), rtol = 1e-6)
     end
 
+    @testset "get_statistics" begin
+        function statistics_summary(p)
+            statistics = get_statistics(FS2000, p, standard_deviation = :all, mean = :all, non_stochastic_steady_state = :all)
+            return sum(abs2, statistics[:standard_deviation]) + sum(statistics[:mean]) + sum(statistics[:non_stochastic_steady_state])
+        end
+
+        @test isapprox(enzyme_gradient(statistics_summary, parameters), ForwardDiff.gradient(statistics_summary, parameters), rtol = 1e-6)
+    end
+
     @testset "get_loglikelihood with shocks (filter free)" begin
         Random.seed!(1)
 

@@ -60,6 +60,7 @@ end
 EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_loglikelihood), args...; kwargs...) = nothing
 EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_solution), args...; kwargs...) = nothing
 EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_irf), args...; kwargs...) = nothing
+EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_statistics), args...; kwargs...) = nothing
 
 # ── Scalar-valued functions: get_loglikelihood ──
 
@@ -136,7 +137,8 @@ end
 
 const SolutionResult = Tuple{Vector{Float64}, Vector{AbstractMatrix{Float64}}, Bool}
 
-for (f, Result) in ((:get_solution, :SolutionResult), (:get_irf, :(Array{Float64,3})))
+for (f, Result) in ((:get_solution, :SolutionResult), (:get_irf, :(Array{Float64,3})),
+                       (:get_statistics, :(Dict{Symbol,AbstractArray{Float64}})))
     @eval begin
         function EnzymeRules.augmented_primal(config::EnzymeRules.RevConfigWidth{1},
                                               func::Const{typeof(MacroModelling.$f)},
