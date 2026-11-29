@@ -48,6 +48,12 @@ end
         @test isapprox(enzyme_gradient(solution_summary, parameters), ForwardDiff.gradient(solution_summary, parameters), rtol = 1e-6)
     end
 
+    @testset "get_irf" begin
+        irf_summary(p) = sum(abs2, get_irf(FS2000, p, periods = 10, levels = true))
+
+        @test isapprox(enzyme_gradient(irf_summary, parameters), ForwardDiff.gradient(irf_summary, parameters), rtol = 1e-6)
+    end
+
     @testset "get_loglikelihood with shocks (filter free)" begin
         Random.seed!(1)
 

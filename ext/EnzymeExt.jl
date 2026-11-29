@@ -59,6 +59,7 @@ end
 # the keyword arguments (algorithm, tolerances, ...) are never differentiated
 EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_loglikelihood), args...; kwargs...) = nothing
 EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_solution), args...; kwargs...) = nothing
+EnzymeRules.inactive_kwarg(::typeof(MacroModelling.get_irf), args...; kwargs...) = nothing
 
 # ── Scalar-valued functions: get_loglikelihood ──
 
@@ -115,7 +116,7 @@ for argument_types in LOGLIKELIHOOD_ARGUMENTS
     end
 end
 
-# ── Array-valued functions: get_solution (tuple of steady state and solution matrices) ──
+# ── Array-valued functions: get_solution (tuple of steady state and solution matrices), get_irf (3-d array) ──
 
 function array_augmented_primal(config, f, ::Type{Result}, arguments::Tuple, kwargs) where Result
     value, pullback = Base.invokelatest(rrule_with_kwargs, f, map(argument -> argument.val, arguments), values(kwargs), keys(kwargs))::Tuple{Result, Any}
@@ -135,7 +136,7 @@ end
 
 const SolutionResult = Tuple{Vector{Float64}, Vector{AbstractMatrix{Float64}}, Bool}
 
-for (f, Result) in ((:get_solution, :SolutionResult),)
+for (f, Result) in ((:get_solution, :SolutionResult), (:get_irf, :(Array{Float64,3})))
     @eval begin
         function EnzymeRules.augmented_primal(config::EnzymeRules.RevConfigWidth{1},
                                               func::Const{typeof(MacroModelling.$f)},

@@ -1617,7 +1617,7 @@ function irf_forward_simulate!(::Val{:third_order},
 end
 
 
-function get_irf(𝓂::ℳ,
+Base.@noinline function get_irf(𝓂::ℳ,
                     parameters::Vector{S};
                     steady_state_function::SteadyStateFunctionType = missing,
                     periods::Int = DEFAULT_PERIODS,
@@ -1634,6 +1634,8 @@ function get_irf(𝓂::ℳ,
                     lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
                     caching::Bool = DEFAULT_CACHING,
                     use_workspaces::Bool = DEFAULT_USE_WORKSPACES)::Array{S,3} where S <: Real
+
+    @enzyme_inference_barrier(Array{S,3}, get_irf, (𝓂, parameters), (steady_state_function, periods, algorithm, variables, shocks, negative_shock, initial_state, levels, verbose, tol, quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, caching, use_workspaces))
 
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
@@ -2492,7 +2494,7 @@ function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S
     end
 end
 
-function get_solution(𝓂::ℳ, 
+Base.@noinline function get_solution(𝓂::ℳ, 
                         parameters::Vector{S}; 
                         steady_state_function::SteadyStateFunctionType = missing,
                         algorithm::Symbol = DEFAULT_ALGORITHM, 
