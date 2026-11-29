@@ -2461,6 +2461,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
             ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
 
             info = false
+            Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
             if PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
                 Σᶻ₃, info = solve_pruned_third_order_covariance_structured(ŝ_to_ŝ₃, ê_to_ŝ₃, Γ₃, Eᴸᶻ,
                                         s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ, D₂ˢ, L₂ˢ, D₃ˢ, L₃ˢ,
@@ -2840,6 +2841,7 @@ function calculate_third_order_moments(parameters::Vector{T},
             ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
 
             info = false
+            Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
             if PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
                 Σᶻ₃, info = solve_pruned_third_order_covariance_structured(ŝ_to_ŝ₃, ê_to_ŝ₃, Γ₃, Eᴸᶻ,
                                         s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ, D₂ˢ, L₂ˢ, D₃ˢ, L₃ˢ,

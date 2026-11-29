@@ -125,7 +125,7 @@ function check_for_minmax(expr)
     postwalk(x -> 
                 x isa Expr ?
                     x.head == :call ? 
-                        x.args[1] ∈ [:max,:min] ?
+                        (x.args[1] ∈ [:max,:min])::Bool ?
                             begin
                                 push!(contains_minmax,true)
                                 x
@@ -265,7 +265,7 @@ function write_obc_violation_equations(𝓂)
                     x.head == :call ? 
                         length(x.args) == 3 ?
                             x.args[3] isa Expr ?
-                                x.args[3].args[1] ∈ [:Min, :min, :Max, :max] ?
+                                (x.args[3].args[1] ∈ [:Min, :min, :Max, :max])::Bool ?
                                     begin
                                         plchldr = Symbol(replace(string(x.args[2]), "₍₀₎" => ""))
 
@@ -280,7 +280,7 @@ function write_obc_violation_equations(𝓂)
                                         cond1 = Expr[]
                                         cond2 = Expr[]
 
-                                        maximisation = contains(string(plchldr), "⁺")
+                                        maximisation = contains(string(plchldr), "⁺")::Bool
                                         
                                         # if dyn_1
                                         #     if maximisation

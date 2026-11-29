@@ -1249,10 +1249,11 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
     Kg = Matrix{Tv}(undef, nz, n_obs)
     v = Vector{Tv}(undef, n_obs)
     Fv = Vector{Tv}(undef, n_obs)
-    if Tv === Float64
-        linear_cache = 𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false)
-        rhs_t = Matrix{Float64}(undef, n_obs, nz)
-    end
+    # Defined for every `Tv` (placeholders when not Float64) so the name is always bound.
+    linear_cache = (Tv === Float64 ?
+        𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false) :
+        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
+    rhs_t = Matrix{Float64}(undef, Tv === Float64 ? n_obs : 0, Tv === Float64 ? nz : 0)
 
     ll = zero(Tv)
     log2pi = log(2π)
@@ -1291,8 +1292,7 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
             linear_cache.A = F
             linear_cache.b = Fv
             solution = 𝒮.solve!(linear_cache)
-            successful = 𝒮.SciMLBase.successful_retcode(solution.retcode) ||
-                         solution.retcode == 𝒮.SciMLBase.ReturnCode.Default
+            successful = linear_solve_succeeded(solution)
             successful || return on_failure_loglikelihood
             logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
             signF > 0 && isfinite(logabsdetF) || return on_failure_loglikelihood
@@ -1511,7 +1511,8 @@ the noise term, `Q = C(\bar z)ΨC(\bar z)' + Q_state` with `vec(C) = c₀ + Λz`
 function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ0, nz, N,
                                       presample_periods, on_failure_loglikelihood,
                                       noise_state_indices)
-    n_obs, nT = size(Y)
+    nz = nz::Int
+    n_obs, nT = size(Y)::Tuple{Int, Int}
     # The rrule is a Float64 path. Allocate the tape once, then keep all
     # period-local algebra in reusable buffers. The previous implementation
     # formed `Λ * z`, `𝒜 * Pc * 𝒜'`, `Y[:, t] - ...`, and the Kalman updates as
@@ -1539,7 +1540,7 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
     Fi = zeros(n_obs, n_obs); K = zeros(nz, n_obs)
     Fseed = zeros(n_obs, n_obs)
     Fv = zeros(n_obs)
-    linear_cache = 𝒮.init(𝒮.LinearProblem(Fseed, Fv), 𝒮.FastLUFactorization(), verbose = false)
+    linear_cache = 𝒮.init(𝒮.LinearProblem(Fseed, Fv), 𝒮.FastLUFactorization(), verbose = false)::𝒮.LinearCache
     rhs_t = Matrix{Float64}(undef, n_obs, nz)
 
     for t in 1:nT
@@ -1573,8 +1574,7 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
         linear_cache.A = F
         linear_cache.b = Fv
         solution = 𝒮.solve!(linear_cache)
-        successful = 𝒮.SciMLBase.successful_retcode(solution.retcode) ||
-                     solution.retcode == 𝒮.SciMLBase.ReturnCode.Default
+        successful = linear_solve_succeeded(solution)
         successful || return on_failure_loglikelihood, nothing
         logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
         signF > 0 && isfinite(logabsdetF) || return on_failure_loglikelihood, nothing

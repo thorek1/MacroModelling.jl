@@ -421,7 +421,7 @@ function build_pruned_ivashchenko_kalman_system_from_constants(cons, 𝐒,
     # rows gives the generic Ivashchenko pass the same measurement covariance
     # interface as its unpruned system without adding a physical state block.
     @inbounds for (observation, row) in enumerate(observables_index)
-        row_position_local = findfirst(==(row), keep_rows)
+        row_position_local = findfirst(==(row), keep_rows)::Int
         measurement_row = measurement_rows[observation]
         for stage in 1:nStages
             source_row = (stage - 1) * nKeep + row_position_local
@@ -1400,10 +1400,11 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
     innovation_covariance = zeros(scalar_type, n_obs, n_obs)
     inverse_innovation_covariance = zeros(scalar_type, n_obs, n_obs)
     gain = zeros(scalar_type, n_state, n_obs)
-    if scalar_type === Float64
-        linear_cache = 𝒮.init(𝒮.LinearProblem(innovation_covariance, innovation_solve),
-                               𝒮.FastLUFactorization(), verbose = false)
-    end
+    # Defined for every `scalar_type` (placeholder when not Float64) so the name is always bound.
+    linear_cache = (scalar_type === Float64 ?
+        𝒮.init(𝒮.LinearProblem(innovation_covariance, innovation_solve),
+               𝒮.FastLUFactorization(), verbose = false) :
+        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
     ll = zero(scalar_type)
     log2pi = log(2π)
     @inbounds for t in 1:nT
@@ -1488,13 +1489,13 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
         end
 
         fast_lu = scalar_type === Float64 && m == n_obs
+        factor = nothing
         if fast_lu
             copyto!(innovation_solve, innovation)
             linear_cache.A = innovation_covariance
             linear_cache.b = innovation_solve
             solution = 𝒮.solve!(linear_cache)
-            successful = 𝒮.SciMLBase.successful_retcode(solution.retcode) ||
-                         solution.retcode == 𝒮.SciMLBase.ReturnCode.Default
+            successful = linear_solve_succeeded(solution)
             successful || return record ? (convert(scalar_type, on_failure_loglikelihood), nothing) :
                                           convert(scalar_type, on_failure_loglikelihood)
             logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
@@ -1520,7 +1521,7 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
         if fast_lu
             solve_linear_cache_lu_left!(linear_cache, inverse_view)
         else
-            ℒ.ldiv!(factor, inverse_view)
+            ℒ.ldiv!(factor::ℒ.LU, inverse_view)
         end
 
         if t > presample_periods
@@ -1528,7 +1529,7 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
                 ll -= (ℒ.dot(view(innovation, 1:m), linear_cache.u) + logabsdetF + m * log2pi) / 2
             else
                 copyto!(view(innovation_solve, 1:m), view(innovation, 1:m))
-                ℒ.ldiv!(factor, view(innovation_solve, 1:m))
+                ℒ.ldiv!(factor::ℒ.LU, view(innovation_solve, 1:m))
                 ll -= (ℒ.dot(view(innovation, 1:m), view(innovation_solve, 1:m)) + logabsdetF + m * log2pi) / 2
             end
             isfinite(primal(ll)) || return record ? (convert(scalar_type, on_failure_loglikelihood), nothing) :

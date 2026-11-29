@@ -24,7 +24,7 @@ function calculate_loglikelihood(::Val{:inversion},
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real,U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     ensure_inversion_buffers!(ws, T.nExo, T.nPast_not_future_and_mixed; third_order = false)
     ensure_inversion_estimation_buffers!(ws, T.nExo, length(observables_index))
 
@@ -192,7 +192,7 @@ function calculate_loglikelihood(::Val{:inversion},
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real,U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     # @timeit_debug timer "Pruned 2nd - Inversion filter" begin
     # @timeit_debug timer "Preallocation" begin
 
@@ -306,7 +306,7 @@ function calculate_loglikelihood(::Val{:inversion},
         x_warmup, _, matched = solve_pruned_second_order_joint_warmup_shocks_with_jacobian(
             state₁,
             state₂,
-            view(data_in_deviations, :, 1),
+            Vector{R}(view(data_in_deviations, :, 1)),
             𝐒¹⁻,
             𝐒¹⁻ᵛ,
             𝐒¹ᵉ,
@@ -522,7 +522,7 @@ function calculate_loglikelihood(::Val{:inversion},
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     # @timeit_debug timer "2nd - Inversion filter" begin
     # @timeit_debug timer "Preallocation" begin
 
@@ -612,7 +612,7 @@ function calculate_loglikelihood(::Val{:inversion},
     if use_joint_warmup
         x_warmup, _, matched = solve_second_order_joint_warmup_shocks_with_jacobian(
             state,
-            view(data_in_deviations, :, 1),
+            Vector{R}(view(data_in_deviations, :, 1)),
             𝐒¹⁻ᵛ,
             𝐒¹ᵉ,
             𝐒²⁻ᵛ,
@@ -814,7 +814,7 @@ function calculate_loglikelihood(::Val{:inversion},
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     # @timeit_debug timer "Inversion filter" begin
 
     # Ensure workspaces are properly sized
@@ -944,7 +944,7 @@ function calculate_loglikelihood(::Val{:inversion},
     if use_joint_warmup
         x_warmup, _, matched = solve_third_order_joint_warmup_shocks_with_jacobian(
             state¹⁻,
-            view(data_in_deviations, :, 1),
+            Vector{R}(view(data_in_deviations, :, 1)),
             𝐒¹⁻ᵛ,
             𝐒¹ᵉ,
             𝐒²⁻ᵛ,
@@ -1172,7 +1172,7 @@ function calculate_loglikelihood(::Val{:inversion},
             # Shock rescue is optional (opts.rescue_shocks, default off).
             x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                 kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                J, 𝟒𝟗, 𝟒𝟗²ᵉ, 𝟒𝟗³ᵉ, shock_independent;
+                J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent;
                 verbose = opts.verbose) : (x, false)
             if !matched
                 if opts.verbose println("Inversion filter failed at step $i") end
@@ -1343,7 +1343,7 @@ function calculate_loglikelihood(::Val{:inversion},
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real,U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     # @timeit_debug timer "3rd - Inversion filter" begin
     # @timeit_debug timer "Preallocation" begin
 
@@ -1444,7 +1444,7 @@ function calculate_loglikelihood(::Val{:inversion},
     if use_joint_warmup
         x_warmup, _, matched = solve_third_order_joint_warmup_shocks_with_jacobian(
             state,
-            view(data_in_deviations, :, 1),
+            Vector{R}(view(data_in_deviations, :, 1)),
             𝐒¹⁻ᵛ,
             𝐒¹ᵉ,
             𝐒²⁻ᵛ,
@@ -1615,7 +1615,7 @@ function calculate_loglikelihood(::Val{:inversion},
             # Shock rescue is optional (opts.rescue_shocks, default off).
             x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                 kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                J, 𝟒𝟗, 𝟒𝟗²ᵉ, 𝟒𝟗³ᵉ, shock_independent;
+                J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent;
                 verbose = opts.verbose) : (x, false)
             if !matched
                 if opts.verbose println("Inversion filter failed at step $i") end
@@ -2090,6 +2090,8 @@ end
 
         init_guess *= 0
 
+        # Bind the per-period views for every path so later uses are always defined.
+        𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v = 𝐒ⁱ, 𝐒ⁱ²ᵉ, shock_independent
         if has_missing
             idx = obs_idx_per_t[i]
             m = length(idx)
@@ -2152,11 +2154,11 @@ end
                     if has_missing
                         # Shock rescue is optional (opts.rescue_shocks, default off).
                         x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                            kron_buffer, kron_buffer2, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, si_v) : (x, false)
+                            kron_buffer, kron_buffer2, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v) : (x, false)
                     else
                         # Shock rescue is optional (opts.rescue_shocks, default off).
                         x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                            kron_buffer, kron_buffer2, J, 𝟒𝟗, 𝟒𝟗²ᵉ, shock_independent) : (x, false)
+                            kron_buffer, kron_buffer2, J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, shock_independent) : (x, false)
                     end
                     if !matched
                         @error "Inversion filter failed at step $i"
@@ -2425,6 +2427,8 @@ end
 
         init_guess *= 0
 
+        # Bind the per-period views for every path so later uses are always defined.
+        𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v = 𝐒ⁱ, 𝐒ⁱ²ᵉ, shock_independent
         if has_missing
             idx = obs_idx_per_t[i]
             m = length(idx)
@@ -2489,11 +2493,11 @@ end
                     if has_missing
                         # Shock rescue is optional (opts.rescue_shocks, default off).
                         x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                            kron_buffer, kron_buffer2, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, si_v) : (x, false)
+                            kron_buffer, kron_buffer2, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v) : (x, false)
                     else
                         # Shock rescue is optional (opts.rescue_shocks, default off).
                         x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                            kron_buffer, kron_buffer2, J, 𝟒𝟗, 𝟒𝟗²ᵉ, shock_independent) : (x, false)
+                            kron_buffer, kron_buffer2, J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, shock_independent) : (x, false)
                     end
                     if !matched
                         @error "Inversion filter failed at step $i"
@@ -2845,6 +2849,8 @@ end
 
         fill!(init_guess, 0.0)
 
+        # Bind the per-period views for every path so later uses are always defined.
+        𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v = 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent
         if has_missing
             idx = obs_idx_per_t[i]
             m = length(idx)
@@ -2946,12 +2952,12 @@ end
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                     kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                    J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, 𝟒𝟗³ᵉ_v, si_v) : (x, false)
+                    J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v) : (x, false)
             else
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                     kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                    J, 𝟒𝟗, 𝟒𝟗²ᵉ, 𝟒𝟗³ᵉ, shock_independent) : (x, false)
+                    J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent) : (x, false)
             end
             if !matched
                 @error "Inversion filter failed at step $i"
@@ -3324,6 +3330,8 @@ end
         #                         )
         #                         println(x²)
 
+        # Bind the per-period views for every path so later uses are always defined.
+        𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v = 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent
         if has_missing
             idx = obs_idx_per_t[i]
             m = length(idx)
@@ -3426,12 +3434,12 @@ end
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                     kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                    J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, 𝟒𝟗³ᵉ_v, si_v) : (x, false)
+                    J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v) : (x, false)
             else
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 x, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
                     kron_buffer, kron_buffer², kron_buffer2, kron_buffer3, kron_buffer4,
-                    J, 𝟒𝟗, 𝟒𝟗²ᵉ, 𝟒𝟗³ᵉ, shock_independent) : (x, false)
+                    J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, 𝐒ⁱ³ᵉ, shock_independent) : (x, false)
             end
             if !matched
                 @error "Inversion filter failed at step $i"
@@ -4389,7 +4397,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:first_or
                                                     opts::CalculationOptions = merge_calculation_options(),
                                                     filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
     T = constants.post_model_macro
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
 
     n_exo = T.nExo
     n_past = T.nPast_not_future_and_mixed
@@ -4544,7 +4552,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_s
     n_cond = length(cond_var_idx)
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     ensure_inversion_buffers!(ws, n_exo, n_past; third_order = false)
     ensure_inversion_estimation_buffers!(ws, n_exo, n_cond)
 
@@ -4603,7 +4611,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_s
         x_warmup, _, matched = solve_pruned_second_order_joint_warmup_shocks_with_jacobian(
             state₁,
             state₂,
-            view(data_in_deviations, idx0, 1),
+            Vector{R}(view(data_in_deviations, idx0, 1)),
             𝐒¹⁻[idx0, :],
             𝐒¹⁻ᵛ[idx0, :],
             𝐒¹ᵉ[idx0, :],
@@ -4744,7 +4752,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:second_o
     n_cond = length(cond_var_idx)
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     ensure_inversion_buffers!(ws, n_exo, n_past; third_order = false)
     ensure_inversion_estimation_buffers!(ws, n_exo, n_cond)
 
@@ -4796,7 +4804,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:second_o
         idx0 = obs_idx_per_t[1]
         x_warmup, _, matched = solve_second_order_joint_warmup_shocks_with_jacobian(
             st,
-            view(data_in_deviations, idx0, 1),
+            Vector{R}(view(data_in_deviations, idx0, 1)),
             𝐒¹⁻ᵛ[idx0, :],
             𝐒¹ᵉ[idx0, :],
             𝐒²⁻ᵛ[idx0, :],
@@ -4926,7 +4934,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_t
     n_cond = length(cond_var_idx)
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     ensure_inversion_buffers!(ws, n_exo, n_past; third_order = true)
     ensure_inversion_estimation_buffers!(ws, n_exo, n_cond; third_order = true)
 
@@ -5017,7 +5025,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_t
         idx0 = obs_idx_per_t[1]
         x_warmup, _, matched = solve_third_order_joint_warmup_shocks_with_jacobian(
             st1,
-            view(data_in_deviations, idx0, 1),
+            Vector{R}(view(data_in_deviations, idx0, 1)),
             𝐒¹⁻ᵛ[idx0,:],
             𝐒¹ᵉ[idx0,:],
             𝐒²⁻ᵛ[idx0,:],
@@ -5213,7 +5221,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:third_or
     n_cond = length(cond_var_idx)
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
-    ws = R === Float64 ? workspaces.inversion : Inversion_workspace(R)
+    ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
     ensure_inversion_buffers!(ws, n_exo, n_past; third_order = true)
     ensure_inversion_estimation_buffers!(ws, n_exo, n_cond; third_order = true)
 
@@ -5290,7 +5298,7 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:third_or
         idx0 = obs_idx_per_t[1]
         x_warmup, _, matched = solve_third_order_joint_warmup_shocks_with_jacobian(
             st,
-            view(data_in_deviations, idx0, 1),
+            Vector{R}(view(data_in_deviations, idx0, 1)),
             𝐒¹⁻ᵛ[idx0,:],
             𝐒¹ᵉ[idx0,:],
             𝐒²⁻ᵛ[idx0,:],

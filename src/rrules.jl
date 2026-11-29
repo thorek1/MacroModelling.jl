@@ -184,7 +184,7 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
-        if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+        if linear_solve_failed(sol)
             return x, false
         end
         copyto!(Δx, sol.u)
@@ -276,7 +276,7 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
-        if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+        if linear_solve_failed(sol)
             return x, false
         end
         copyto!(Δx, sol.u)
@@ -552,7 +552,7 @@ function rrule(::typeof(get_NSSS_and_parameters),
             qme_ws.nsss_sparse_lu_buffer.b = qme_ws.nsss_sparse_rhs
             sparse_sol = 𝒮.solve!(qme_ws.nsss_sparse_lu_buffer)
 
-            if sparse_sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sparse_sol.retcode)
+            if linear_solve_failed(sparse_sol)
                 return (SS_and_pars, (10.0, iters)), x -> (NoTangent(), NoTangent(), NoTangent(), NoTangent())
             end
 
@@ -823,7 +823,7 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
     ensure_sss_tmp_lu_buffer!(𝓂.workspaces.second_order, tmp, rhs)
     tmp_sol = 𝒮.solve!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
 
-    if tmp_sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(tmp_sol.retcode)
+    if linear_solve_failed(tmp_sol)
         common = (false,
                   all_SS,
                   SS_and_pars,
@@ -3953,6 +3953,7 @@ function rrule(::typeof(calculate_third_order_moments),
         struct_pb_iter = nothing
         lyap_pb_iter = nothing
         info = false
+        Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
         if T === Float64 && PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
             Σᶻ₃, info, struct_pb_iter = solve_pruned_third_order_covariance_structured_with_pullback(
                                     ŝ_to_ŝ₃, ê_to_ŝ₃, Γ₃, Eᴸᶻ, s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ,
@@ -6152,6 +6153,7 @@ function rrule(::typeof(calculate_second_order_solution),
     # State-block Schur path (see second_order_schur.jl) for the forward solve
     # and the adjoint solve in the pullback. It never forms B.
     schur_used_2nd = false
+    𝐒₂ = zeros(S, 0, 0)   # placeholder, always overwritten by one of the branches below
     Ā_schur = zeros(0, 0)
     s_schur = zeros(0, 0)
     Z_schur = zeros(0, 0)
@@ -8238,6 +8240,7 @@ function rrule(::typeof(calculate_third_order_solution),
     # State-block Schur path (third_order_schur.jl) for the forward and the
     # adjoint solve; otherwise the generic solver.
     schur_used_3rd = false
+    𝐒₃ = zeros(S, 0, 0)   # placeholder, always overwritten by one of the branches below
     Ā_schur3 = zeros(0, 0)
     s_schur3 = zeros(0, 0)
     Z_schur3 = zeros(0, 0)
@@ -9984,7 +9987,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Limited-budget restarts (mirrors the primal inversion filter).
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                    kron_buffer, kron_buffer2, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, si_v;
+                    kron_buffer, kron_buffer2, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v;
                     verbose = opts.verbose) : (x, false)
                 if !matched
                     if opts.verbose println("Inversion filter rrule (pruned 2nd, missing) failed at step $t") end
@@ -12671,7 +12674,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Limited-budget restarts (mirrors the primal inversion filter).
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                    kron_buffer, kron_buffer2, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, si_v;
+                    kron_buffer, kron_buffer2, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, si_v;
                     verbose = opts.verbose) : (x, false)
                 if !matched
                     if opts.verbose println("Inversion filter rrule (2nd, missing) failed at step $t") end
@@ -13214,7 +13217,7 @@ function rrule(::typeof(calculate_loglikelihood),
             # Limited-budget restarts (mirrors the primal inversion filter).
             # Shock rescue is optional (opts.rescue_shocks, default off).
             xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                kronxx[i], kron_buffer2, J, 𝟒𝟗, 𝟒𝟗²ᵉ, shock_independent;
+                kronxx[i], kron_buffer2, J, 𝐒ⁱ, 𝐒ⁱ²ᵉ, shock_independent;
                 verbose = opts.verbose) : (x[i], false)
             if !matched
                 if opts.verbose println("Inversion filter failed at step $i") end
@@ -13925,7 +13928,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Limited-budget restarts (mirrors the primal inversion filter).
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                    kb1, kb2, kb3, kb4, kb5, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, 𝟒𝟗³ᵉ_v, si_v;
+                    kb1, kb2, kb3, kb4, kb5, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v;
                     verbose = opts.verbose) : (x, false)
                 if !matched
                     if opts.verbose println("Inversion filter rrule (pruned 3rd, missing) failed at step $t") end
@@ -14791,7 +14794,7 @@ function rrule(::typeof(calculate_loglikelihood),
             # Limited-budget restarts (mirrors the primal inversion filter).
             # Shock rescue is optional (opts.rescue_shocks, default off).
             xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                kronxx[i], kronxxx[i], kron_buffer2, kron_buffer3, kron_buffer4, J, 𝟒𝟗, 𝟒𝟗²ᵉ[i], 𝟒𝟗³ᵉ, shock_independent;
+                kronxx[i], kronxxx[i], kron_buffer2, kron_buffer3, kron_buffer4, J, 𝐒ⁱ, 𝐒ⁱ²ᵉ[i], 𝐒ⁱ³ᵉ, shock_independent;
                 verbose = opts.verbose) : (x[i], false)
             if !matched
                 if opts.verbose println("Inversion filter failed at step $i") end
@@ -15581,7 +15584,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Limited-budget restarts (mirrors the primal inversion filter).
                 # Shock rescue is optional (opts.rescue_shocks, default off).
                 xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                    kb1, kb2, kb3, kb4, kb5, J, 𝟒𝟗_v, 𝟒𝟗²ᵉ_v, 𝟒𝟗³ᵉ_v, si_v;
+                    kb1, kb2, kb3, kb4, kb5, J, 𝐒ⁱ_v, 𝐒ⁱ²ᵉ_v, 𝐒ⁱ³ᵉ_v, si_v;
                     verbose = opts.verbose) : (x, false)
                 if !matched
                     if opts.verbose println("Inversion filter rrule (3rd, missing) failed at step $t") end
@@ -17099,7 +17102,7 @@ function rrule(::typeof(calculate_loglikelihood),
             # Limited-budget restarts (mirrors the primal inversion filter).
             # Shock rescue is optional (opts.rescue_shocks, default off).
             xr, matched = opts.rescue_shocks ? find_shocks_with_restarts(Val(:LagrangeNewton),
-                kronxx[i], kronxxx[i], kron_buffer2, kron_buffer3, kron_buffer4, J, 𝟒𝟗, 𝟒𝟗²ᵉ[i], 𝟒𝟗³ᵉ, shock_independent;
+                kronxx[i], kronxxx[i], kron_buffer2, kron_buffer3, kron_buffer4, J, 𝐒ⁱ, 𝐒ⁱ²ᵉ[i], 𝐒ⁱ³ᵉ, shock_independent;
                 verbose = opts.verbose) : (x[i], false)
             if !matched
                 if opts.verbose println("Inversion filter failed at step $i") end
@@ -18334,7 +18337,7 @@ function rrule(::typeof(get_statistics),
         ret[:non_stochastic_steady_state] = solved ? SS[SS_var_idx] : fill(Inf * sum(abs2,parameter_values), isnothing(SS_var_idx) ? 0 : length(SS_var_idx))
     end
     if !(mean == Symbol[])
-        if run_algorithm ∉ [:pruned_second_order,:pruned_third_order]
+        if (run_algorithm ∉ [:pruned_second_order,:pruned_third_order])::Bool
             ret[:mean] = solved ? SS[mean_var_idx] : fill(Inf * sum(abs2,parameter_values), isnothing(mean_var_idx) ? 0 : length(mean_var_idx))
         else
             ret[:mean] = solved ? state_μ[mean_var_idx] : fill(Inf * sum(abs2,parameter_values), isnothing(mean_var_idx) ? 0 : length(mean_var_idx))

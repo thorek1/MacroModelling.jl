@@ -179,6 +179,16 @@ function solve_linear_cache_lu_right!(cache::𝒮.LinearCache,
     return solve_lu_right!(cache.A, B, cacheval.workspace, cacheval.factors, rhs_t)
 end
 
+# Return-code checks for `LinearSolve.solve!` results.  The solution type is not
+# inferred concretely for the cached solvers, so these keep the `retcode`
+# comparisons type-stable (and free of `missing` in boolean position).
+function linear_solve_succeeded(sol)::Bool
+    retcode = sol.retcode
+    return (𝒮.SciMLBase.successful_retcode(retcode) || (retcode == 𝒮.SciMLBase.ReturnCode.Default))::Bool
+end
+
+linear_solve_failed(sol)::Bool = !linear_solve_succeeded(sol)
+
 # ─── Generalized Schur factorization ──────────────────────────────────────────
 
 # Returns NamedTuple{(:S,:T,:Z)} for the decomposition (or dummy values on failure).

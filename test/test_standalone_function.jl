@@ -8,6 +8,10 @@ import LinearAlgebra as ℒ
 using FiniteDifferences
 using Zygote
 import Optim, LineSearches
+import ADTypes
+
+# Optim 2 requires an ADTypes backend, Optim 1 takes a Symbol.
+const optim_forward_autodiff = pkgversion(Optim) >= v"2" ? ADTypes.AutoForwardDiff() : :forward
 import DifferentiationInterface
 
 Random.seed!(3)
@@ -373,21 +377,21 @@ end
     # Method of moments: with varying steady states and derivatives of steady state numerical solved_vars
     sol = Optim.optimize(x -> sum(abs2, get_statistics(RBC_CME, x, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]])[:standard_deviation] - [.21]),
     [0], [1], [.16], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]])[:standard_deviation] ,[.21], atol = 1e-6)
 
     # pruned second order
     sol = Optim.optimize(x -> sum(abs2, get_statistics(RBC_CME, x, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_second_order)[:standard_deviation] - [.21]),
     [0], [1], [.16], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_second_order)[:standard_deviation] ,[.21], atol = 1e-6)
 
     # pruned third order
     sol = Optim.optimize(x -> sum(abs2, get_statistics(RBC_CME, x, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_third_order)[:standard_deviation] - [.21]),
     [0], [1], [.16], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = [RBC_CME.constants.post_complete_parameters.parameters[1]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_third_order)[:standard_deviation] ,[.21], atol = 1e-6)
 
@@ -400,7 +404,7 @@ end
     # store_trace = true,
     # extended_trace = true)
     ;
-    autodiff = :forward)
+    autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[[6,1]], standard_deviation = RBC_CME.constants.post_model_macro.var[[2,5]])[:standard_deviation], [.0008,.21], atol=1e-6)
 
@@ -412,7 +416,7 @@ end
     # store_trace = true,
     # extended_trace = true)
     ;
-    autodiff = :forward)
+    autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[[6,1]], standard_deviation = RBC_CME.constants.post_model_macro.var[[2,5]], algorithm = :pruned_second_order)[:standard_deviation], [.0008,.21], atol=1e-6)
 
@@ -424,7 +428,7 @@ end
     # store_trace = true,
     # extended_trace = true)
     ;
-    autodiff = :forward)
+    autodiff = optim_forward_autodiff)
 
     @test isapprox(get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[[6,1]], standard_deviation = RBC_CME.constants.post_model_macro.var[[2,5]], algorithm = :pruned_third_order)[:standard_deviation], [.0008,.21], atol=1e-6)
 
@@ -440,7 +444,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim(x),
     [0,0.95], [1,1], [.16, .999], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:2], non_stochastic_steady_state = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]])
     @test isapprox([out[:non_stochastic_steady_state],out[:standard_deviation]],[[1.45],[.2]],atol = 1e-6)
@@ -453,7 +457,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim_2nd(x),
     [0,0.95], [1,1], [.16, .999], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:2], mean = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_second_order)
 
@@ -467,7 +471,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim_3rd(x),
     [0,0.95], [1,1], [.16, .999], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:2], mean = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_third_order)
 
@@ -483,7 +487,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim2(x),
     [0,0.95,0], [1,1,1], [.16, .999,.022], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:3], non_stochastic_steady_state = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]])
 
@@ -499,7 +503,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim2_2nd(x),
     [0,0.95,0], [1,1,1], [.16, .999,.022], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:3], mean = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_second_order)
 
@@ -514,7 +518,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim2_3rd(x),
     [0,0.95,0], [1,1,1], [.16, .999,.022], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:3], mean = [RBC_CME.constants.post_model_macro.var[6]], standard_deviation = [RBC_CME.constants.post_model_macro.var[5]], algorithm = :pruned_third_order)
 
@@ -531,7 +535,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim3(x),
     [0,0.95,0,0], [1,1,1,2], [.16, .999,.022,1], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:4], non_stochastic_steady_state = RBC_CME.constants.post_model_macro.var[[4,6]], standard_deviation = RBC_CME.constants.post_model_macro.var[4:5], autocorrelation = RBC_CME.constants.post_model_macro.var[[3,5]], autocorrelation_periods = 1:1)
 
@@ -548,7 +552,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim3_2nd(x),
     [0,0.95,0,0], [1,1,1,2], [.16, .999,.022,1], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:4], mean = RBC_CME.constants.post_model_macro.var[[4,6]], standard_deviation = RBC_CME.constants.post_model_macro.var[4:5], autocorrelation = RBC_CME.constants.post_model_macro.var[[3,5]], autocorrelation_periods = 1:1, algorithm = :pruned_second_order)
 
@@ -564,7 +568,7 @@ end
 
     sol = Optim.optimize(x -> get_variances_optim3_3rd(x),
     [0,0.95,0,0], [1,1,1,2], [.16, .999,.022,1], 
-    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = :forward)
+    Optim.Fminbox(Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3))); autodiff = optim_forward_autodiff)
 
     out = get_statistics(RBC_CME, sol.minimizer, parameters = RBC_CME.constants.post_complete_parameters.parameters[1:4], mean = RBC_CME.constants.post_model_macro.var[[4,6]], standard_deviation = RBC_CME.constants.post_model_macro.var[4:5], autocorrelation = RBC_CME.constants.post_model_macro.var[[3,5]], autocorrelation_periods = 1:1, algorithm = :pruned_third_order)
 
