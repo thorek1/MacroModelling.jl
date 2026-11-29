@@ -6,7 +6,7 @@
 
 using Documenter
 using MacroModelling
-import ForwardDiff, Mooncake, Optim, StatsPlots, Turing
+import Enzyme, ForwardDiff, Mooncake, Optim, StatsPlots, Turing
 using DocumenterCitations
 
 bib = CitationBibliography(

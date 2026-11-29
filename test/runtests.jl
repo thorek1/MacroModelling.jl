@@ -71,6 +71,7 @@ elseif test_set == "gradient_checks"
     include("test_inversion_filter_likelihood.jl")
     include("test_filter_free_gradients.jl")
     include("test_initial_state.jl")
+    include("test_enzyme.jl")
 elseif test_set == "update_equations"
     include("test_update_equations.jl")
 elseif test_set == "jet_hot_paths"

@@ -1617,7 +1617,7 @@ function irf_forward_simulate!(::Val{:third_order},
 end
 
 
-function get_irf(𝓂::ℳ,
+Base.@noinline function get_irf(𝓂::ℳ,
                     parameters::Vector{S};
                     steady_state_function::SteadyStateFunctionType = missing,
                     periods::Int = DEFAULT_PERIODS,
@@ -1634,6 +1634,8 @@ function get_irf(𝓂::ℳ,
                     lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
                     caching::Bool = DEFAULT_CACHING,
                     use_workspaces::Bool = DEFAULT_USE_WORKSPACES)::Array{S,3} where S <: Real
+
+    @enzyme_inference_barrier(Array{S,3}, get_irf, (𝓂, parameters), (steady_state_function, periods, algorithm, variables, shocks, negative_shock, initial_state, levels, verbose, tol, quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, caching, use_workspaces), parameters)
 
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
@@ -2492,7 +2494,7 @@ function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S
     end
 end
 
-function get_solution(𝓂::ℳ, 
+Base.@noinline function get_solution(𝓂::ℳ, 
                         parameters::Vector{S}; 
                         steady_state_function::SteadyStateFunctionType = missing,
                         algorithm::Symbol = DEFAULT_ALGORITHM, 
@@ -2502,6 +2504,8 @@ function get_solution(𝓂::ℳ,
                         sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
                         caching::Bool = DEFAULT_CACHING,
                         use_workspaces::Bool = DEFAULT_USE_WORKSPACES)::Tuple{Vector{S}, Vector{AbstractMatrix{S}}, Bool} where S <: Real
+
+    @enzyme_inference_barrier(Tuple{Vector{S}, Vector{AbstractMatrix{S}}, Bool}, get_solution, (𝓂, parameters), (steady_state_function, algorithm, verbose, tol, quadratic_matrix_equation_algorithm, sylvester_algorithm, caching, use_workspaces), parameters)
 
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
@@ -4227,7 +4231,7 @@ get_statistics(RBC, RBC.parameter_values, correlation = [:c, :k])
 #   :correlation => [1.0 0.999812; 0.999812 1.0]
 ```
 """
-function get_statistics(𝓂::ℳ,
+Base.@noinline function get_statistics(𝓂::ℳ,
                         parameter_values::Vector{T};
                         parameters::Union{Vector{Symbol},Vector{String}} = 𝓂.constants.post_complete_parameters.parameters,
                         steady_state_function::SteadyStateFunctionType = missing, 
@@ -4247,6 +4251,8 @@ function get_statistics(𝓂::ℳ,
                         tol::Tolerances = Tolerances(),
                         caching::Bool = DEFAULT_CACHING,
                         use_workspaces::Bool = DEFAULT_USE_WORKSPACES) where T
+
+    @enzyme_inference_barrier(Dict{Symbol,AbstractArray{T}}, get_statistics, (𝓂, parameter_values), (parameters, steady_state_function, non_stochastic_steady_state, mean, standard_deviation, variance, covariance, correlation, autocorrelation, autocorrelation_periods, algorithm, quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, verbose, tol, caching, use_workspaces), parameter_values)
 
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
@@ -4682,6 +4688,7 @@ function get_loglikelihood(𝓂::ℳ,
     # Convenience method: no `initial_state` argument; uses the internal default.
     # To override the initial state (and get AD tangents through it), call the
     # positional method `get_loglikelihood(𝓂, data, p, initial_state; ...)`.
+    @enzyme_inference_barrier(S, get_loglikelihood, (𝓂, data, parameter_values, default_initial_state()), (steady_state_function, algorithm, filter, on_failure_loglikelihood, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure, n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks, caching, use_workspaces), parameter_values)
     return get_loglikelihood(𝓂, data, parameter_values, default_initial_state();
                              steady_state_function = steady_state_function,
                              algorithm = algorithm,
@@ -5101,6 +5108,7 @@ function get_loglikelihood(𝓂::ℳ,
     # Convenience method: no `initial_state` argument; uses the internal default.
     # To override the initial state (and get AD tangents through it), call the
     # positional method `get_loglikelihood(𝓂, data, p, shocks, me_std, initial_state; ...)`.
+    @enzyme_inference_barrier(promote_type(S, T, Float64), get_loglikelihood, (𝓂, data, parameter_values, shocks, measurement_error_std, default_initial_state()), (steady_state_function, algorithm, warmup_iterations, on_failure_loglikelihood, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks, caching, use_workspaces), parameter_values)
     return get_loglikelihood(𝓂, data, parameter_values, shocks, measurement_error_std, default_initial_state();
                             steady_state_function = steady_state_function,
                             algorithm = algorithm,
