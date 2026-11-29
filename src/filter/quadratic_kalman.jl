@@ -505,12 +505,13 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
     Kg = Matrix{Tv}(undef, nz, n_obs)
     v  = Vector{Tv}(undef, n_obs)
     Fv = Vector{Tv}(undef, n_obs)
-    if Tv === Float64
-        # LinearSolve owns the FastLapack LU factorization; the wrapper layer
-        # below reuses its FastLapack workspace for the matrix gain solve.
-        linear_cache = 𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false)
-        rhs_t = Matrix{Float64}(undef, n_obs, nz)
-    end
+    # LinearSolve owns the FastLapack LU factorization; the wrapper layer
+    # below reuses its FastLapack workspace for the matrix gain solve.
+    # Defined for every `Tv` (placeholders when not Float64) so the name is always bound.
+    linear_cache = (Tv === Float64 ?
+        𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false) :
+        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
+    rhs_t = Matrix{Float64}(undef, Tv === Float64 ? n_obs : 0, Tv === Float64 ? nz : 0)
 
     ll = zero(Tv); log2pi = log(2π)
 
@@ -551,8 +552,7 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
             linear_cache.A = F
             linear_cache.b = Fv
             solution = 𝒮.solve!(linear_cache)
-            successful = 𝒮.SciMLBase.successful_retcode(solution.retcode) ||
-                         solution.retcode == 𝒮.SciMLBase.ReturnCode.Default
+            successful = linear_solve_succeeded(solution)
             successful || return Tv(on_failure_loglikelihood)
             logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
             signF > 0 && isfinite(logabsdetF) || return Tv(on_failure_loglikelihood)
@@ -613,7 +613,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     past_positions = [findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
     CP = zeros(n_obs, nz); F = zeros(n_obs, n_obs); Fv = zeros(n_obs)
     identity_obs = Matrix{Float64}(ℒ.I(n_obs))
-    linear_cache = 𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false)
+    linear_cache = 𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false)::𝒮.LinearCache
     rhs_t = Matrix{Float64}(undef, n_obs, nz)
     ll = 0.0; log2pi = log(2π); failed = false
     for t in 1:nT
@@ -643,8 +643,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         linear_cache.A = F
         linear_cache.b = Fv
         solution = 𝒮.solve!(linear_cache)
-        successful = 𝒮.SciMLBase.successful_retcode(solution.retcode) ||
-                     solution.retcode == 𝒮.SciMLBase.ReturnCode.Default
+        successful = linear_solve_succeeded(solution)
         successful || (failed = true; break)
         logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
         (signF > 0 && isfinite(logabsdetF)) || (failed = true; break)
@@ -1283,9 +1282,9 @@ function quadratic_kalman_pullback(sys, data_in_deviations, Hm, presample_period
     R = last(rrule(quadratic_kalman_recursion, fsys.𝒜, fsys.c, fsys.QH, g0, Λ, Hm,
                    Matrix(data_in_deviations), fsys.𝒞, Pz, z0, Σ0, nz, nE,
                    presample_periods, -Inf))(∂ll)
-    𝒜̄ = copy(R[2]); c̄ = copy(R[3]); Q̄H = copy(R[4])
-    ḡ0 = copy(R[5]); Λ̄ = copy(R[6]); Ȳ = copy(R[8])
-    z̄0 = copy(R[11]); Σ̄0 = copy(R[12])
+    𝒜̄ = copy(R[2]::AbstractArray); c̄ = copy(R[3]::AbstractArray); Q̄H = copy(R[4]::AbstractArray)
+    ḡ0 = copy(R[5]::AbstractArray); Λ̄ = copy(R[6]::AbstractArray); Ȳ = copy(R[8]::AbstractArray)
+    z̄0 = copy(R[11]::AbstractArray); Σ̄0 = copy(R[12]::AbstractArray)
 
     # Σ0 = 𝒜Σ0𝒜' + Q0  ⇒  X solves X = 𝒜'X𝒜 + Σ̄0
     X = qkf_lyapunov(Matrix(fsys.𝒜'), (Σ̄0 + Σ̄0') / 2; workspaces = workspaces,

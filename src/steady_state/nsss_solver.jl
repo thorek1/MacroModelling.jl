@@ -733,10 +733,10 @@ end
                                     x :
                                 Expr(:call, :*, x.args[3:end]..., x.args[2]) :
                             x :
-                        x.args[1] ∈ [:^] ?
+                        (x.args[1] ∈ [:^])::Bool ?
                             !(x.args[3] isa Int) ?
                                 x.args[2] isa Symbol ?
-                                    x.args[2] ∈ vars_to_exclude[1] ?
+                                    (x.args[2] ∈ vars_to_exclude[1])::Bool ?
                                         begin
                                             bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1e12)) : (eps(), 1e12)
                                             x
@@ -745,7 +745,7 @@ end
                                         if haskey(unique_➕_eqs, x.args[2])
                                             replacement = unique_➕_eqs[x.args[2]]
                                         else
-                                            if x.args[2] in vars_to_exclude[1]
+                                            if (x.args[2] in vars_to_exclude[1])::Bool
                                                 push!(ss_and_aux_equations_dep, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(1e12,max(eps(),$(x.args[2])))))
                                                 push!(ss_and_aux_equations_error_dep, Expr(:call,:abs, Expr(:call,:-, :($(Symbol("➕" * sub(string(length(➕_vars)+1))))), x.args[2])))
                                             else
@@ -798,9 +798,9 @@ end
                             x :
                         x.args[2] isa Float64 ?
                             x :
-                        x.args[1] ∈ [:log] ?
+                        (x.args[1] ∈ [:log])::Bool ?
                             x.args[2] isa Symbol ?
-                                x.args[2] ∈ vars_to_exclude[1] ?
+                                (x.args[2] ∈ vars_to_exclude[1])::Bool ?
                                     begin
                                         bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1e12)) : (eps(), 1e12)
                                         x
@@ -809,7 +809,7 @@ end
                                     if haskey(unique_➕_eqs, x.args[2])
                                         replacement = unique_➕_eqs[x.args[2]]
                                     else
-                                        if x.args[2] in vars_to_exclude[1]
+                                        if (x.args[2] in vars_to_exclude[1])::Bool
                                             push!(ss_and_aux_equations_dep, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(1e12,max(eps(),$(x.args[2])))))
                                             push!(ss_and_aux_equations_error_dep, Expr(:call,:abs, Expr(:call,:-, :($(Symbol("➕" * sub(string(length(➕_vars)+1))))), x.args[2])))
                                         else
@@ -857,9 +857,9 @@ end
                                     :($(Expr(:call, x.args[1], replacement)))
                                 end :
                             x :
-                        x.args[1] ∈ [:norminvcdf, :norminv, :qnorm] ?
+                        (x.args[1] ∈ [:norminvcdf, :norminv, :qnorm])::Bool ?
                             x.args[2] isa Symbol ?
-                                x.args[2] ∈ vars_to_exclude[1] ?
+                                (x.args[2] ∈ vars_to_exclude[1])::Bool ?
                                 begin
                                     bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1-eps())) : (eps(), 1 - eps())
                                     x
@@ -868,7 +868,7 @@ end
                                     if haskey(unique_➕_eqs, x.args[2])
                                         replacement = unique_➕_eqs[x.args[2]]
                                     else
-                                        if x.args[2] in vars_to_exclude[1]
+                                        if (x.args[2] in vars_to_exclude[1])::Bool
                                             push!(ss_and_aux_equations_dep, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(1-eps(),max(eps(),$(x.args[2])))))
                                             push!(ss_and_aux_equations_error_dep, Expr(:call,:abs, Expr(:call,:-, :($(Symbol("➕" * sub(string(length(➕_vars)+1))))), x.args[2])))
                                         else
@@ -916,9 +916,9 @@ end
                                     :($(Expr(:call, x.args[1], replacement)))
                                 end :
                             x :
-                        x.args[1] ∈ [:exp] ?
+                        (x.args[1] ∈ [:exp])::Bool ?
                             x.args[2] isa Symbol ?
-                                x.args[2] ∈ vars_to_exclude[1] ?
+                                (x.args[2] ∈ vars_to_exclude[1])::Bool ?
                                 begin
                                     bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], -1e12), min(bounds[x.args[2]][2], 600)) : (-1e12, 600)
                                     x
@@ -927,7 +927,7 @@ end
                                     if haskey(unique_➕_eqs, x.args[2])
                                         replacement = unique_➕_eqs[x.args[2]]
                                     else
-                                        if x.args[2] in vars_to_exclude[1]
+                                        if (x.args[2] in vars_to_exclude[1])::Bool
                                             push!(ss_and_aux_equations_dep, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(600,max(-1e12,$(x.args[2])))))
                                             push!(ss_and_aux_equations_error_dep, Expr(:call,:abs, Expr(:call,:-, :($(Symbol("➕" * sub(string(length(➕_vars)+1))))), x.args[2])))
                                         else
@@ -975,9 +975,9 @@ end
                                     :($(Expr(:call, x.args[1], replacement)))
                                 end :
                             x :
-                        x.args[1] ∈ [:erfcinv] ?
+                        (x.args[1] ∈ [:erfcinv])::Bool ?
                             x.args[2] isa Symbol ?
-                                x.args[2] ∈ vars_to_exclude[1] ?
+                                (x.args[2] ∈ vars_to_exclude[1])::Bool ?
                                     begin
                                         bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 2 - eps())) : (eps(), 2 - eps())
                                         x
@@ -986,7 +986,7 @@ end
                                     if haskey(unique_➕_eqs, x.args[2])
                                         replacement = unique_➕_eqs[x.args[2]]
                                     else
-                                        if x.args[2] in vars_to_exclude[1]
+                                        if (x.args[2] in vars_to_exclude[1])::Bool
                                             push!(ss_and_aux_equations_dep, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(2-eps(),max(eps(),$(x.args[2])))))
                                             push!(ss_and_aux_equations_error_dep, Expr(:call,:abs, Expr(:call,:-, :($(Symbol("➕" * sub(string(length(➕_vars)+1))))), x.args[2])))
                                         else
@@ -1481,7 +1481,7 @@ end
                     val = solved_vals[end]
                     widx = sol_name_to_index[var_name]
 
-                    if var_name ∈ 𝓂.constants.post_model_macro.➕_vars
+                    if (var_name ∈ 𝓂.constants.post_model_macro.➕_vars)::Bool
                         step_expr = :(max(eps(), $val))
                         eval_func! = compile_exprs_to_func([step_expr], 𝔖, 𝔓_ext, global_placeholder)
                     else
@@ -1513,7 +1513,7 @@ end
                     val_expr = solved_vals[end]
                     widx = sol_name_to_index[var_name]
 
-                    if var_name ∈ 𝓂.constants.post_model_macro.➕_vars
+                    if (var_name ∈ 𝓂.constants.post_model_macro.➕_vars)::Bool
                         bounds_tuple = get(𝓂.constants.post_parameters_macro.bounds, var_name, (eps(), 1e12))
                         lb, ub = Float64(bounds_tuple[1]), Float64(bounds_tuple[2])
 
@@ -1599,7 +1599,7 @@ end
                             error_func! = compile_exprs_to_func(inlined_errors, 𝔖, 𝔓_ext, global_placeholder)
                         end
 
-                        has_user_bounds = haskey(𝓂.constants.post_parameters_macro.bounds, var_name) && var_name ∉ 𝓂.constants.post_model_macro.➕_vars
+                        has_user_bounds = (haskey(𝓂.constants.post_parameters_macro.bounds, var_name) && var_name ∉ 𝓂.constants.post_model_macro.➕_vars)::Bool
                         if has_user_bounds
                             lb = Float64(𝓂.constants.post_parameters_macro.bounds[var_name][1])
                             ub = Float64(𝓂.constants.post_parameters_macro.bounds[var_name][2])
@@ -2112,7 +2112,7 @@ function block_solver(parameters_and_solved_vars::Vector{T},
             sol_cache.b = res
             sol = 𝒮.solve!(sol_cache)
 
-            if 𝒮.SciMLBase.successful_retcode(sol.retcode) || sol.retcode == 𝒮.SciMLBase.ReturnCode.Default
+            if linear_solve_succeeded(sol)
                 guess_update = sol_cache.u
                 if has_nonfinite(guess_update)
                     rel_sol_minimum = one(T)

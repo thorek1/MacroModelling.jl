@@ -143,8 +143,8 @@ function advance_aumann_shapley_pruned_3rd_warmup!(
         warmup_shocks::AbstractMatrix,
         sₖ,
         iₚ,
-        a₁, a₁⁰, a₂, a₃, da₁, da₂, da₃,
-        k₁₁, k₁₂⁰, k₁₁₁, dk₁₁, dk₁₂⁰, dk₁₁₁,
+        a₁::AbstractVector, a₁⁰, a₂, a₃, da₁::AbstractVector, da₂, da₃,
+        k₁₁, k₁₂⁰, k₁₁₁, dk₁₁, dk₁₂⁰, dk₁₁₁::AbstractVector,
         k₂tmp,
         ε̄ₜ, εᵢₜ, ε₀,
         𝐒)

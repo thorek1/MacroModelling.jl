@@ -91,7 +91,7 @@ function prepare_stochastic_steady_state_base_terms(parameters::Vector{M},
         ensure_sss_tmp_lu_buffer!(𝓂.workspaces.second_order, tmp, rhs)
         tmp_sol = 𝒮.solve!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
 
-        if tmp_sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(tmp_sol.retcode)
+        if linear_solve_failed(tmp_sol)
             if opts.verbose println("SSS not found") end
             return (false,
                 all_SS,
@@ -297,7 +297,7 @@ function solve_stochastic_steady_state_newton(::Val{:second_order},
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
-        if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+        if linear_solve_failed(sol)
             return x, false
         end
         copyto!(Δx, sol.u)
@@ -528,7 +528,7 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
-        if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+        if linear_solve_failed(sol)
             return x, false
         end
         copyto!(Δx, sol.u)

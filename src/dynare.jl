@@ -84,8 +84,8 @@ function translate_mod_file(path_to_mod_file::AbstractString)
     pars = []
     for s in son["statements"]
         if s["statementName"] == "native"
-            if contains(s["string"], "=")
-                if contains(s["string"], "options_")
+            if contains(s["string"], "=")::Bool
+                if contains(s["string"], "options_")::Bool
                     break
                 else
                     push!(pars, replace(s["string"], ";" => ""))

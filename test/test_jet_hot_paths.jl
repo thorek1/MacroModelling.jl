@@ -1,9 +1,7 @@
 using Test
 using MacroModelling
 
-if VERSION < v"1.13"
-    using JET
-end
+using JET
 
 import MacroModelling: get_NSSS_and_parameters, calculate_jacobian, calculate_hessian,
     calculate_third_order_derivatives, calculate_first_order_solution,
@@ -89,10 +87,6 @@ const JET_TARGET_MODULES = (MacroModelling,)
 # On Julia < 1.11 the kwarg was `target_defined_modules`.
 function jet_test_call(@nospecialize(f), @nospecialize(argtypes);
                         broken::Bool = false)
-    if VERSION >= v"1.13"
-        @test_skip "JET not supported on Julia ≥ 1.13 yet"
-        return
-    end
     result = if VERSION < v"1.11"
         JET.report_call(f, argtypes;
             target_defined_modules = true,

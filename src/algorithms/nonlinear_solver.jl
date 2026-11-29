@@ -185,7 +185,7 @@ function levenberg_marquardt(
         sol = 𝒮.solve!(sol_cache)
         copy!(guess_update, sol_cache.u)
 
-        if !(𝒮.SciMLBase.successful_retcode(sol.retcode) || sol.retcode == 𝒮.SciMLBase.ReturnCode.Default || isfinite(sum(guess_update)))
+        if !(linear_solve_succeeded(sol) || isfinite(sum(guess_update)))
             largest_relative_step = 1.0
             largest_residual = 1.0
             break
@@ -502,7 +502,7 @@ function newton(
             # sol_cache.A = sol_cache.alg isa 𝒮.FastLUFactorization ? copy(∇) : ∇
             sol_cache.b = new_residuals
             sol = 𝒮.solve!(sol_cache)
-            if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+            if linear_solve_failed(sol)
                 rel_xtol_reached = typemax(T)
                 new_residuals_norm = typemax(T)
                 break
@@ -556,7 +556,7 @@ function newton(
         # sol_cache.A = sol_cache.alg isa 𝒮.FastLUFactorization ? copy(∇) : ∇
         sol_cache.b = new_residuals
         sol = 𝒮.solve!(sol_cache)
-        if sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sol.retcode)
+        if linear_solve_failed(sol)
             rel_xtol_reached = typemax(T)
             new_residuals_norm = typemax(T)
             break
