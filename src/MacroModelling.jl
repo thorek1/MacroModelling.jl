@@ -59,6 +59,7 @@ import AxisKeys
 import Random
 import Random: AbstractRNG
 
+import EnzymeCore
 import ChainRulesCore: rrule, NoTangent, @thunk, ProjectTo, unthunk, AbstractZero
 # import RecursiveFactorization as RF
 

@@ -2898,3 +2898,22 @@ end
 
 
 end # @stable
+
+
+"""
+    @enzyme_inference_barrier(ReturnType, function_name, (positional...), (keyword...))
+
+Early `return` that is only taken while Enzyme infers the enclosing method (`EnzymeCore.within_autodiff()` is `false` otherwise).
+It forwards the arguments to `function_name` through `Base.inferencebarrier`, which ends Enzyme's type inference at this point. Enzyme infers with its own,
+uncached interpreter, so without the barrier it re-infers the whole call tree below the method (minutes). Methods marked this way get their
+derivative from a custom rule in `EnzymeExt`, which replaces the call, so the barrier is never executed in practice.
+"""
+macro enzyme_inference_barrier(return_type, f, positional, keywords)
+    keyword_arguments = [Expr(:kw, k, k) for k in keywords.args]
+    call = Expr(:call, Expr(:call, GlobalRef(Base, :inferencebarrier), f), Expr(:parameters, keyword_arguments...), positional.args...)
+    return esc(quote
+        if $(GlobalRef(EnzymeCore, :within_autodiff))()
+            return $call::$return_type
+        end
+    end)
+end

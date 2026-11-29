@@ -4,6 +4,7 @@ using AxisKeys
 using DelimitedFiles
 import Enzyme
 import ForwardDiff
+using Random
 
 include("../models/FS2000.jl")
 
@@ -17,21 +18,57 @@ data = data(observables, :)
 
 parameters = copy(FS2000.parameter_values)
 
-@testset "Enzyme reverse mode: get_loglikelihood" begin
+# gradient of the scalar function `f` at `x` with Enzyme reverse mode
+function enzyme_gradient(f, x)
+    gradient = zero(x)
+
+    Enzyme.autodiff(Enzyme.set_runtime_activity(Enzyme.Reverse),
+                    Enzyme.Const(f),
+                    Enzyme.Active,
+                    Enzyme.Duplicated(copy(x), gradient))
+
+    return gradient
+end
+
+@testset "Enzyme reverse mode" begin
     @test Base.get_extension(MacroModelling, :EnzymeExt) !== nothing
 
-    for algorithm in (:first_order, :pruned_second_order)
+    @testset "get_loglikelihood $algorithm" for algorithm in (:first_order, :pruned_second_order)
         loglikelihood(p) = get_loglikelihood(FS2000, data, p, algorithm = algorithm)
 
-        reference_gradient = ForwardDiff.gradient(loglikelihood, parameters)
+        @test isapprox(enzyme_gradient(loglikelihood, parameters), ForwardDiff.gradient(loglikelihood, parameters), rtol = 1e-6)
+    end
 
-        enzyme_gradient = zero(parameters)
+    @testset "get_solution" begin
+        function solution_summary(p)
+            steady_state, solution_matrices, solved = get_solution(FS2000, p)
+            return sum(steady_state) + sum(abs2, solution_matrices[1])
+        end
 
-        Enzyme.autodiff(Enzyme.set_runtime_activity(Enzyme.Reverse),
-                        loglikelihood,
-                        Enzyme.Active,
-                        Enzyme.Duplicated(copy(parameters), enzyme_gradient))
+        @test isapprox(enzyme_gradient(solution_summary, parameters), ForwardDiff.gradient(solution_summary, parameters), rtol = 1e-6)
+    end
 
-        @test isapprox(enzyme_gradient, reference_gradient, rtol = 1e-6)
+    @testset "get_loglikelihood with shocks (filter free)" begin
+        Random.seed!(1)
+
+        n_shocks = length(get_shocks(FS2000))
+        shocks = 0.1 * randn(n_shocks, size(data, 2))
+
+        n_parameters = length(parameters)
+        n_shock_entries = length(shocks)
+
+        # x = [parameters; vec(shocks); measurement_error_std]
+        function filter_free_loglikelihood(x)
+            return get_loglikelihood(FS2000,
+                                     data,
+                                     x[1:n_parameters],
+                                     reshape(x[n_parameters + 1:n_parameters + n_shock_entries], n_shocks, size(data, 2)),
+                                     x[end],
+                                     algorithm = :first_order)
+        end
+
+        x = [parameters; vec(shocks); 0.05]
+
+        @test isapprox(enzyme_gradient(filter_free_loglikelihood, x), ForwardDiff.gradient(filter_free_loglikelihood, x), rtol = 1e-6)
     end
 end
