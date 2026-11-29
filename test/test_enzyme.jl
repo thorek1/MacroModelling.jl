@@ -63,6 +63,12 @@ end
         @test isapprox(enzyme_gradient(statistics_summary, parameters), ForwardDiff.gradient(statistics_summary, parameters), rtol = 1e-6)
     end
 
+    @testset "Float32 parameters fail early" begin
+        solution_f32(p) = sum(get_solution(FS2000, Float32.(p))[1])
+
+        @test_throws ArgumentError enzyme_gradient(solution_f32, parameters)
+    end
+
     @testset "get_loglikelihood with shocks (filter free)" begin
         Random.seed!(1)
 

@@ -2907,13 +2907,14 @@ Early `return` that is only taken while Enzyme infers the enclosing method (`Enz
 It forwards the arguments to `function_name` through `Base.inferencebarrier`, which ends Enzyme's type inference at this point. Enzyme infers with its own,
 uncached interpreter, so without the barrier it re-infers the whole call tree below the method (minutes). Methods marked this way get their
 derivative from a custom rule in `EnzymeExt`, which replaces the call, so the barrier is never executed in practice.
-The rules only exist for `Float64` parameters, so the barrier is only taken when `eltype(parameters) === Float64`. Without a rule the barrier would call the method again and again.
+The rules only exist for `Float64` parameters. For any other element type the macro throws an `ArgumentError` at once, instead of letting Enzyme compile the whole call tree (about 20 minutes) before it fails.
 """
 macro enzyme_inference_barrier(return_type, f, positional, keywords, parameters)
     keyword_arguments = [Expr(:kw, k, k) for k in keywords.args]
     call = Expr(:call, Expr(:call, GlobalRef(Base, :inferencebarrier), f), Expr(:parameters, keyword_arguments...), positional.args...)
     return esc(quote
-        if $(GlobalRef(EnzymeCore, :within_autodiff))() && eltype($parameters) === Float64
+        if $(GlobalRef(EnzymeCore, :within_autodiff))()
+            eltype($parameters) === Float64 || throw(ArgumentError("Enzyme supports only Float64 parameters, got element type " * string(eltype($parameters)) * "."))
             return $call::$return_type
         end
     end)
