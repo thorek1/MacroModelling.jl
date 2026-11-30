@@ -3054,7 +3054,7 @@ function determine_efficient_order(𝐒₁::Matrix{<: Real},
     # Precompute state indices and matrix slices to avoid repeated operations
     state_idx_in_var = indexin(T.past_not_future_and_mixed, T.var) .|> Int
     𝐒₁_states = 𝐒₁[state_idx_in_var, 1:nˢ]
-    𝐒₂_states = nnz(𝐒₂) > 0 ? 𝐒₂[state_idx_in_var, kron_s_s] : nothing
+    𝐒₂_states = nnz_or_length(𝐒₂) > 0 ? 𝐒₂[state_idx_in_var, kron_s_s] : nothing
 
     for obs in observables
         obs_in_var_idx = indexin([obs],T.var) .|> Int
@@ -3063,7 +3063,7 @@ function determine_efficient_order(𝐒₁::Matrix{<: Real},
         dependencies_in_states = vec(sum(abs, 𝐒₁[obs_in_var_idx,1:nˢ], dims=1) .> tol) .> 0
         
         # Second order dependencies from quadratic terms (s ⊗ s)
-        if nnz(𝐒₂) > 0
+        if nnz_or_length(𝐒₂) > 0
             s_s_to_y₂ = 𝐒₂[obs_in_var_idx, kron_s_s]
             
             # Check which state variable pairs have influence
@@ -3118,7 +3118,7 @@ function determine_efficient_order(𝐒₁::Matrix{<: Real},
                 dependencies_in_states = vec(sum(abs, 𝐒₁[obs_in_var_idx,1:nˢ], dims=1) .> tol) .> 0
                 
                 # Second order dependencies from quadratic terms (s ⊗ s)
-                if nnz(𝐒₂) > 0
+                if nnz_or_length(𝐒₂) > 0
                     s_s_to_y₂ = 𝐒₂[obs_in_var_idx, kron_s_s]
                     # Vectorized approach: reshape to nˢ×nˢ and check column/row sums
                     s_s_matrix = reshape(vec(sum(abs, s_s_to_y₂, dims=1) .> tol), nˢ, nˢ)
@@ -3128,7 +3128,7 @@ function determine_efficient_order(𝐒₁::Matrix{<: Real},
                 # Propagate dependencies through the system
                 # Precompute matrix slices
                 𝐒₁_states_local = 𝐒₁[state_idx_in_var, 1:nˢ]
-                𝐒₂_states_local = nnz(𝐒₂) > 0 ? 𝐒₂[state_idx_in_var, kron_s_s] : nothing
+                𝐒₂_states_local = nnz_or_length(𝐒₂) > 0 ? 𝐒₂[state_idx_in_var, kron_s_s] : nothing
                 
                 while true
                     prev_dependencies = dependencies_in_states
@@ -3203,8 +3203,8 @@ function determine_efficient_order(𝐒₁::Matrix{<: Real},
     end
 
     state_idx_in_var = indexin(T.past_not_future_and_mixed, T.var) .|> Int
-    has_S₂ = nnz(𝐒₂) > 0
-    has_S₃ = nnz(𝐒₃) > 0
+    has_S₂ = nnz_or_length(𝐒₂) > 0
+    has_S₃ = nnz_or_length(𝐒₃) > 0
 
     # State links of the state rows: L[i, a] is true when state i loads on state a in any
     # term of the solution, including terms that mix it with shocks or the volatility
