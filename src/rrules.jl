@@ -1545,7 +1545,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     𝐒₂ = ss_out[8]
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], collect(sss), converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], collect(sss), converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1554,7 +1554,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = collect(sss) - all_SS
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1619,7 +1619,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     nVars = 𝓂.constants.post_model_macro.nVars
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], [zeros(S, nVars), zeros(S, nVars)], converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], [zeros(S, nVars), zeros(S, nVars)], converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1628,7 +1628,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = [zeros(S, nVars), collect(sss) - all_SS]
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1693,7 +1693,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     𝐒₃ = ss_out[10]
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], collect(sss), converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], collect(sss), converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1702,7 +1702,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = collect(sss) - all_SS
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1771,7 +1771,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     nVars = 𝓂.constants.post_model_macro.nVars
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], [zeros(S, nVars), zeros(S, nVars), zeros(S, nVars)], converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], [zeros(S, nVars), zeros(S, nVars), zeros(S, nVars)], converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1780,7 +1780,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = [zeros(S, nVars), collect(sss) - all_SS, zeros(S, nVars)]
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -11879,11 +11879,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
+    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
+    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
+    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
+    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
 
     state₁ = state[1][T.past_not_future_and_mixed_idx]
     state₂ = state[2][T.past_not_future_and_mixed_idx]
@@ -13059,11 +13059,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
+    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
+    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
+    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
+    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
 
     n_exo² = T.nExo * (T.nExo + 1) ÷ 2
     kronxx = [zeros(n_exo²) for _ in 1:size(data_in_deviations,2)]
@@ -14571,12 +14571,12 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²⁻ᵛᵉ   = nnz(𝐒²⁻ᵛᵉ)   / length(𝐒²⁻ᵛᵉ) > .1 ? collect(𝐒²⁻ᵛᵉ)   : 𝐒²⁻ᵛᵉ
-    𝐒²ᵉ     = nnz(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
+    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
+    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
+    𝐒²⁻ᵛᵉ   = nnz_or_length(𝐒²⁻ᵛᵉ)   / length(𝐒²⁻ᵛᵉ) > .1 ? collect(𝐒²⁻ᵛᵉ)   : 𝐒²⁻ᵛᵉ
+    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
+    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
 
     𝐒³⁻ᵛ = 𝐒[3][cond_var_idx,var_vol³_cols]
     𝐒³⁻ᵉ² = 𝐒[3][cond_var_idx,shockvar³2_cols]
@@ -14584,10 +14584,10 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒³ᵉ  = 𝐒[3][cond_var_idx,shock³_cols]
     𝐒⁻³  = 𝐒[3][T.past_not_future_and_mixed_idx,:]
 
-    𝐒³⁻ᵛ    = nnz(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
-    𝐒³⁻ᵉ    = nnz(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
-    𝐒³ᵉ     = nnz(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
-    𝐒⁻³     = nnz(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
+    𝐒³⁻ᵛ    = nnz_or_length(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
+    𝐒³⁻ᵉ    = nnz_or_length(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
+    𝐒³ᵉ     = nnz_or_length(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
+    𝐒⁻³     = nnz_or_length(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
 
     state₁ = state[1][T.past_not_future_and_mixed_idx]
     state₂ = state[2][T.past_not_future_and_mixed_idx]
@@ -16934,11 +16934,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ  = 𝐒[2][cond_var_idx,shock²_idxs]
     𝐒⁻²  = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
+    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
+    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
+    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
+    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
 
     𝐒³⁻ᵛ  = 𝐒[3][cond_var_idx,var_vol³_idxs]
     𝐒³⁻ᵉ² = 𝐒[3][cond_var_idx,shockvar³2_idxs]
@@ -16946,10 +16946,10 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒³ᵉ   = 𝐒[3][cond_var_idx,shock³_idxs]
     𝐒⁻³   = 𝐒[3][T.past_not_future_and_mixed_idx,:]
 
-    𝐒³⁻ᵛ    = nnz(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
-    𝐒³⁻ᵉ    = nnz(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
-    𝐒³ᵉ     = nnz(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
-    𝐒⁻³     = nnz(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
+    𝐒³⁻ᵛ    = nnz_or_length(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
+    𝐒³⁻ᵉ    = nnz_or_length(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
+    𝐒³ᵉ     = nnz_or_length(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
+    𝐒⁻³     = nnz_or_length(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
 
     stt = state[T.past_not_future_and_mixed_idx]
 

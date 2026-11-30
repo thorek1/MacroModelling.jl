@@ -766,6 +766,13 @@ end
 # values (e.g., return types of `calculate_second_order_solution`) through the same code path.
 dense_to_sparse(A::AbstractSparseMatrix) = A
 
+# Number of stored entries: `nnz` for sparse arrays, `length` for dense ones.
+# Solution matrices (𝐒₂, 𝐒₃) come back from `choose_matrix_format` either sparse
+# or dense (e.g. dense when their density is above the threshold), so density
+# checks on them must accept both formats.
+nnz_or_length(A::AbstractSparseArray) = nnz(A)
+nnz_or_length(A::AbstractArray) = length(A)
+
 function choose_matrix_format(A::ℒ.Diagonal{S, Vector{S}}; 
                                 density_threshold::Float64 = .1, 
                                 min_length::Int = 1000,
