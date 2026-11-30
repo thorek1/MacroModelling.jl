@@ -1545,7 +1545,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     𝐒₂ = ss_out[8]
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], collect(sss), converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], collect(sss), converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1554,7 +1554,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = collect(sss) - all_SS
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1619,7 +1619,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     nVars = 𝓂.constants.post_model_macro.nVars
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], [zeros(S, nVars), zeros(S, nVars)], converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], [zeros(S, nVars), zeros(S, nVars)], converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1628,7 +1628,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = [zeros(S, nVars), collect(sss) - all_SS]
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1693,7 +1693,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     𝐒₃ = ss_out[10]
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], collect(sss), converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], collect(sss), converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1702,7 +1702,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = collect(sss) - all_SS
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
@@ -1771,7 +1771,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     nVars = 𝓂.constants.post_model_macro.nVars
 
     if !converged || solution_error > opts.tol.nsss.acceptance_tol
-        y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], [zeros(S, nVars), zeros(S, nVars), zeros(S, nVars)], converged)
+        y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], [zeros(S, nVars), zeros(S, nVars), zeros(S, nVars)], converged)
         return y, _ -> (NoTangent(), NoTangent(), zeros(S, length(parameter_values)), NoTangent())
     end
 
@@ -1780,7 +1780,7 @@ function rrule(::typeof(get_relevant_steady_state_and_state_update),
     all_SS = expand_steady_state(SS_and_pars, ms)
     state = [zeros(S, nVars), collect(sss) - all_SS, zeros(S, nVars)]
 
-    y = (𝓂.constants, SS_and_pars, [𝐒₁, 𝐒₂, 𝐒₃], state, converged)
+    y = (𝓂.constants, SS_and_pars, AbstractMatrix{S}[𝐒₁, 𝐒₂, 𝐒₃], state, converged)
 
     pullback = function (ȳ)
         Δy = unthunk(ȳ)
