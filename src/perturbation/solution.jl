@@ -920,6 +920,8 @@ end
 # Selector from uncompressed third-order columns (m³, column-major (l, k, i))
 # to compressed columns (i ≥ k ≥ l): column u has a one at the compressed index
 # of the sorted triple of u.
+const THIRD_ORDER_DERIVATIVE_SELECTOR_MAX_COLUMNS = 10_000_000
+
 function compressed_triple_selector(m::Int)
     N = m^3
     rows = Vector{Int}(undef, N)
@@ -949,13 +951,20 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
 
     # compression matrices for third order derivatives matrix
     nₑ₋ = T.nPast_not_future_and_mixed + T.nVars + T.nFuture_not_past_and_mixed + T.nExo
-    colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
-    𝐂∇₃ = sparse(colls3, 1:length(colls3) , 1.0)
-    
-    # 𝐔∇₃ maps every uncompressed column (any order of the triple) to its
-    # compressed column; built directly (the product 𝐂∇₃' * selector needs
-    # several n̄³-sized temporaries, n̄³ ≈ 6.6e7 for NAWM).
-    𝐔∇₃ = compressed_triple_selector(nₑ₋)
+    # 𝐂∇₃ and 𝐔∇₃ (compress / uncompress the third-order derivative columns)
+    # are not used by the solution code. They have n̄³ columns (6.6e7 for NAWM,
+    # about 1.9 GB together), so they are only stored for smaller models.
+    if nₑ₋^3 ≤ THIRD_ORDER_DERIVATIVE_SELECTOR_MAX_COLUMNS
+        colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
+        𝐂∇₃ = sparse(colls3, 1:length(colls3) , 1.0)
+        # 𝐔∇₃ maps every uncompressed column (any order of the triple) to its
+        # compressed column; built directly (the product 𝐂∇₃' * selector
+        # needs several n̄³-sized temporaries).
+        𝐔∇₃ = compressed_triple_selector(nₑ₋)
+    else
+        𝐂∇₃ = spzeros(Int, 0, 0)
+        𝐔∇₃ = spzeros(Int, 0, 0)
+    end
 
     # compression matrices for third order transition matrix
     nₑ₋ = n₋ + 1 + nₑ
