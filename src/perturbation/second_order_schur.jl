@@ -332,27 +332,130 @@ function stein_krylov(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}
     return Matrix{Float64}(reshape(x, p, nc))
 end
 
+# ── Rank reduction (ported from the Rust dsge-core higher-order solver) ─────
+#
+# M (p × p) and H (m × m) are often rank-deficient: several leads enter
+# through the same equations (M = Ā₊; NAWM rank 31 of 47, SW07 13 of 22), and
+# lagged variables are combinations of others (H = hx; NAWM rank 62 of 106,
+# SW07 17 of 26). With M = Cm Dm (e = rank M) and H = L Nᵀ (r = rank H) and
+#   σ = Dm Y L^{⊗k}                                  (e × rᵏ),
+# the Stein equation Y = M Y H^{⊗k} + R becomes
+#   σ = F σ K^{⊗k} + Dm R L^{⊗k},   F = Dm Cm (e × e),   K = Nᵀ L (r × r),
+#   Y = R + Cm σ (Nᵀ)^{⊗k}.
+# Exact up to the dropped singular directions (pivoted QR, relative 1e-13 as
+# in Rust). The inner solver works on σ; the residual is checked on Y.
+
+const STEIN_RANK_REDUCTION = Ref(true)
+const STEIN_RANK_TOLERANCE = 1e-13
+
+# A ≈ C D with C = Q[:, 1:r] (n × r), D (r × n) from a pivoted QR, r the
+# numerical rank. Returns (C, D, r).
+function low_rank_factor(A::Matrix{Float64}; rtol::Float64 = STEIN_RANK_TOLERANCE)
+    n1, n2 = size(A)
+    F = ℒ.qr(A, ℒ.ColumnNorm())
+    d = abs.(ℒ.diag(F.R))
+    r = isempty(d) || d[1] == 0 ? 0 : count(>(rtol * d[1]), d)
+    C = Matrix(F.Q)[:, 1:r]
+    D = zeros(r, n2)
+    D[:, F.p] = F.R[1:r, :]
+    return C, D, r
+end
+
+struct SteinReduction
+    reduce_M::Bool
+    reduce_H::Bool
+    Cm::Matrix{Float64}      # p × e
+    Dm::Matrix{Float64}      # e × p
+    L::Matrix{Float64}       # m × r
+    Nt::Matrix{Float64}      # r × m   (H = L * Nt)
+    F::Matrix{Float64}       # e × e   (M if not reduced)
+    K::Matrix{Float64}       # r × r   (H if not reduced)
+    schur_F::Any             # complex Schur forms of F and K for the Schur kernel
+    schur_K::Any
+end
+
 """
-    solve_stein_structured(M, H, R, k; algorithm, schur_M, schur_H, tol)
+    stein_reduction(M, H, algorithm)
+
+Rank factors of `M` and `H` for `solve_stein_structured`, and the complex
+Schur forms of the reduced matrices when `algorithm` uses them. Compute once
+and pass to every Stein solve with the same `M` and `H`.
+"""
+function stein_reduction(M::Matrix{Float64}, H::Matrix{Float64}, algorithm::Symbol)
+    p = size(M, 1)
+    m = size(H, 1)
+    reduce_M = false; reduce_H = false
+    Cm = zeros(0, 0); Dm = zeros(0, 0); L = zeros(0, 0); Nt = zeros(0, 0)
+    F = M; K = H
+    if STEIN_RANK_REDUCTION[] && p > 0 && m > 0
+        Cm_, Dm_, e = low_rank_factor(M)
+        if e < p
+            reduce_M = true; Cm = Cm_; Dm = Dm_
+        end
+        L_, Nt_, r = low_rank_factor(H)
+        if r < m
+            reduce_H = true; L = L_; Nt = Nt_
+        end
+        F = reduce_M ? Dm * Cm : M
+        K = reduce_H ? Nt * L : H
+    end
+    schur_based = uses_schur_forms(algorithm) && size(F, 1) > 0 && size(K, 1) > 0
+    SF = schur_based ? ℒ.schur(complex(F)) : nothing
+    SK = schur_based ? ℒ.schur(complex(K)) : nothing
+    return SteinReduction(reduce_M, reduce_H, Cm, Dm, L, Nt, F, K, SF, SK)
+end
+
+# Y * Fᵏ-Kronecker for a rectangular F (columns of Y in blocks of size(F, 1)).
+function kron_power_right_rect(Y::AbstractMatrix, F::AbstractMatrix, k::Int)
+    k == 1 && return Y * F
+    k == 2 && return kron_right(Y, F, F)
+    return kron_right3(Y, F, F, F)
+end
+
+function stein_inner_solve(F::Matrix{Float64}, K::Matrix{Float64}, R::Matrix{Float64}, k::Int,
+                            algorithm::Symbol, SF, SK, tol::Float64)
+    (size(F, 1) == 0 || size(K, 1) == 0) && return zeros(size(F, 1), size(K, 1)^k)
+    if uses_schur_forms(algorithm)
+        return stein_schur(F, K, R, k, schur_M = SF, schur_H = SK)
+    elseif algorithm == :doubling
+        return stein_doubling(F, K, R, k)
+    else
+        return stein_krylov(F, K, R, k, algorithm, tol = tol)
+    end
+end
+
+"""
+    solve_stein_structured(M, H, R, k; algorithm, reduction, tol)
 
 Solve `Y = M * Y * H^{⊗k} + R` (`k` = 1, 2 or 3) for `Y` (size p × mᵏ) with
-the inner solver `algorithm` (see `STRUCTURED_STEIN_ALGORITHMS`).
+the inner solver `algorithm` (see `STRUCTURED_STEIN_ALGORITHMS`), on the rank
+factors of `M` and `H` (see `stein_reduction`; computed here if not given).
 Returns `(Y, relative_residual)`.
 """
 function solve_stein_structured(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}, k::Int;
-                                algorithm::Symbol = :schur, schur_M = nothing, schur_H = nothing,
+                                algorithm::Symbol = :schur, reduction::Union{Nothing, SteinReduction} = nothing,
                                 tol::Float64 = 1e-10)
     p = size(M, 1)
     m = size(H, 1)
     if m == 0 || p == 0
         return zeros(p, m^k), 0.0
     end
-    Y = if uses_schur_forms(algorithm)
-        stein_schur(M, H, R, k, schur_M = schur_M, schur_H = schur_H)
-    elseif algorithm == :doubling
-        stein_doubling(M, H, R, k)
+    red = reduction === nothing ? stein_reduction(M, H, algorithm) : reduction
+    Y = if !red.reduce_M && !red.reduce_H
+        stein_inner_solve(M, H, R, k, algorithm, red.schur_F, red.schur_K, tol)
     else
-        stein_krylov(M, H, R, k, algorithm, tol = tol)
+        # σ right side: Dm R L^{⊗k}
+        RL = red.reduce_H ? kron_power_right_rect(R, red.L, k) : R
+        R̃ = red.reduce_M ? red.Dm * RL : RL
+        RL = nothing
+        σ = stein_inner_solve(red.F, red.K, Matrix{Float64}(R̃), k, algorithm, red.schur_F, red.schur_K, tol)
+        R̃ = nothing
+        # Y = R + Cm σ (Nᵀ)^{⊗k}; with only H reduced Y = R + M σ (Nᵀ)^{⊗k},
+        # with only M reduced Y = R + Cm σ H^{⊗k}
+        σN = kron_power_right_rect(σ, red.reduce_H ? red.Nt : H, k)
+        Yr = red.reduce_M ? red.Cm * σN : M * σN
+        Yr .+= R
+        Yr
     end
     all(isfinite, Y) || return Y, Inf
     return Y, stein_residual(Y, M, H, R, k)
@@ -391,7 +494,7 @@ Returns `(X, solved, Z)` with `Z = X[i₊, :] * B` (used by the pullback).
 """
 function second_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int; tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur,
-                                    schur_M = nothing, schur_H = nothing)
+                                    reduction::Union{Nothing, SteinReduction} = nothing)
     pidx = second_order_pair_index
     nₑ₋ = n₋ + 1 + nₑ
     n₊ = length(i₊)
@@ -412,13 +515,12 @@ function second_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{F
     @inbounds for a in 1:n₋, b in 1:n₋
         copyto!(view(Cxx, :, (a - 1) * n₋ + b), view(C₊, :, pidx(a, b)))
     end
-    SM = !uses_schur_forms(stein_algorithm) ? nothing : schur_M === nothing ? ℒ.schur(complex(Ā₊)) : schur_M
-    SH = !uses_schur_forms(stein_algorithm) ? nothing : schur_H === nothing ? ℒ.schur(complex(hx)) : schur_H
-    Yxx, res_xx = solve_kron_stein(Ā₊, hx, Cxx, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    red = reduction === nothing ? stein_reduction(Ā₊, hx, stein_algorithm) : reduction
+    Yxx, res_xx = solve_kron_stein(Ā₊, hx, Cxx, reduction = red, algorithm = stein_algorithm, tol = tol)
 
     # (x,1) block
     Cx1 = C₊[:, [pidx(c0, a) for a in 1:n₋]]
-    Yx1, res_x1 = solve_stein(Ā₊, hx, Cx1, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Yx1, res_x1 = solve_stein(Ā₊, hx, Cx1, reduction = red, algorithm = stein_algorithm, tol = tol)
 
     if !(res_xx < tol) || !(res_x1 < tol)
         return C, false, zeros(0, 0)
@@ -530,14 +632,13 @@ function second_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix
     @inbounds for a in 1:n₋, b in 1:n₋
         copyto!(view(Fxx, :, (a - 1) * n₋ + b), view(F, :, pidx(a, b)))
     end
-    SM = uses_schur_forms(stein_algorithm) ? ℒ.schur(complex(Ā₊t)) : nothing
-    SH = uses_schur_forms(stein_algorithm) ? ℒ.schur(complex(hxt)) : nothing
-    Qxx, res_xx = solve_kron_stein(Ā₊t, hxt, Ā₊t * rest + Fxx, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    red = stein_reduction(Ā₊t, hxt, stein_algorithm)
+    Qxx, res_xx = solve_kron_stein(Ā₊t, hxt, Ā₊t * rest + Fxx, reduction = red, algorithm = stein_algorithm, tol = tol)
 
     QE1 = F[:, [pidx(c0, e) for e in n₋ + 2:nₑ₋]]
     Fx1 = F[:, [pidx(c0, a) for a in 1:n₋]]
     QE1hu = QE1 * hut
-    Qx1, res_x1 = solve_stein(Ā₊t, hxt, Ā₊t * QE1hu + Fx1, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Qx1, res_x1 = solve_stein(Ā₊t, hxt, Ā₊t * QE1hu + Fx1, reduction = red, algorithm = stein_algorithm, tol = tol)
 
     if !(res_xx < tol) || !(res_x1 < tol)
         return Gc, false
@@ -729,9 +830,9 @@ Structured solve of the compressed second-order equation `X = A X B + C`
 """
 function second_order_schur_solve(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int; tol::Float64 = 1e-10,
-                                    stein_algorithm::Symbol = :schur, schur_M = nothing, schur_H = nothing)
+                                    stein_algorithm::Symbol = :schur, reduction::Union{Nothing, SteinReduction} = nothing)
     X, solved, Z = second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm,
-                                                    schur_M = schur_M, schur_H = schur_H)
+                                                    reduction = reduction)
     # retry with the Schur kernel, then with doubling
     for alg in (:schur, :doubling)
         (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue

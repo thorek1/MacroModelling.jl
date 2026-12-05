@@ -67,18 +67,15 @@ function MacroModelling.schur_perturbation_solve_dual(::Val{O}, Ā::AbstractMatr
     # non-Schur inner solver fails on the values, all partials use the Schur
     # kernel too.
     alg = stein_algorithm
-    schur_based = MacroModelling.uses_schur_forms(alg)
-    SM = schur_based ? ℒ.schur(complex(Āv[i₊, :])) : nothing
-    SH = schur_based ? ℒ.schur(complex(sv[1:n₋, 1:n₋])) : nothing
+    red = MacroModelling.stein_reduction(Āv[i₊, :], sv[1:n₋, 1:n₋], alg)
     solve(R) = O == 2 ?
-        MacroModelling.second_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, schur_M = SM, schur_H = SH) :
-        MacroModelling.third_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, schur_M = SM, schur_H = SH)
+        MacroModelling.second_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, reduction = red) :
+        MacroModelling.third_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, reduction = red)
 
     Xv, ok, Zv = solve(Cv)
-    if !ok && !schur_based
+    if !ok && !MacroModelling.uses_schur_forms(alg)
         alg = :schur
-        SM = ℒ.schur(complex(Āv[i₊, :]))
-        SH = ℒ.schur(complex(sv[1:n₋, 1:n₋]))
+        red = MacroModelling.stein_reduction(Āv[i₊, :], sv[1:n₋, 1:n₋], alg)
         Xv, ok, Zv = solve(Cv)
     end
     ok || return C, false

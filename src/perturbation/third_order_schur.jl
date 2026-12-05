@@ -36,7 +36,7 @@ false) when the dense (x,x,x) block would need more than `max_bytes`.
 function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
                                     tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes(),
-                                    schur_M = nothing, schur_H = nothing)
+                                    reduction::Union{Nothing, SteinReduction} = nothing)
     tidx = third_order_triple_index
     nₑ₋ = n₋ + 1 + nₑ
     n₊ = length(i₊)
@@ -58,15 +58,14 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     G = sd[1:n₋, SE]
     E = collect(n₋ + 2:nₑ₋)
 
-    SM = !uses_schur_forms(stein_algorithm) ? nothing : schur_M === nothing ? ℒ.schur(complex(Ā₊)) : schur_M
-    SH = !uses_schur_forms(stein_algorithm) ? nothing : schur_H === nothing ? ℒ.schur(complex(hx)) : schur_H
+    red = reduction === nothing ? stein_reduction(Ā₊, hx, stein_algorithm) : reduction
 
     # (x,x,x)
     Cxxx = Matrix{Float64}(undef, n₊, n₋^3)
     @inbounds for a in 1:n₋, b in 1:n₋, c in 1:n₋
         copyto!(view(Cxxx, :, ((a - 1) * n₋ + (b - 1)) * n₋ + c), view(C₊, :, tidx(a, b, c)))
     end
-    Y0, res0 = solve_kron3_stein(Ā₊, hx, Cxxx, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Y0, res0 = solve_kron3_stein(Ā₊, hx, Cxxx, reduction = red, algorithm = stein_algorithm, tol = tol)
     Cxxx = nothing
 
     # (x,x,1)
@@ -74,7 +73,7 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     @inbounds for a in 1:n₋, b in 1:n₋
         copyto!(view(Cxx1, :, (a - 1) * n₋ + b), view(C₊, :, tidx(a, b, c0)))
     end
-    Y1, res1 = solve_kron_stein(Ā₊, hx, Cxx1, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Y1, res1 = solve_kron_stein(Ā₊, hx, Cxx1, reduction = red, algorithm = stein_algorithm, tol = tol)
 
     if !(res0 < tol) || !(res1 < tol)
         @debug "third_order_schur_solve residuals" res0 res1 tol
@@ -119,7 +118,7 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
 
     # (x,1,1)
     Cx11 = C₊[:, [tidx(a, c0, c0) for a in 1:n₋]]
-    Y2, res2 = solve_stein(Ā₊, hx, Cx11 + Ā₊ * (Q * hx), schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Y2, res2 = solve_stein(Ā₊, hx, Cx11 + Ā₊ * (Q * hx), reduction = red, algorithm = stein_algorithm, tol = tol)
     if !(res2 < tol)
         return C, false, zeros(0, 0)
     end
@@ -198,8 +197,7 @@ function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{
     end
     F = transpose(Ā) * Gs
 
-    SM = uses_schur_forms(stein_algorithm) ? ℒ.schur(complex(Ā₊t)) : nothing
-    SH = uses_schur_forms(stein_algorithm) ? ℒ.schur(complex(hxt)) : nothing
+    red = stein_reduction(Ā₊t, hxt, stein_algorithm)
 
     # (1,1,1)
     j111 = tidx(c0, c0, c0)
@@ -216,7 +214,7 @@ function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{
     QE11 = F[:, [tidx(e, c0, c0) for e in E]]
     Fx11 = F[:, [tidx(d, c0, c0) for d in 1:n₋]]
     QE11hu = QE11 * hut
-    Qx11, res2 = solve_stein(Ā₊t, hxt, Ā₊t * QE11hu + Fx11, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Qx11, res2 = solve_stein(Ā₊t, hxt, Ā₊t * QE11hu + Fx11, reduction = red, algorithm = stein_algorithm, tol = tol)
     Vx11 = Qx11 * hxt
     Vx11 .+= QE11hu
     AVx11 = Ā₊t * Vx11
@@ -235,7 +233,7 @@ function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{
     @inbounds for a in 1:n₋, b in 1:n₋
         copyto!(view(Fxx1, :, (a - 1) * n₋ + b), view(F, :, tidx(a, b, c0)))
     end
-    Qxx1, res1 = solve_kron_stein(Ā₊t, hxt, Ā₊t * rest1 + Fxx1, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Qxx1, res1 = solve_kron_stein(Ā₊t, hxt, Ā₊t * rest1 + Fxx1, reduction = red, algorithm = stein_algorithm, tol = tol)
     Vxx1 = kron_right(Qxx1, hxt, hxt)
     Vxx1 .+= rest1
 
@@ -262,7 +260,7 @@ function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{
     @inbounds for a in 1:n₋, b in 1:n₋, c in 1:n₋
         copyto!(view(Fxxx, :, ((a - 1) * n₋ + (b - 1)) * n₋ + c), view(F, :, tidx(a, b, c)))
     end
-    Qxxx, res0 = solve_kron3_stein(Ā₊t, hxt, Ā₊t * rest0 + Fxxx, schur_M = SM, schur_H = SH, algorithm = stein_algorithm, tol = tol)
+    Qxxx, res0 = solve_kron3_stein(Ā₊t, hxt, Ā₊t * rest0 + Fxxx, reduction = red, algorithm = stein_algorithm, tol = tol)
     Fxxx = nothing
     if !(res0 < tol) || !(res1 < tol) || !(res2 < tol)
         return Gc, false
@@ -439,9 +437,9 @@ Structured solve of the compressed third-order equation `X = A X B + C`
 function third_order_schur_solve(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
                                     tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes(),
-                                    schur_M = nothing, schur_H = nothing)
+                                    reduction::Union{Nothing, SteinReduction} = nothing)
     X, solved, Z = third_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm,
-                                                max_bytes = max_bytes, schur_M = schur_M, schur_H = schur_H)
+                                                max_bytes = max_bytes, reduction = reduction)
     # retry with the Schur kernel, then with doubling (less memory)
     for alg in (:schur, :doubling)
         (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue

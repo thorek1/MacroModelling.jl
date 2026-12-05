@@ -114,6 +114,32 @@ end
         end
     end
 
+    # rank-deficient M and H (the Rust rank reductions)
+    p2, m2 = 6, 5
+    M2 = randn(p2, 3) * randn(3, p2); M2 .*= 0.7 / maximum(abs.(ℒ.eigvals(M2)))
+    H2 = randn(m2, 2) * randn(2, m2); H2 .*= 0.8 / maximum(abs.(ℒ.eigvals(H2)))
+    red = MMschur.stein_reduction(M2, H2, :schur)
+    @test red.reduce_M && size(red.F) == (3, 3)
+    @test red.reduce_H && size(red.K) == (2, 2)
+    for k in 1:3
+        K = k == 1 ? H2 : k == 2 ? ℒ.kron(H2, H2) : ℒ.kron(H2, ℒ.kron(H2, H2))
+        R = randn(p2, m2^k)
+        Yref = reshape((ℒ.I - ℒ.kron(K', M2)) \ vec(R), p2, m2^k)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            Y, res = MMschur.solve_stein_structured(M2, H2, R, k, algorithm = alg)
+            @test res < 1e-10
+            @test isapprox(Y, Yref, rtol = 1e-9)
+        end
+        # only one of the two reduced
+        for (Mx, Hx) in ((M2, H), (M, H2))
+            Kx = k == 1 ? Hx : k == 2 ? ℒ.kron(Hx, Hx) : ℒ.kron(Hx, ℒ.kron(Hx, Hx))
+            Rx = randn(size(Mx, 1), size(Hx, 1)^k)
+            Yx, resx = MMschur.solve_stein_structured(Mx, Hx, Rx, k)
+            @test resx < 1e-10
+            @test isapprox(Yx, reshape((ℒ.I - ℒ.kron(Kx', Mx)) \ vec(Rx), size(Rx)), rtol = 1e-9)
+        end
+    end
+
     for (n, i₊, n₋, nₑ) in [(8, [2, 4, 5, 7], 3, 2), (7, [2, 4, 5], 2, 2)]
         nₑ₋ = n₋ + 1 + nₑ
         Ā, A, s, B = schur_reference_problem(n, i₊, n₋, nₑ)
@@ -223,6 +249,21 @@ end
         MMschur.clear_solution_caches!(FS2000, :third_order)
         x = get_solution(FS2000, algorithm = :third_order, sylvester_algorithm = (alg, alg))
         @test isapprox(collect(x), collect(ref), rtol = 1e-9)
+    end
+end
+
+@testset "Rank-reduced and full Stein solves give the same solution" begin
+    include("../models/Smets_Wouters_2007.jl")
+    get_solution(Smets_Wouters_2007)
+    MMschur.clear_solution_caches!(Smets_Wouters_2007, :third_order)
+    a = get_solution(Smets_Wouters_2007, algorithm = :third_order)
+    MMschur.STEIN_RANK_REDUCTION[] = false
+    try
+        MMschur.clear_solution_caches!(Smets_Wouters_2007, :third_order)
+        b = get_solution(Smets_Wouters_2007, algorithm = :third_order)
+        @test isapprox(collect(a), collect(b), rtol = 1e-9)
+    finally
+        MMschur.STEIN_RANK_REDUCTION[] = true
     end
 end
 
