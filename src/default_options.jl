@@ -205,12 +205,15 @@ const DEFAULT_QME_THRESHOLD = 1000000
 const DEFAULT_LARGE_QME_ALGORITHM = :doubling
 const DEFAULT_QME_SELECTOR = 𝓂 -> (𝓂.constants.post_model_macro.nVars - 𝓂.constants.post_model_macro.nPresent_only)^2 > DEFAULT_QME_THRESHOLD ? DEFAULT_LARGE_QME_ALGORITHM : DEFAULT_QME_ALGORITHM
 const DEFAULT_LYAPUNOV_ALGORITHM = :doubling
+# Size gate for the full Sylvester equation A X B + C = X (B formed). It is
+# only used when the structured state-block solve fails (or for a generic
+# Sylvester equation with :schur); size = number of columns of B.
 const DEFAULT_SYLVESTER_ALGORITHM = :doubling
 const DEFAULT_SYLVESTER_THRESHOLD = 10000
 const DEFAULT_LARGE_SYLVESTER_ALGORITHM = :bicgstab
-# Second order: the state-block Schur solver (falls back to :doubling).
+# Second and third order: the structured state-block solve; sylvester_algorithm
+# picks the solver of its Stein equations (see second_order_schur.jl).
 const DEFAULT_SECOND_ORDER_SYLVESTER_ALGORITHM = :schur
-# Third order: the state-block Schur solver (falls back by size to :doubling or :bicgstab).
 const DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM = :schur
 const DEFAULT_SYLVESTER_SELECTOR = 𝓂 -> DEFAULT_SECOND_ORDER_SYLVESTER_ALGORITHM
 
