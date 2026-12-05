@@ -2777,10 +2777,39 @@ function rrule(::typeof(calculate_covariance),
         B_states = Ps[past_idx, :]
         # Cold solve, as in `calculate_covariance`, so repeated calls give the same Σ.
         lyap_ws = ensure_lyapunov_workspace!(𝓂.workspaces, nPast, :first_order)
-        lyap_out, lyap_pb = rrule(solve_lyapunov_equation, B_states, CC[past_idx, past_idx], lyap_ws;
-                                    lyapunov_algorithm = opts.lyapunov_algorithm,
-                                    tol = opts.tol.first_order.ad.lyapunov,
-                                    verbose = opts.verbose)
+        red = S === Float64 && use_lyapunov_reduction(nPast) ? lyapunov_reduction(B_states) : nothing
+        if red !== nothing && is_reduced(red)
+            # Same equation, solved on the rank levels of B (forward and adjoint).
+            # The core adjoint reuses the core rrule (doubling power cache).
+            core_ws = lyap_ws.n == size(red.core, 1) ? lyap_ws : Lyapunov_workspace(size(red.core, 1))
+            core_pb = Ref{Any}(nothing)
+            core_solve = function (K, Qc)
+                out, pb = rrule(solve_lyapunov_equation, K, Qc, core_ws;
+                                lyapunov_algorithm = opts.lyapunov_algorithm,
+                                tol = opts.tol.first_order.ad.lyapunov,
+                                verbose = opts.verbose)
+                core_pb[] = pb
+                return out[1], out[2]
+            end
+            lyap_out = reduced_lyapunov_solve(red, CC[past_idx, past_idx], core_solve)
+            Y_red = lyap_out[1]
+            B_red = Matrix{Float64}(B_states)
+            core_adjoint = function (Kt, Q̄)
+                g = core_pb[] === nothing ? nothing : core_pb[]((Q̄, NoTangent()))
+                return (g === nothing || g[3] isa AbstractZero ? zeros(size(Q̄)) : Matrix{Float64}(g[3])), true
+            end
+            lyap_pb = function (Δ)
+                Ȳ = Matrix{Float64}(unthunk(Δ[1]))
+                # X = B' X B + Ȳ;  ∂Q = X,  ∂B = X B Y' + X' B Y
+                X, _ = reduced_lyapunov_solve(red, Ȳ, core_adjoint; adjoint = true)
+                return NoTangent(), X * B_red * Y_red' + X' * B_red * Y_red, X, NoTangent()
+            end
+        else
+            lyap_out, lyap_pb = rrule(solve_lyapunov_equation, B_states, CC[past_idx, past_idx], lyap_ws;
+                                        lyapunov_algorithm = opts.lyapunov_algorithm,
+                                        tol = opts.tol.first_order.ad.lyapunov,
+                                        verbose = opts.verbose)
+        end
         Y_states = Matrix(lyap_out[1])
         covar_raw = Ps * Y_states * Ps' + CC
         covar_raw = (covar_raw + covar_raw') / 2

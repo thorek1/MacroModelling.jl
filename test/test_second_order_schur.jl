@@ -267,6 +267,49 @@ end
     end
 end
 
+@testset "Rank-reduced first-order Lyapunov solve (covariance)" begin
+    Random.seed!(7)
+    n = 12
+    # rank 7, with a nested rank loss (D C is rank-deficient again)
+    L = randn(n, 5); R = randn(5, n)
+    B = L * R + randn(n, 2) * randn(2, n)
+    B .*= 0.9 / maximum(abs.(ℒ.eigvals(B)))
+    B[:, 1] .= 0
+    Q0 = randn(n, 3); Q = Q0 * Q0'
+    red = MMschur.lyapunov_reduction(B)
+    @test MMschur.is_reduced(red)
+    @test size(red.core, 1) < n
+    core = (K, Qc) -> (MMschur.solve_lyapunov_equation(K, Qc, MMschur.Lyapunov_workspace(size(K, 1)))[1], true)
+    Y, ok = MMschur.reduced_lyapunov_solve(red, Q, core)
+    @test ok
+    @test ℒ.norm(Y - B * Y * B' - Q) / ℒ.norm(Q) < 1e-10
+    Ȳ = randn(n, n)
+    X, _ = MMschur.reduced_lyapunov_solve(red, Ȳ, core; adjoint = true)
+    @test ℒ.norm(X - B' * X * B - Ȳ) / ℒ.norm(Ȳ) < 1e-10
+
+    include("../models/Smets_Wouters_2007.jl")
+    get_solution(Smets_Wouters_2007)
+    p0 = copy(Smets_Wouters_2007.parameter_values)
+    clear_cov() = (Smets_Wouters_2007.caches.valid_for.covariance_first_order = Float64[])
+    f(p) = (clear_cov(); sum(abs2, MMschur.calculate_covariance(p, Smets_Wouters_2007)[1]))
+    old_min = MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[]
+    MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[] = 0
+    vals = []; grads = []
+    for on in (false, true)
+        MMschur.LYAPUNOV_RANK_REDUCTION[] = on
+        try
+            clear_cov()
+            push!(vals, copy(MMschur.calculate_covariance(p0, Smets_Wouters_2007)[1]))
+            push!(grads, Zygote.gradient(f, p0)[1])
+        finally
+            MMschur.LYAPUNOV_RANK_REDUCTION[] = true
+        end
+    end
+    MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[] = old_min
+    @test isapprox(vals[1], vals[2], rtol = 1e-10)
+    @test isapprox(grads[1], grads[2], rtol = 1e-9)
+end
+
 @testset "Cold steady state and second order after a cache reset (GNSS_2010)" begin
     include("../models/GNSS_2010.jl")
     ss0 = collect(get_SS(GNSS_2010, derivatives = false))
