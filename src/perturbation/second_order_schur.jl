@@ -253,16 +253,53 @@ function stein_schur(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64},
     end
 end
 
-# Doubling: after j steps Y = Σ_{i < 2^j} Mⁱ R (H^{⊗k})ⁱ.
+# B = Y * H^{⊗k} for square H (m × m), Y p × mᵏ, as mode products, in place.
+# A is a work array of the same size as Y. Columns are ordered with the last
+# Kronecker factor fastest, as in `kron_right` / `kron_right3`.
+function kron_power_right!(B::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Float64}, k::Int, A::Matrix{Float64})
+    p = size(Y, 1)
+    m = size(H, 1)
+    if k == 1
+        ℒ.mul!(B, Y, H)
+        return B
+    end
+    # fastest mode: each p × m slice times H
+    nslices = m^(k - 1)
+    Yv = reshape(Y, p, m, nslices)
+    Av = reshape(A, p, m, nslices)
+    @inbounds for c in 1:nslices
+        ℒ.mul!(view(Av, :, :, c), view(Yv, :, :, c), H)
+    end
+    if k == 2
+        # slowest mode
+        ℒ.mul!(reshape(B, p * m, m), reshape(A, p * m, m), H)
+        return B
+    end
+    # k == 3: middle mode, then slowest mode
+    Av4 = reshape(A, p * m, m, m)
+    Bv4 = reshape(B, p * m, m, m)
+    @inbounds for c in 1:m
+        ℒ.mul!(view(Bv4, :, :, c), view(Av4, :, :, c), H)
+    end
+    ℒ.mul!(reshape(A, p * m * m, m), reshape(B, p * m * m, m), H)
+    copyto!(B, A)
+    return B
+end
+
+# Doubling: after j steps Y = Σ_{i < 2^j} Mⁱ R (H^{⊗k})ⁱ. Two work arrays of
+# the size of Y; no allocation per step apart from the small M, H squares.
 function stein_doubling(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}, k::Int;
                         maxiter::Int = 64)
     Y = copy(R)
-    Mj = M
-    Hj = H
+    A = similar(Y)
+    B = similar(Y)
+    Mj = copy(M)
+    Hj = copy(H)
     for _ in 1:maxiter
-        ΔY = Mj * kron_power_right(Y, Hj, k)
-        Y .+= ΔY
-        nΔ = ℒ.norm(ΔY)
+        kron_power_right!(B, Y, Hj, k, A)     # B = Y Hj^{⊗k}
+        ℒ.mul!(A, Mj, B)                      # A = Mj Y Hj^{⊗k}
+        Y .+= A
+        nΔ = ℒ.norm(A)
         (nΔ ≤ eps() * max(ℒ.norm(Y), eps()) || !isfinite(nΔ)) && break
         Mj = Mj * Mj
         Hj = Hj * Hj

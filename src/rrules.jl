@@ -367,8 +367,8 @@ function rrule(::typeof(calculate_hessian),
         hessian_funcs.f_parameters(caches_obj.hessian_parameters, parameters, SS_and_pars)
         hessian_funcs.f_SS_and_pars(caches_obj.hessian_SS_and_pars, parameters, SS_and_pars)
 
-        ∂parameters = caches_obj.hessian_parameters * ∂∇₂_vec
-        ∂SS_and_pars = caches_obj.hessian_SS_and_pars * ∂∇₂_vec
+        ∂parameters = ℒ.transpose(caches_obj.hessian_parameters) * ∂∇₂_vec
+        ∂SS_and_pars = ℒ.transpose(caches_obj.hessian_SS_and_pars) * ∂∇₂_vec
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end
@@ -397,8 +397,8 @@ function rrule(::typeof(calculate_third_order_derivatives),
         third_order_derivatives_funcs.f_parameters(caches_obj.third_order_derivatives_parameters, parameters, SS_and_pars)
         third_order_derivatives_funcs.f_SS_and_pars(caches_obj.third_order_derivatives_SS_and_pars, parameters, SS_and_pars)
         
-        ∂parameters = caches_obj.third_order_derivatives_parameters * ∂∇₃_vec
-        ∂SS_and_pars = caches_obj.third_order_derivatives_SS_and_pars * ∂∇₃_vec
+        ∂parameters = ℒ.transpose(caches_obj.third_order_derivatives_parameters) * ∂∇₃_vec
+        ∂SS_and_pars = ℒ.transpose(caches_obj.third_order_derivatives_SS_and_pars) * ∂∇₃_vec
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end

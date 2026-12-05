@@ -1,7 +1,7 @@
 using Test
 using MacroModelling
 import LinearAlgebra as ℒ
-import SparseArrays: sparse, sparsevec, findnz
+import SparseArrays: sparse, sparsevec, findnz, spzeros, spdiagm
 using Random
 import Zygote
 import ForwardDiff
@@ -104,6 +104,8 @@ end
     for k in 1:3
         K = k == 1 ? H : k == 2 ? ℒ.kron(H, H) : ℒ.kron(H, ℒ.kron(H, H))
         R = randn(p, m^k)
+        Bk = similar(R); Ak = similar(R)
+        @test MMschur.kron_power_right!(Bk, R, H, k, Ak) ≈ R * K
         Yref = reshape((ℒ.I - ℒ.kron(K', M)) \ vec(R), p, m^k)
         for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
             Y, res = MMschur.solve_stein_structured(M, H, R, k, algorithm = alg)
@@ -142,6 +144,29 @@ end
             @test isapprox(∂C₃, ∂C₃ref, rtol = 1e-9)
         end
     end
+end
+
+@testset "Third-order auxiliary matrices and tall sparse builder" begin
+    for m in (2, 3, 5)
+        N = m^3
+        old = Int[]
+        for k in 1:m, j in 1:m, i in 1:m
+            s = sort([k,j,i]); push!(old, (s[3]-1)*m^2 + (s[2]-1)*m + s[1])
+        end
+        @test MMschur.sorted_triple_indices(m) == old
+        colls3 = [m^2 * (i-1) + m * (k-1) + l for i in 1:m for k in 1:i for l in 1:k]
+        C∇₃ = sparse(colls3, 1:length(colls3), 1.0)
+        @test MMschur.compressed_triple_selector(m) == C∇₃' * sparse(old, 1:N, 1)
+        M = reshape(1:N,1,m,m,m)
+        P = spzeros(N,N)
+        for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)); MMschur.add_sparse_entries!(P, PermutedDimsArray(M,pd)); end
+        @test MMschur.sum_of_permutation_matrices(N, (vec(PermutedDimsArray(M,pd)) for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)))...) == P
+        perm = vec(permutedims(reshape(1:N,m,m,m),(3,1,2)))
+        @test MMschur.row_permutation_matrix(perm) == sparse(spdiagm(ones(N))[perm,:])
+        @test MMschur.col_permutation_matrix(perm) == sparse(spdiagm(ones(N))[:,perm])
+    end
+    I = [3, 1, 3, 2]; J = [1, 2, 1, 2]; V = [1.0, 2.0, 3.0, 4.0]
+    @test MMschur.tall_sparse_from_triplets(I, J, V, 5, 2) == sparse(I, J, V, 5, 2)
 end
 
 @testset "Schur pullback and tangent of X₊ B(s) match the dense B" begin

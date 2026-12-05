@@ -445,6 +445,42 @@ function set_up_steady_state_solver!(𝓂::ℳ; verbose::Bool, silent::Bool, ss_
 end
 
 
+"""
+    tall_sparse_from_triplets(I, J, V, m, n)
+
+`sparse(I, J, V, m, n)` (duplicates summed) for a matrix with very many rows
+and few columns. `SparseArrays.sparse!` allocates work arrays of length `m + 1`
+(the CSR row pointer), which for the third-order parameter derivatives of large
+models (m = nϵ · ncols, about 2e9 for NAWM) does not fit in memory. This
+builds the CSC arrays directly: memory O(length(I) + n).
+"""
+function tall_sparse_from_triplets(I::Vector{Int}, J::Vector{Int}, V::Vector{T}, m::Integer, n::Integer) where T
+    m = Int(m); n = Int(n)
+    perm = sortperm(collect(zip(J, I)))
+    colptr = zeros(Int, n + 1)
+    rowval = Int[]
+    nzval = T[]
+    sizehint!(rowval, length(I)); sizehint!(nzval, length(I))
+    last_i = 0; last_j = 0
+    @inbounds for k in perm
+        i = I[k]; j = J[k]
+        (1 ≤ i ≤ m && 1 ≤ j ≤ n) || throw(ArgumentError("index ($i, $j) out of bounds for a $m × $n matrix"))
+        if i == last_i && j == last_j
+            nzval[end] = nzval[end] + V[k]
+        else
+            push!(rowval, i); push!(nzval, V[k])
+            colptr[j + 1] += 1
+            last_i = i; last_j = j
+        end
+    end
+    colptr[1] = 1
+    @inbounds for j in 1:n
+        colptr[j + 1] += colptr[j]
+    end
+    return SparseMatrixCSC{T, Int}(m, n, colptr, rowval, nzval)
+end
+
+
 function take_nth_order_derivatives(
     dyn_equations::Vector{T},
     𝔙::Vector{Symbol},
@@ -526,7 +562,7 @@ function take_nth_order_derivatives(
         end
     end
 
-    spP_order_1 = sparse!(sparse_rows_1_P, sparse_cols_1_P, sparse_vals_1_P, P_nrows_1, P_ncols_1)
+    spP_order_1 = tall_sparse_from_triplets(sparse_rows_1_P, sparse_cols_1_P, sparse_vals_1_P, P_nrows_1, P_ncols_1)
 
 
     # Store the pair for order 1
@@ -785,7 +821,7 @@ function take_nth_order_derivatives(
 
             # Construct the P-derivative sparse matrix for order n
             # Dimensions are (rows of spX_order_n * cols of spX_order_n) x np
-            spP_order_n = sparse!(sparse_rows_n_P, sparse_cols_n_P, sparse_vals_n_P, P_nrows_n, P_ncols_n)
+            spP_order_n = tall_sparse_from_triplets(sparse_rows_n_P, sparse_cols_n_P, sparse_vals_n_P, P_nrows_n, P_ncols_n)
 
             # Store the pair (X-matrix, P-matrix) for order n
             push!(results, (spX_order_n, spP_order_n))
@@ -909,8 +945,14 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
 
     derivatives = take_nth_order_derivatives(dyn_equations, 𝔙, 𝔓, SS_mapping, nps, nxs)
 
-    function prepare_sensitivity_buffer(derivative_sensitivities)
-        transposed = derivative_sensitivities isa SparseMatrixCSC ? sparse(transpose(derivative_sensitivities)) : permutedims(derivative_sensitivities)
+    # transpose = true: stored as (targets × vec(∇)), used for the Jacobian.
+    # transpose = false: stored as (vec(∇) × targets), used for the Hessian and
+    # third-order derivatives. vec(∇) has nϵ · ncols entries (about 2e9 at third
+    # order for NAWM), and a CSC matrix with that many columns needs a column
+    # pointer of that length; with that many rows it does not.
+    function prepare_sensitivity_buffer(derivative_sensitivities; transpose::Bool = true)
+        transposed = !transpose ? derivative_sensitivities :
+                        derivative_sensitivities isa SparseMatrixCSC ? sparse(ℒ.transpose(derivative_sensitivities)) : permutedims(derivative_sensitivities)
         local nz_count = nnz(transposed)
 
         if (nz_count / length(transposed) > density_threshold) || (length(transposed) < min_length)
@@ -1064,7 +1106,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             𝓂.caches.hessian = buffer
 
 
-            ∇₂_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,1:nps])
+            ∇₂_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,1:nps], transpose = false)
 
 
             func_∇₂_parameters = build_symbolic_function(∇₂_parameters_mat, [𝔓, 𝔙])
@@ -1072,7 +1114,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             𝓂.caches.hessian_parameters = buffer_parameters
         
 
-            ∇₂_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,nps+1:end])
+            ∇₂_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,nps+1:end], transpose = false)
 
 
             func_∇₂_SS_and_pars = build_symbolic_function(∇₂_SS_and_pars_mat, [𝔓, 𝔙])
@@ -1110,7 +1152,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             𝓂.caches.third_order_derivatives = buffer
 
 
-            ∇₃_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,1:nps])
+            ∇₃_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,1:nps], transpose = false)
 
 
             func_∇₃_parameters = build_symbolic_function(∇₃_parameters_mat, [𝔓, 𝔙])
@@ -1118,7 +1160,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             𝓂.caches.third_order_derivatives_parameters = buffer_parameters
         
 
-            ∇₃_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,nps+1:end])
+            ∇₃_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,nps+1:end], transpose = false)
 
 
             func_∇₃_SS_and_pars = build_symbolic_function(∇₃_SS_and_pars_mat, [𝔓, 𝔙])

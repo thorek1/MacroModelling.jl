@@ -879,6 +879,61 @@ function add_sparse_entries!(P, perm)
     end
 end
 
+# Sum of the permutation matrices with entries (perm[i], i), built in one pass
+# (inserting into a SparseMatrixCSC entry by entry is quadratic in nnz).
+function sum_of_permutation_matrices(N::Int, perms...)
+    I = Vector{Int}(undef, N * length(perms))
+    J = Vector{Int}(undef, N * length(perms))
+    o = 0
+    for perm in perms
+        @inbounds for i in 1:N
+            I[o + i] = perm[i]
+            J[o + i] = i
+        end
+        o += N
+    end
+    return sparse(I, J, ones(length(I)), N, N)
+end
+
+# Row permutation of the identity: Matrix(I)[perm, :] (entries (i, perm[i])).
+row_permutation_matrix(perm::AbstractVector{Int}) = sparse(collect(1:length(perm)), collect(perm), ones(length(perm)), length(perm), length(perm))
+# Column permutation of the identity: Matrix(I)[:, perm] (entries (perm[j], j)).
+col_permutation_matrix(perm::AbstractVector{Int}) = sparse(collect(perm), collect(1:length(perm)), ones(length(perm)), length(perm), length(perm))
+
+# Index of the sorted triple (k, j, i) in the uncompressed cube of side m,
+# for all (k, j, i) in column-major order of (i, j, k).
+function sorted_triple_indices(m::Int)
+    idxs = Vector{Int}(undef, m^3)
+    t = 0
+    @inbounds for k in 1:m, j in 1:m, i in 1:m
+        a, b, c = k, j, i
+        if a > b; a, b = b, a; end
+        if b > c; b, c = c, b; end
+        if a > b; a, b = b, a; end
+        t += 1
+        idxs[t] = (c - 1) * m^2 + (b - 1) * m + a
+    end
+    return idxs
+end
+
+
+# Selector from uncompressed third-order columns (m³, column-major (l, k, i))
+# to compressed columns (i ≥ k ≥ l): column u has a one at the compressed index
+# of the sorted triple of u.
+function compressed_triple_selector(m::Int)
+    N = m^3
+    rows = Vector{Int}(undef, N)
+    t = 0
+    @inbounds for k in 1:m, j in 1:m, i in 1:m
+        a, b, c = k, j, i
+        if a > b; a, b = b, a; end
+        if b > c; b, c = c, b; end
+        if a > b; a, b = b, a; end
+        t += 1
+        rows[t] = (c - 1) * c * (c + 1) ÷ 6 + (b - 1) * b ÷ 2 + a
+    end
+    return SparseMatrixCSC{Int, Int}(m * (m + 1) * (m + 2) ÷ 6, N, collect(1:N + 1), rows, ones(Int, N))
+end
 
 function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_indices::Vector{Int})
     T = constants.post_model_macro
@@ -897,32 +952,17 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
     colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
     𝐂∇₃ = sparse(colls3, 1:length(colls3) , 1.0)
     
-    idxs = Int[]
-    for k in 1:nₑ₋
-        for j in 1:nₑ₋
-            for i in 1:nₑ₋
-                sorted_ids = sort([k,j,i])
-                push!(idxs, (sorted_ids[3] - 1) * nₑ₋ ^ 2 + (sorted_ids[2] - 1) * nₑ₋ + sorted_ids[1])
-            end
-        end
-    end
-    
-    𝐔∇₃ = 𝐂∇₃' * sparse(idxs,1:nₑ₋ ^ 3, 1)
+    # 𝐔∇₃ maps every uncompressed column (any order of the triple) to its
+    # compressed column; built directly (the product 𝐂∇₃' * selector needs
+    # several n̄³-sized temporaries, n̄³ ≈ 6.6e7 for NAWM).
+    𝐔∇₃ = compressed_triple_selector(nₑ₋)
 
     # compression matrices for third order transition matrix
     nₑ₋ = n₋ + 1 + nₑ
     colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
     𝐂₃ = sparse(colls3, 1:length(colls3) , 1.0)
     
-    idxs = Int[]
-    for k in 1:nₑ₋
-        for j in 1:nₑ₋
-            for i in 1:nₑ₋
-                sorted_ids = sort([k,j,i])
-                push!(idxs, (sorted_ids[3] - 1) * nₑ₋ ^ 2 + (sorted_ids[2] - 1) * nₑ₋ + sorted_ids[1])
-            end
-        end
-    end
+    idxs = sorted_triple_indices(nₑ₋)
     
     𝐔₃ = 𝐂₃' * sparse(idxs,1:nₑ₋ ^ 3, 1)
     
@@ -941,45 +981,43 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
     # permutation matrices
     M = reshape(1:nₑ₋^3,1,nₑ₋,nₑ₋,nₑ₋)
 
-    𝐏 = spzeros(nₑ₋^3, nₑ₋^3)  # Preallocate the sparse matrix
-
-    # Create the permutations directly
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 4, 2, 3)))
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 2, 4, 3)))
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 2, 3, 4)))
+    𝐏 = sum_of_permutation_matrices(nₑ₋^3, vec(PermutedDimsArray(M, (1, 4, 2, 3))),
+                                            vec(PermutedDimsArray(M, (1, 2, 4, 3))),
+                                            vec(PermutedDimsArray(M, (1, 2, 3, 4))))
 
     # 𝐏 = @views sparse(reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 4, 2, 3])],nₑ₋^3,nₑ₋^3)
     #                     + reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 2, 4, 3])],nₑ₋^3,nₑ₋^3)
     #                     + reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 2, 3, 4])],nₑ₋^3,nₑ₋^3))
 
-    𝐏₁ₗ = sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))),:])
-    𝐏₁ᵣ = sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3)))])
+    𝐏₁ₗ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))))
+    𝐏₁ᵣ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))))
 
-    𝐏₁ₗ̂  = @views sparse(spdiagm(ones(n̄^3))[vec(permutedims(reshape(1:n̄^3,n̄,n̄,n̄),(1,3,2))),:])
-    𝐏₂ₗ̂  = @views sparse(spdiagm(ones(n̄^3))[vec(permutedims(reshape(1:n̄^3,n̄,n̄,n̄),(3,1,2))),:])
+    # 𝐏₁ₗ̂ and 𝐏₂ₗ̂ (n̄³ × n̄³ permutations) are not used anywhere; they are
+    # left empty (about 1.6 GB each for NAWM).
+    𝐏₁ₗ̂  = spzeros(Int, 0, 0)
+    𝐏₂ₗ̂  = spzeros(Int, 0, 0)
 
-    𝐏₁ₗ̄ = @views sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))),:])
-    𝐏₂ₗ̄ = @views sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))),:])
+    𝐏₁ₗ̄ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))))
+    𝐏₂ₗ̄ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))))
 
 
-    𝐏₁ᵣ̃ = @views sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2)))])
-    𝐏₂ᵣ̃ = @views sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2)))])
+    𝐏₁ᵣ̃ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))))
+    𝐏₂ᵣ̃ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))))
 
-    ∇₃_col_indices_extended = Set{Int}(findnz(sparse(ones(Int,length(∇₃_col_indices)),∇₃_col_indices,ones(Int,length(∇₃_col_indices)),1,size(𝐔∇₃,1)) * 𝐔∇₃)[2])
-
-    nonnull_columns = Set{Int}()
-    for i in 1:n̄ 
-        for j in i:n̄ 
-            for k in j:n̄ 
-                if (n̄^2 * (i - 1)  + n̄ * (j - 1) + k) ∈ ∇₃_col_indices_extended
-                    push!(nonnull_columns,i)
-                    push!(nonnull_columns,j)
-                    push!(nonnull_columns,k)
-                end
-            end
+    # variables that appear in a structurally nonzero third-order derivative
+    # column (compressed triples i ≥ k ≥ l of the n̄ variables)
+    wanted = falses(n̄ * (n̄ + 1) * (n̄ + 2) ÷ 6)
+    wanted[∇₃_col_indices] .= true
+    nonnull = falses(n̄)
+    idx = 0
+    @inbounds for i in 1:n̄, k in 1:i, l in 1:k
+        idx += 1
+        if wanted[idx]
+            nonnull[i] = true; nonnull[k] = true; nonnull[l] = true
         end
     end
-    
+    nonnull_columns = findall(nonnull)
+
     𝐒𝐏 = sparse(collect(nonnull_columns), collect(nonnull_columns), 1, n̄, n̄)
 
     to = constants.third_order
@@ -2112,6 +2150,7 @@ end
 # Duplicate (I,J) entries resolved by sparse!(+).
 function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                     tol::AbstractFloat = eps(),
+                    dense_max_elements::Int = 250_000_000,
                     sparse_preallocation::Tuple{Vector{Int}, Vector{Int}, Vector{T}, Vector{Int}, Vector{Int}, Vector{Int}, Vector{T}} = (Int[], Int[], T[], Int[], Int[], Int[], T[])) where T <: Real
 
     if typeof(a) <: DenseMatrix{T}
@@ -2141,8 +2180,18 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
     row_cache_j = Vector{T}(undef, n_uj)
     row_cache_k = Vector{T}(undef, n_uj)
 
+    # Dense accumulator when the output fits (m × m3_cols elements). The IJV
+    # scatter below stores one entry per (row triple, column triple, nonzero
+    # of M) before duplicates are summed; on large models (NAWM: m = 230,
+    # m3_cols = 357,760) that is far more than the output itself and runs out
+    # of memory.
+    dense_out = m * m3_cols ≤ dense_max_elements
+    out_d = dense_out ? zeros(T, m, m3_cols) : zeros(T, 0, 0)
+
     # --- sparse IJV buffer management ---
-    if length(sparse_preallocation[1]) == 0
+    if dense_out
+        estimated_nnz = 0
+    elseif length(sparse_preallocation[1]) == 0
         estimated_nnz = floor(Int, max(m * m3_cols * (lennz / length(â)) ^ 4, 10000))
         resize!(sparse_preallocation[1], estimated_nnz)
         resize!(sparse_preallocation[2], estimated_nnz)
@@ -2224,6 +2273,12 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                                 scaled_val = val * inv_divisor
                                 col = col_partial + k2
 
+                                if dense_out
+                                    @inbounds for p_M in rng_M
+                                        out_d[rv_M[p_M], col] += nzv_M[p_M] * scaled_val
+                                    end
+                                    continue
+                                end
                                 # Direct IJV scatter through M[:, row]
                                 for p_M in rng_M
                                     k += 1
@@ -2243,6 +2298,15 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                 end
             end
         end
+    end
+
+    if dense_out
+        if tol > 0
+            @inbounds for idx in eachindex(out_d)
+                abs(out_d[idx]) ≤ tol && (out_d[idx] = zero(T))
+            end
+        end
+        return sparse(out_d)
     end
 
     resize!(I, k)
