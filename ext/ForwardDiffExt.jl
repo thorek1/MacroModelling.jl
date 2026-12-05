@@ -57,19 +57,30 @@ MacroModelling.primal(x::ℱ.Dual) = ℱ.value(x)
 function MacroModelling.schur_perturbation_solve_dual(::Val{O}, Ā::AbstractMatrix{ℱ.Dual{Z,Float64,N}},
                                     s::AbstractMatrix, C::AbstractMatrix{ℱ.Dual{Z,Float64,N}},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10) where {O,Z,N}
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur) where {O,Z,N}
     Āv = Matrix{Float64}(ℱ.value.(Ā))
     Cv = Matrix{Float64}(ℱ.value.(C))
     sv = Matrix{Float64}(ℱ.value.(s))
     nₑ₋ = n₋ + 1 + nₑ
     SE = [collect(1:n₋); collect(n₋ + 2:nₑ₋)]
-    SM = ℒ.schur(complex(Āv[i₊, :]))
-    SH = ℒ.schur(complex(sv[1:n₋, 1:n₋]))
+    # Schur forms are computed once and reused for every partial. If a
+    # non-Schur inner solver fails on the values, all partials use the Schur
+    # kernel too.
+    alg = stein_algorithm
+    schur_based = MacroModelling.uses_schur_forms(alg)
+    SM = schur_based ? ℒ.schur(complex(Āv[i₊, :])) : nothing
+    SH = schur_based ? ℒ.schur(complex(sv[1:n₋, 1:n₋])) : nothing
     solve(R) = O == 2 ?
-        MacroModelling.second_order_schur_solve(Āv, sv, R, i₊, n₋, nₑ, tol = tol, schur_M = SM, schur_H = SH) :
-        MacroModelling.third_order_schur_solve(Āv, sv, R, i₊, n₋, nₑ, tol = tol, schur_M = SM, schur_H = SH)
+        MacroModelling.second_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, schur_M = SM, schur_H = SH) :
+        MacroModelling.third_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, schur_M = SM, schur_H = SH)
 
     Xv, ok, Zv = solve(Cv)
+    if !ok && !schur_based
+        alg = :schur
+        SM = ℒ.schur(complex(Āv[i₊, :]))
+        SH = ℒ.schur(complex(sv[1:n₋, 1:n₋]))
+        Xv, ok, Zv = solve(Cv)
+    end
     ok || return C, false
 
     X₊ = Xv[i₊, :]

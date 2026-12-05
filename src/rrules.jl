@@ -6157,12 +6157,13 @@ function rrule(::typeof(calculate_second_order_solution),
     Ā_schur = zeros(0, 0)
     s_schur = zeros(0, 0)
     Z_schur = zeros(0, 0)
-    if S === Float64 && opts.sylvester_algorithm² == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm² ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         Ā_schur = Matrix{Float64}(A[:, i₊])
         s_schur = Matrix{Float64}(𝐒₁₋╱𝟏ₑ)
         𝐒₂, schur_used_2nd, Z_schur = second_order_schur_solve(Ā_schur, s_schur, Matrix{Float64}(C), i₊, n₋, nₑ,
-                                                        tol = opts.tol.second_order.ad.sylvester.acceptance_tol)
-        if opts.verbose println("Second order solution: state-block Schur solve - solved: $schur_used_2nd") end
+                                                        tol = opts.tol.second_order.ad.sylvester.acceptance_tol,
+                                                        stein_algorithm = opts.sylvester_algorithm²)
+        if opts.verbose println("Second order solution: structured solve ($(opts.sylvester_algorithm²)) - solved: $schur_used_2nd") end
     end
 
     𝐒₁₋╱𝟏ₑ = choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0)
@@ -6280,7 +6281,8 @@ function rrule(::typeof(calculate_second_order_solution),
         solved = false
         if schur_used_2nd
             ∂C, solved = second_order_schur_adjoint(Ā_schur, s_schur, Matrix{Float64}(∂𝐒₂), i₊, n₋, nₑ,
-                                                    tol = opts.tol.second_order.ad.sylvester.acceptance_tol)
+                                                    tol = opts.tol.second_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm²)
         end
         if !solved && !schur_used_2nd   # B was not formed on the Schur path
             ws = ℂ.sylvester_workspace
@@ -8244,12 +8246,13 @@ function rrule(::typeof(calculate_third_order_solution),
     Ā_schur3 = zeros(0, 0)
     s_schur3 = zeros(0, 0)
     Z_schur3 = zeros(0, 0)
-    if S === Float64 && opts.sylvester_algorithm³ == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm³ ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         Ā_schur3 = Matrix{Float64}(A[:, i₊])
         s_schur3 = Matrix{Float64}(𝐒₁₋╱𝟏ₑ)
         𝐒₃, schur_used_3rd, Z_schur3 = third_order_schur_solve(Ā_schur3, s_schur3, Matrix{Float64}(C), i₊, n₋, nₑ,
-                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol)
-        if opts.verbose println("Third order solution: state-block Schur solve - solved: $schur_used_3rd") end
+                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm³)
+        if opts.verbose println("Third order solution: structured solve ($(opts.sylvester_algorithm³)) - solved: $schur_used_3rd") end
     end
     B = schur_used_3rd ? spzeros(S, 0, 0) : build_B₃()
     sylv_alg_3rd = opts.sylvester_algorithm³ == :schur ? schur_fallback_sylvester_algorithm(size(C, 2)) : opts.sylvester_algorithm³
@@ -8346,7 +8349,8 @@ function rrule(::typeof(calculate_third_order_solution),
         slvd = false
         if schur_used_3rd
             ∂C_adj, slvd = third_order_schur_adjoint(Ā_schur3, s_schur3, Matrix{Float64}(∂𝐒₃), i₊, n₋, nₑ,
-                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol)
+                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm³)
         end
         if !slvd
             # Schur adjoint failed: the generic solver needs B

@@ -96,6 +96,54 @@ end
     end
 end
 
+@testset "Inner Stein solvers (sylvester_algorithm) on the structured path" begin
+    Random.seed!(10)
+    p, m = 4, 3
+    M = randn(p, p); M .*= 0.7 / maximum(abs.(ℒ.eigvals(M)))
+    H = randn(m, m); H .*= 0.8 / maximum(abs.(ℒ.eigvals(H)))
+    for k in 1:3
+        K = k == 1 ? H : k == 2 ? ℒ.kron(H, H) : ℒ.kron(H, ℒ.kron(H, H))
+        R = randn(p, m^k)
+        Yref = reshape((ℒ.I - ℒ.kron(K', M)) \ vec(R), p, m^k)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            Y, res = MMschur.solve_stein_structured(M, H, R, k, algorithm = alg)
+            @test res < 1e-10
+            @test isapprox(Y, Yref, rtol = 1e-9)
+        end
+    end
+
+    for (n, i₊, n₋, nₑ) in [(8, [2, 4, 5, 7], 3, 2), (7, [2, 4, 5], 2, 2)]
+        nₑ₋ = n₋ + 1 + nₑ
+        Ā, A, s, B = schur_reference_problem(n, i₊, n₋, nₑ)
+        C = randn(n, size(B, 1))
+        G = randn(n, size(B, 1))
+        Xref, ok, _ = MMschur.second_order_schur_solve(Ā, s, C, i₊, n₋, nₑ)
+        ∂Cref, _ = MMschur.second_order_schur_adjoint(Ā, s, G, i₊, n₋, nₑ)
+        redu = sparsevec(nₑ₋ - nₑ + 1:nₑ₋, 1)
+        redu_idxs = findnz(ℒ.kron(redu, redu))[1]
+        𝛔 = sparse(redu_idxs[Int.(range(1, nₑ^2, nₑ))], fill(n₋ * (nₑ₋ + 1) + 1, nₑ), 1.0, nₑ₋^2, nₑ₋^2)
+        B₃ = Matrix(MMschur.compressed_permuted_mixed_kron(sparse(s), 𝛔) + MMschur.compressed_kron³(sparse(s)))
+        C₃ = randn(n, size(B₃, 1))
+        G₃ = randn(n, size(B₃, 1))
+        X₃ref, _, _ = MMschur.third_order_schur_solve(Ā, s, C₃, i₊, n₋, nₑ)
+        ∂C₃ref, _ = MMschur.third_order_schur_adjoint(Ā, s, G₃, i₊, n₋, nₑ)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            X, ok, _ = MMschur.second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(X, Xref, rtol = 1e-9)
+            ∂C, ok = MMschur.second_order_schur_adjoint_inner(Ā, s, G, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(∂C, ∂Cref, rtol = 1e-9)
+            X₃, ok, _ = MMschur.third_order_schur_solve_inner(Ā, s, C₃, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(X₃, X₃ref, rtol = 1e-9)
+            ∂C₃, ok = MMschur.third_order_schur_adjoint_inner(Ā, s, G₃, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(∂C₃, ∂C₃ref, rtol = 1e-9)
+        end
+    end
+end
+
 @testset "Schur pullback and tangent of X₊ B(s) match the dense B" begin
     Random.seed!(11)
     for (n, i₊, n₋, nₑ) in [(7, [2, 4, 5], 2, 2), (9, [1, 3, 6, 8], 3, 2), (6, [2, 3], 1, 1)]
@@ -139,6 +187,18 @@ end
     MMschur.clear_solution_caches!(FS2000, :third_order)
     b = get_solution(FS2000, algorithm = :third_order, sylvester_algorithm = [:doubling, :doubling])
     @test isapprox(collect(a), collect(b), rtol = 1e-10)
+end
+
+@testset "All sylvester_algorithm values give the same higher-order solution" begin
+    include("../models/FS2000.jl")
+    get_solution(FS2000)
+    MMschur.clear_solution_caches!(FS2000, :third_order)
+    ref = get_solution(FS2000, algorithm = :third_order)
+    for alg in (:bartels_stewart, :doubling, :bicgstab, :gmres, :dqgmres)
+        MMschur.clear_solution_caches!(FS2000, :third_order)
+        x = get_solution(FS2000, algorithm = :third_order, sylvester_algorithm = (alg, alg))
+        @test isapprox(collect(x), collect(ref), rtol = 1e-9)
+    end
 end
 
 @testset "Cold steady state and second order after a cache reset (GNSS_2010)" begin
