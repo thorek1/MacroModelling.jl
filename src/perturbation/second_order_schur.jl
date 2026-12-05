@@ -680,8 +680,8 @@ end
 
 # ── Entry points with retry ──────────────────────────────────────────────────
 # The block split is always used. `stein_algorithm` chooses the inner Stein
-# solver. If a non-Schur inner solver fails, the Schur kernel is tried once
-# before the caller falls back to the full Sylvester equation.
+# solver. If it fails, the Schur kernel and then doubling are tried before
+# the caller falls back to the full Sylvester equation.
 
 """
     second_order_schur_solve(Ā, s, C, i₊, n₋, nₑ; tol, stein_algorithm)
@@ -695,9 +695,11 @@ function second_order_schur_solve(Ā::Matrix{Float64}, s::AbstractMatrix{Float64
                                     stein_algorithm::Symbol = :schur, schur_M = nothing, schur_H = nothing)
     X, solved, Z = second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm,
                                                     schur_M = schur_M, schur_H = schur_H)
-    if !solved && !uses_schur_forms(stein_algorithm)
-        @debug "Structured Stein solve with $stein_algorithm failed, retrying with :schur"
-        X, solved, Z = second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = :schur)
+    # retry with the Schur kernel, then with doubling
+    for alg in (:schur, :doubling)
+        (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue
+        @debug "Structured Stein solve with $stein_algorithm failed, retrying with $alg"
+        X, solved, Z = second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg)
     end
     return X, solved, Z
 end
@@ -711,9 +713,10 @@ function second_order_schur_adjoint(Ā::Matrix{Float64}, s::AbstractMatrix{Float
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int; tol::Float64 = 1e-10,
                                     stein_algorithm::Symbol = :schur)
     ∂C, solved = second_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm)
-    if !solved && !uses_schur_forms(stein_algorithm)
-        @debug "Structured Stein solve with $stein_algorithm failed, retrying with :schur"
-        ∂C, solved = second_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = :schur)
+    for alg in (:schur, :doubling)
+        (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue
+        @debug "Structured Stein adjoint solve with $stein_algorithm failed, retrying with $alg"
+        ∂C, solved = second_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg)
     end
     return ∂C, solved
 end

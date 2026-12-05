@@ -1,6 +1,6 @@
 @stable default_mode = "disable" begin
 
-schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_SYLVESTER_THRESHOLD ? DEFAULT_LARGE_SYLVESTER_ALGORITHM : DEFAULT_SYLVESTER_ALGORITHM
+schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_THRESHOLD ? DEFAULT_LARGE_FULL_SYLVESTER_ALGORITHM : DEFAULT_FULL_SYLVESTER_ALGORITHM
 
 # Available algorithms: 
 # :doubling     - fast, expensive part: B^2

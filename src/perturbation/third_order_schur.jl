@@ -11,6 +11,13 @@
 #   (1,1,1):  (I - Ā₊) Y = 3 Ā₊ Σᵢ X₊(1,eᵢ,eᵢ) + C₊,
 # and every column with a shock is explicit.
 
+# Memory guard for the dense (x,x,x) block (n₊ × n₋³). Measured peak use on
+# an n₊ = 47, n₋ = 106 block: about 74 bytes per element with the Schur kernel
+# (complex work arrays), about 40 with doubling or Krylov (real arrays).
+third_order_stein_bytes(stein_algorithm::Symbol, n₊::Int, n₋::Int) =
+    (uses_schur_forms(stein_algorithm) ? 80.0 : 48.0) * n₊ * float(n₋)^3
+third_order_structured_max_bytes() = Sys.total_memory() / 4
+
 @inline function third_order_triple_index(i::Int, k::Int, l::Int)
     # sort descending
     if i < k; i, k = k, i; end
@@ -28,7 +35,7 @@ false) when the dense (x,x,x) block would need more than `max_bytes`.
 """
 function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = 2.0e9,
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes(),
                                     schur_M = nothing, schur_H = nothing)
     tidx = third_order_triple_index
     nₑ₋ = n₋ + 1 + nₑ
@@ -38,7 +45,7 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     @assert nc == nₑ₋ * (nₑ₋ + 1) * (nₑ₋ + 2) ÷ 6
 
     # complex Ŷ, R̂ and real Y, R of the (x,x,x) block
-    if 48.0 * n₊ * n₋^3 > max_bytes
+    if third_order_stein_bytes(stein_algorithm, n₊, n₋) > max_bytes
         return C, false, zeros(0, 0)
     end
 
@@ -162,7 +169,7 @@ order). Returns `(∂C, solved)`.
 """
 function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, Gc::AbstractMatrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = 2.0e9)
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes())
     tidx = third_order_triple_index
     nₑ₋ = n₋ + 1 + nₑ
     n₊ = length(i₊)
@@ -171,7 +178,7 @@ function third_order_schur_adjoint_inner(Ā::Matrix{Float64}, s::AbstractMatrix{
     @assert nc == nₑ₋ * (nₑ₋ + 1) * (nₑ₋ + 2) ÷ 6
     SE = [collect(1:n₋); collect(n₋ + 2:nₑ₋)]
     nSE = length(SE)
-    if 48.0 * n₊ * n₋^3 + 16.0 * n₊ * nSE^3 > max_bytes
+    if third_order_stein_bytes(stein_algorithm, n₊, n₋) + 16.0 * n₊ * nSE^3 > max_bytes
         return Gc, false
     end
 
@@ -431,13 +438,15 @@ Structured solve of the compressed third-order equation `X = A X B + C`
 """
 function third_order_schur_solve(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, C::Matrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = 2.0e9,
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes(),
                                     schur_M = nothing, schur_H = nothing)
     X, solved, Z = third_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm,
                                                 max_bytes = max_bytes, schur_M = schur_M, schur_H = schur_H)
-    if !solved && !uses_schur_forms(stein_algorithm)
-        @debug "Structured Stein solve with $stein_algorithm failed, retrying with :schur"
-        X, solved, Z = third_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = :schur,
+    # retry with the Schur kernel, then with doubling (less memory)
+    for alg in (:schur, :doubling)
+        (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue
+        @debug "Structured Stein solve with $stein_algorithm failed, retrying with $alg"
+        X, solved, Z = third_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg,
                                                     max_bytes = max_bytes)
     end
     return X, solved, Z
@@ -450,12 +459,13 @@ Structured adjoint solve (see `third_order_schur_adjoint_inner`). Returns `(∂C
 """
 function third_order_schur_adjoint(Ā::Matrix{Float64}, s::AbstractMatrix{Float64}, Gc::AbstractMatrix{Float64},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = 2.0e9)
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur, max_bytes::Real = third_order_structured_max_bytes())
     ∂C, solved = third_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = stein_algorithm,
                                                 max_bytes = max_bytes)
-    if !solved && !uses_schur_forms(stein_algorithm)
-        @debug "Structured Stein solve with $stein_algorithm failed, retrying with :schur"
-        ∂C, solved = third_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = :schur,
+    for alg in (:schur, :doubling)
+        (solved || alg == stein_algorithm || (alg == :schur && uses_schur_forms(stein_algorithm))) && continue
+        @debug "Structured Stein adjoint solve with $stein_algorithm failed, retrying with $alg"
+        ∂C, solved = third_order_schur_adjoint_inner(Ā, s, Gc, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg,
                                                     max_bytes = max_bytes)
     end
     return ∂C, solved
