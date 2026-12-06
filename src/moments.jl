@@ -2990,18 +2990,22 @@ function state_dependency_links(rows::AbstractVector{Int},
     for (r, row) in enumerate(rows), a in 1:nˢ
         abs(𝐒₁[row, a]) > tol && (L[r, a] = true)
     end
-    for (S, order) in ((𝐒₂, 2), (𝐒₃, 3))
-        isnothing(S) && continue
-        Sr = sparse(S[rows, :])
-        I_r, J_c, V = findnz(Sr)
-        for k in eachindex(V)
-            abs(V[k]) > tol || continue
-            c = J_c[k] - 1
-            for _ in 1:order
-                idx = c % n⁺ + 1
-                c ÷= n⁺
-                idx <= nˢ && (L[I_r[k], idx] = true)
-            end
+    𝐒₂ === nothing || add_kron_state_links!(L, rows, 𝐒₂, 2, n⁺, nˢ, tol)
+    𝐒₃ === nothing || add_kron_state_links!(L, rows, 𝐒₃, 3, n⁺, nˢ, tol)
+    return L
+end
+
+function add_kron_state_links!(L::BitMatrix, rows::AbstractVector{Int}, S::AbstractMatrix{<:Real},
+                               order::Int, n⁺::Int, nˢ::Int, tol::AbstractFloat)
+    Sr = sparse(S[rows, :])
+    I_r, J_c, V = findnz(Sr)
+    for k in eachindex(V)
+        abs(V[k]) > tol || continue
+        c = J_c[k] - 1
+        for _ in 1:order
+            idx = c % n⁺ + 1
+            c ÷= n⁺
+            idx <= nˢ && (L[I_r[k], idx] = true)
         end
     end
     return L
