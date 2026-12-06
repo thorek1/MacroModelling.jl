@@ -18120,6 +18120,7 @@ function rrule(::typeof(get_statistics),
     cov_pb = nothing
     som_pb = nothing
     somc_pb = nothing
+    soc_pb = nothing
     tom_pb = nothing
     toma_pb = nothing
 
@@ -18231,7 +18232,15 @@ function rrule(::typeof(get_statistics),
             solved = tom_out[4]
         end
     elseif run_algorithm == :pruned_second_order
-        if !(standard_deviation == Symbol[]) || !(variance == Symbol[]) || !(covariance == Symbol[]) || !(correlation == Symbol[]) || !(autocorrelation == Symbol[])
+        if autocorrelation == Symbol[] && (!(standard_deviation == Symbol[]) || !(variance == Symbol[]) || !(covariance == Symbol[]) || !(correlation == Symbol[]))
+            soc_out, soc_pb_local = rrule(calculate_second_order_covariance, all_parameters, 𝓂; opts = opts)
+            soc_pb = soc_pb_local
+
+            covar_dcmp = soc_out[1]
+            state_μ = soc_out[2]
+            SS_and_pars = soc_out[3]
+            solved = soc_out[4]
+        elseif !(autocorrelation == Symbol[])
             somc_out, somc_pb_local = rrule(calculate_second_order_moments_with_covariance, all_parameters, 𝓂; opts = opts)
             somc_pb = somc_pb_local
 
@@ -18611,7 +18620,10 @@ function rrule(::typeof(get_statistics),
             cov_grads = cov_pb((∂covar_dcmp, ∂sol, NoTangent(), ∂SS_and_pars, NoTangent()))
             ∂all_parameters .+= (cov_grads[2] isa AbstractZero ? zeros(T, length(all_parameters)) : cov_grads[2])
         elseif run_algorithm == :pruned_second_order
-            if som_pb !== nothing
+            if soc_pb !== nothing
+                soc_grads = soc_pb((∂covar_dcmp, ∂state_μ, ∂SS_and_pars, NoTangent()))
+                ∂all_parameters .+= (soc_grads[2] isa AbstractZero ? zeros(T, length(all_parameters)) : soc_grads[2])
+            elseif som_pb !== nothing
                 som_grads = som_pb((∂state_μ, NoTangent(), NoTangent(), NoTangent(), ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
                 ∂all_parameters .+= (som_grads[2] isa AbstractZero ? zeros(T, length(all_parameters)) : som_grads[2])
             else

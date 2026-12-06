@@ -453,3 +453,28 @@ end
     MMschur.PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[] = true
     @test isapprox(gs[1], gs[2], rtol = 1e-10)
 end
+
+@testset "Closed-form pruned second-order covariance matches the augmented Lyapunov solve" begin
+    include("../models/Smets_Wouters_2007.jl")
+    for m in (FS2000, Smets_Wouters_2007)
+        p0 = copy(m.parameter_values)
+        get_solution(m, algorithm = :pruned_second_order)
+        old = MMschur.calculate_second_order_moments_with_covariance(p0, m)
+        new = MMschur.calculate_second_order_covariance(p0, m)
+        @test new[4]
+        @test isapprox(new[1], old[1], rtol = 1e-9)
+        @test isapprox(new[2], old[3], rtol = 1e-9)
+
+        w = collect(range(0.5, 1.5, length = size(old[1], 1)))
+        f(p) = (s = get_statistics(m, p, algorithm = :pruned_second_order, mean = :all, variance = :all, covariance = :all);
+                sum(w .* s[:variance]) + sum(s[:mean]) + sum(s[:covariance]) / 10)
+        gs = map((true, false)) do flag
+            MMschur.PRUNED_SECOND_ORDER_CLOSED_FORM[] = flag
+            MMschur.invalidate_cache_validity!(m)
+            (f(p0), Zygote.gradient(f, p0)[1])
+        end
+        MMschur.PRUNED_SECOND_ORDER_CLOSED_FORM[] = true
+        @test isapprox(gs[1][1], gs[2][1], rtol = 1e-9)
+        @test isapprox(gs[1][2], gs[2][2], rtol = 1e-8)
+    end
+end
