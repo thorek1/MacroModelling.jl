@@ -200,11 +200,14 @@ function reduced_lyapunov_solve(red::LyapunovReduction, Q::AbstractMatrix{Float6
         Qs[l + 1] = adjoint ? red.C[l]' * Qs[l] * red.C[l] : red.D[l] * Qs[l] * red.D[l]'
     end
     K = adjoint ? Matrix(red.core') : red.core
+    solved = true
+    local Y::Matrix{Float64}
     if size(K, 1) == 0
-        Y, solved = zeros(0, 0), true
+        Y = zeros(0, 0)
     else
-        Y, solved = core_solve(K, Qs[nlev + 1])
-        Y = Matrix{Float64}(Y)
+        Ycore, solved_core = core_solve(K, Qs[nlev + 1])
+        Y = Matrix{Float64}(Ycore)
+        solved = solved_core::Bool
     end
     for l in nlev:-1:1
         Y = adjoint ? red.D[l]' * Y * red.D[l] + Qs[l] : red.C[l] * Y * red.C[l]' + Qs[l]
