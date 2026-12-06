@@ -668,8 +668,11 @@ end
 # blocks); `blocks[i]` is the range of the diagonal block that holds index i.
 # The real Schur form is about 3x cheaper than the complex one of complex(H).
 function complexified_schur(H::AbstractMatrix{Float64})
-    S = ℒ.schur(H)
-    T = S.T
+    # real Schur form via LAPACK dgees with a FastLapackInterface workspace
+    T = Matrix{Float64}(H)
+    ws = FastLapackInterface.SchurWs(T)
+    ℒ.LAPACK.gees!(ws, 'V', T)
+    Q = copy(ws.vs::Matrix{Float64})
     m = size(T, 1)
     W = Matrix{ComplexF64}(ℒ.I, m, m)
     blocks = Vector{UnitRange{Int}}(undef, m)
@@ -693,7 +696,7 @@ function complexified_schur(H::AbstractMatrix{Float64})
         end
     end
     Tc = ℒ.triu(W' * T * W)
-    return ComplexifiedSchur(S.Z * W, Tc, S.Z, W, blocks)
+    return ComplexifiedSchur(Q * W, Tc, Q, W, blocks)
 end
 
 # X * kron(B, B, B) for packed symmetric rows of X and a block-diagonal B
