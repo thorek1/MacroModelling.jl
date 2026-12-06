@@ -397,6 +397,38 @@ end
     @test r[3] == false
 end
 
+@testset "Packed symmetric-cube kernels match the full ones" begin
+    Random.seed!(7)
+    unpack(Yp, m) = begin
+        Yf = zeros(eltype(Yp), size(Yp, 1), m^3)
+        for a in 1:m, b in 1:m, c in 1:m
+            x = sort([a, b, c], rev = true)
+            Yf[:, ((a - 1) * m + (b - 1)) * m + c] = Yp[:, MMschur.packed3(x...)]
+        end
+        Yf
+    end
+    p, m, s = 3, 5, 4
+    Yp = randn(p, MMschur.packed3_length(m)); A = randn(m, s)
+    @test unpack(MMschur.packed_kron3_right(Yp, A), s) ≈ MMschur.kron_right3(unpack(Yp, m), A, A, A)
+    Yc = complex.(Yp, randn(size(Yp))); Ac = complex.(A, randn(m, s))
+    @test unpack(MMschur.packed_kron3_right(Yc, Ac), s) ≈ MMschur.kron_right3(unpack(Yc, m), Ac, Ac, Ac)
+    Tm = ℒ.triu(randn(ComplexF64, p, p)) / 2; Th = ℒ.triu(randn(ComplexF64, m, m)) / 2
+    Rp = randn(ComplexF64, p, MMschur.packed3_length(m))
+    Yf = zeros(ComplexF64, p, m^3)
+    MMschur.kron3_triangular!(Yf, Tm, Th, unpack(Rp, m), one(ComplexF64))
+    @test unpack(MMschur.packed_kron3_triangular(Tm, Th, Rp), m) ≈ Yf
+    # Stein Y = M Y H^{⊗3} + R with rank-deficient M, H and complex eigenvalues
+    M = randn(4, 3) * randn(3, 4) / 4
+    H = [0.5 -0.4 0.1 0.0 0.2; 0.4 0.5 0.0 0.1 0.0; 0.0 0.0 0.3 0.2 0.1; 0.0 0.0 0.0 0.0 0.0; 0.1 0.0 0.2 0.0 0.0]
+    R = randn(4, MMschur.packed3_length(5))
+    Yref, _ = MMschur.solve_kron3_stein(M, H, unpack(R, 5), algorithm = :schur)
+    for alg in (:schur, :doubling, :gmres, :bicgstab)
+        Ypk, res = MMschur.solve_kron3_stein_packed(M, H, R, algorithm = alg)
+        @test res < 1e-10
+        @test isapprox(unpack(Ypk, 5), Yref, rtol = 1e-9)
+    end
+end
+
 @testset "ForwardDiff uses the Schur and structured paths" begin
     include("../models/FS2000.jl")
     m = FS2000

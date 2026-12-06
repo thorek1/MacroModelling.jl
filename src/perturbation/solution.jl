@@ -713,9 +713,16 @@ end
     # end # timeit_debug
     # @timeit_debug timer "Mult 2" begin
 
-    C = collect(𝐗₃)
-    C .+= transpose(𝐗₃ᵗ)
+    # C = 𝐗₃ + 𝐗₃ᵗᵀ: blocked transpose of the dense packed-row accumulator,
+    # then the non-zeros of the sparse mixed ∇₃ term
+    C = permutedims(𝐗₃ᵗ)
     𝐗₃ᵗ = nothing
+    let rv = SparseArrays.rowvals(𝐗₃), nz = SparseArrays.nonzeros(𝐗₃)
+        @inbounds for col in axes(𝐗₃, 2), q in SparseArrays.nzrange(𝐗₃, col)
+            C[rv[q], col] += nz[q]
+        end
+    end
+    𝐗₃ = nothing
     if S === Float64
         solve_lu_left!(∇₁₊𝐒₁➕∇₁₀, C, qme_ws.fast_lu_ws_nabla0, lu_handle)
     else
