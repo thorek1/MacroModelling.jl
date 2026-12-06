@@ -493,8 +493,9 @@ function compare_variance(jl, dy; rtol = RTOL, atol = ATOL)
     dy_variance = [dy[:variance_covariance][dy_idx[v], dy_idx[v]] for v in valid_common]
     @test isapprox(jl_variance, dy_variance; rtol = rtol, atol = atol)
 
-    jl_std = sqrt.(jl_variance)
-    dy_std = sqrt.(dy_variance)
+    # round-off can leave a zero variance at about -1e-12 (as get_std, clamp at 0)
+    jl_std = sqrt.(max.(jl_variance, 0))
+    dy_std = sqrt.(max.(dy_variance, 0))
     @test isapprox(jl_std, dy_std; rtol = rtol, atol = atol)
 end
 
