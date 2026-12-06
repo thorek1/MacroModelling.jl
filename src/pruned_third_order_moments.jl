@@ -955,12 +955,12 @@ function rrule(::typeof(calculate_third_order_covariance),
 
     # Fallback: the augmented-state path and its rrule.
     function fallback()
-        out, pb = rrule(calculate_third_order_moments, parameters, :full_covar, 𝓂; opts = opts)
-        function fallback_pullback(∂out)
-            grads = pb(∂out)
-            return NoTangent(), grads[2], NoTangent()
+        fb_out, fb_pb = rrule(calculate_third_order_moments, parameters, :full_covar, 𝓂; opts = opts)
+        function fallback_pullback(∂fb)
+            fb_grads = fb_pb(∂fb)
+            return NoTangent(), fb_grads[2], NoTangent()
         end
-        return out, fallback_pullback
+        return fb_out, fallback_pullback
     end
 
     pruned_third_order_closed_form_applies(𝓂) || return fallback()

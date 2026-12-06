@@ -456,14 +456,14 @@ function rrule(::typeof(calculate_second_order_covariance),
 
     # Fallback: the augmented-state path and its rrule.
     function fallback()
-        out, pb = rrule(calculate_second_order_moments_with_covariance, parameters, 𝓂; opts = opts)
-        function fallback_pullback(∂out)
-            ∂Σ, ∂μ, ∂SS, _ = ∂out
-            grads = pb((∂Σ, NoTangent(), ∂μ, NoTangent(), NoTangent(), NoTangent(), NoTangent(),
+        fb_out, fb_pb = rrule(calculate_second_order_moments_with_covariance, parameters, 𝓂; opts = opts)
+        function fallback_pullback(∂fb)
+            ∂Σ, ∂μ, ∂SS, _ = ∂fb
+            fb_grads = fb_pb((∂Σ, NoTangent(), ∂μ, NoTangent(), NoTangent(), NoTangent(), NoTangent(),
                         NoTangent(), NoTangent(), ∂SS, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), grads[2], NoTangent()
+            return NoTangent(), fb_grads[2], NoTangent()
         end
-        return (out[1], out[3], out[10], out[15]), fallback_pullback
+        return (fb_out[1], fb_out[3], fb_out[10], fb_out[15]), fallback_pullback
     end
 
     PRUNED_SECOND_ORDER_CLOSED_FORM[] || return fallback()
