@@ -535,7 +535,15 @@ function newton(
         old_residuals_norm = new_residuals_norm
 
         new_residuals_norm = ℒ.norm(new_residuals)
-        
+
+        # Residual floor: the residual is already acceptable, the last step
+        # moved the guess by a negligible relative amount and did not even
+        # halve the residual (rounding noise; NAWM's large block took 30-250
+        # such steps for a 1e-10 parameter change).
+        if iter > 2 && new_residuals_norm < tol.nsss.acceptance_tol && rel_xtol_reached < 1e-11 && new_residuals_norm > old_residuals_norm / 2
+            break
+        end
+
         if iter > 5 && ℒ.norm(rel_xtol_reached) > sqrt(rel_xtol) && new_residuals_norm > old_residuals_norm
             # println("GN: $iter, Norm increase")
             break
