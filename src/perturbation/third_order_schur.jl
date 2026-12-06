@@ -61,6 +61,8 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     red = reduction === nothing ? stein_reduction(Ā₊, hx, stein_algorithm) : reduction
 
     packed = PACKED_THIRD_ORDER_STEIN[]
+    Y0p = zeros(0, 0)
+    Y0 = zeros(0, 0)
     # (x,x,x): everything stays on packed symmetric cubes (the first P3(n₋)
     # compressed columns are the state triples in packed order)
     if packed
@@ -95,7 +97,7 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
         @inbounds for α in 1:nSE, β in 1:α, γ in 1:β
             copyto!(view(Z, :, tidx(SE[α], SE[β], SE[γ])), view(W0, :, packed3(α, β, γ)))
         end
-        W0 = nothing; Y0p = nothing
+        W0 = nothing; Y0p = zeros(0, 0)
     else
 
         # columns without a "1": Z(α,β,γ) = Y0 (G⊗G⊗G), α ≥ β ≥ γ over SE positions
