@@ -256,35 +256,28 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
     ℂ = 𝓂.workspaces.third_order
     nPast = length(x)
-    state_identity = @view so.I_state_vol[:, 1:nPast]
-    ensure_sss_kron_buffers!(ℂ, nPast; third_order=true)
-    kron_x_aug_buf = ℂ.kron_x_aug_xx
-    kron_x_kron_buf = ℂ.kron_x_aug_x_kron
-    kron_x_aug_I = ℂ.kron_x_aug_I
-    kron_x_kron_I = ℂ.kron_x_kron_I
+    Bs = sparse(B)
+    Cs = sparse(C)
+    x̂ = zeros(nPast)
+    ∂x = zeros(nPast, nPast)
 
     for i in 1:max_iters
         copyto!(x_aug, 1, x, 1, nPast)
-        compressed_kron²_power!(kron_x_aug_buf, x_aug)
-        compressed_kron³_power!(kron_x_kron_buf, x_aug)
+        third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
 
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        ∂x = (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        if i > 5 && isapprox(x̂, x, rtol = tol)
+            break
+        end
 
-        Δx = (A * x + B̂ * kron_x_aug_buf / 2 + Ĉ * kron_x_kron_buf / 6 - x)
+        Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
         if linear_solve_failed(sol)
-            return x, false
+            return (x, false), _ -> (NoTangent(), NoTangent(), zero(𝐒₁), zero(𝐒₂), zero(𝐒₃), NoTangent(), NoTangent(), NoTangent())
         end
         copyto!(Δx, sol.u)
 
-        if i > 5 && isapprox(A * x + B̂ * kron_x_aug_buf / 2 + Ĉ * kron_x_kron_buf / 6, x, rtol = tol)
-            break
-        end
-        
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
     end
@@ -293,7 +286,9 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
     # Local kron for closure capture (workspace buffers may be overwritten before pullback runs)
     kron_x_aug = compressed_kron²_power(x_aug)
     kron_x_kron = compressed_kron³_power(x_aug)
-    solved = isapprox(A * x + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6, x, rtol = tol)         
+    third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
+    solved = isapprox(x̂, x, rtol = tol)
+    J = copy(∂x)
 
     ∂𝐒₁ =  zero(𝐒₁)
     ∂𝐒₂ =  zero(𝐒₂)
@@ -301,9 +296,7 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
     function third_order_stochastic_steady_state_pullback(∂x)
         ∂x₁ = unthunk(∂x[1])
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        S = -∂x₁' / (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        S = -∂x₁' / J
 
         ∂𝐒₁[𝓂.constants.post_model_macro.past_not_future_and_mixed_idx,1:𝓂.constants.post_model_macro.nPast_not_future_and_mixed] = S' * x'
         

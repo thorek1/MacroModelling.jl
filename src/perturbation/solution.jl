@@ -679,7 +679,9 @@ end
     # Term (e): ∇₁₊ * 𝐒₂ * kron(𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎) * 𝐏𝐂₃
     𝐒₁₋╱𝟏ₑ = choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0, tol = opts.tol.third_order.droptol)
     
-    𝐗₃ += mat_mult_kron(∇₁₊ * 𝐒₂, 𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎, M₃.𝐏𝐂₃, sparse = true)
+    # ∇₁₊ 𝐒₂ = ∇₁[:, 1:n₊] 𝐒₂[i₊, :]: build the n₊ lead rows, then mix (n₊ instead of n rows)
+    𝐗₃ += choose_matrix_format(∇₁[:, 1:n₊], density_threshold = 0.0, tol = opts.tol.third_order.droptol) *
+          mat_mult_kron(𝐒₂[i₊, :], 𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎, M₃.𝐏𝐂₃, sparse = true)
 
     if length(ℂ.tmpkron0) > 0 && eltype(ℂ.tmpkron0) == S
         ℒ.kron!(ℂ.tmpkron0, 𝐒₁₊╱𝟎, 𝐒₁₊╱𝟎)
@@ -1140,17 +1142,42 @@ end
     α = .7
     k = 0
 
+    # Each row of A (one equation's derivatives) references only a few
+    # arguments: restrict B and C to the rows those arguments select
+    # (Z_k in the Rust port) instead of multiplying the dense n_rowC × n_rowB
+    # slice. Cost per row: |rc| · n_colC · n_colB instead of n_rowC · n_colC · n_colB.
+    rb_pos = zeros(Int, n_rowB)
+    rc_pos = zeros(Int, n_rowC)
+    rb_list = Int[]
+    rc_list = Int[]
     @inbounds for row in eachindex(row_head)
         row_head[row] == 0 && continue
-        fill!(Ā, zero(T))
+        empty!(rb_list); empty!(rc_list)
         p = row_head[row]
         while p != 0
-            Ā[nz_col[p]] = T(A_nzv[p])
+            lin = nz_col[p] - 1
+            rc = lin % n_rowC + 1
+            rb = lin ÷ n_rowC + 1
+            if rc_pos[rc] == 0
+                push!(rc_list, rc); rc_pos[rc] = length(rc_list)
+            end
+            if rb_pos[rb] == 0
+                push!(rb_list, rb); rb_pos[rb] = length(rb_list)
+            end
             p = row_next[p]
         end
-        ℒ.mul!(ĀB, Ā, B)
-        ℒ.mul!(CĀB, C', ĀB)
-        copyto!(vCĀB, CĀB)
+        Ā_sub = zeros(T, length(rc_list), length(rb_list))
+        p = row_head[row]
+        while p != 0
+            lin = nz_col[p] - 1
+            Ā_sub[rc_pos[lin % n_rowC + 1], rb_pos[lin ÷ n_rowC + 1]] += T(A_nzv[p])
+            p = row_next[p]
+        end
+        ĀB_sub = Ā_sub * B[rb_list, :]
+        CĀB_sub = C[rc_list, :]' * ĀB_sub
+        copyto!(vCĀB, CĀB_sub)
+        for rb in rb_list; rb_pos[rb] = 0; end
+        for rc in rc_list; rc_pos[rc] = 0; end
         ℒ.mul!(vCĀBD, D', vCĀB)
 
         if sparse
