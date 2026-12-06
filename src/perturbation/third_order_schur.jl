@@ -664,9 +664,10 @@ end
 # Complex Schur form from the real one (as in the Rust port, `complexify`):
 # every 2x2 block of the quasi-triangular T is split by a 2x2 unitary
 # rotation, so H = Q T Qᵀ = (Q W) Tc (Q W)ᴴ with Tc upper triangular and W
-# block-diagonal. Returns (Q, W, Tc, blocks); `blocks[i]` is the range of
-# the diagonal block that holds index i.
-function complexified_schur(H::Matrix{Float64})
+# block-diagonal. Returns a `ComplexifiedSchur` (Z = Q W, T = Tc, Q, W,
+# blocks); `blocks[i]` is the range of the diagonal block that holds index i.
+# The real Schur form is about 3x cheaper than the complex one of complex(H).
+function complexified_schur(H::AbstractMatrix{Float64})
     S = ℒ.schur(H)
     T = S.T
     m = size(T, 1)
@@ -692,7 +693,7 @@ function complexified_schur(H::Matrix{Float64})
         end
     end
     Tc = ℒ.triu(W' * T * W)
-    return S.Z, W, Tc, blocks
+    return ComplexifiedSchur(S.Z * W, Tc, S.Z, W, blocks)
 end
 
 # X * kron(B, B, B) for packed symmetric rows of X and a block-diagonal B
@@ -721,9 +722,10 @@ end
 # and Y = U Ŷ (Wᴴ Qᵀ)^{⊗3}. The large mode products use the real Schur
 # vectors Q (real GEMMs); W only mixes the pairs of a 2x2 block.
 function packed_stein3_schur(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}, SM, SH)
-    SM = SM === nothing ? ℒ.schur(complex(M)) : SM
+    SM = SM === nothing ? complexified_schur(M) : SM
+    SH = SH isa ComplexifiedSchur ? SH : complexified_schur(H)
     U, Tm = SM.Z, SM.T
-    Q, W, Th, blocks = complexified_schur(H)
+    Q, W, Th, blocks = SH.Q, SH.W, SH.T, SH.blocks
     R̂ = packed_blockdiag_kron3(Matrix{ComplexF64}(U' * packed_kron3_right(R, Q)), W, blocks)
     Ŷ = packed_kron3_triangular(Tm, Th, R̂)
     Yq = real.(U * packed_blockdiag_kron3(Ŷ, Matrix(W'), blocks))

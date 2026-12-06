@@ -230,8 +230,8 @@ function stein_schur(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64},
                         schur_M = nothing, schur_H = nothing)
     p = size(M, 1)
     m = size(H, 1)
-    SM = schur_M === nothing ? ℒ.schur(complex(M)) : schur_M
-    SH = schur_H === nothing ? ℒ.schur(complex(H)) : schur_H
+    SM = schur_M === nothing ? complexified_schur(M) : schur_M
+    SH = schur_H === nothing ? complexified_schur(H) : schur_H
     U, Tm = SM.Z, SM.T
     Q, Th = SH.Z, SH.T
     if k == 1
@@ -361,6 +361,15 @@ function low_rank_factor(A::Matrix{Float64}; rtol::Float64 = STEIN_RANK_TOLERANC
     return C, D, r
 end
 
+# complex Schur form built from the real one (see `complexified_schur`)
+struct ComplexifiedSchur
+    Z::Matrix{ComplexF64}           # complex Schur vectors Q W
+    T::Matrix{ComplexF64}           # upper triangular
+    Q::Matrix{Float64}              # real Schur vectors
+    W::Matrix{ComplexF64}           # block-diagonal 2x2 rotations
+    blocks::Vector{UnitRange{Int}}
+end
+
 struct SteinReduction
     reduce_M::Bool
     reduce_H::Bool
@@ -370,8 +379,8 @@ struct SteinReduction
     Nt::Matrix{Float64}      # r × m   (H = L * Nt)
     F::Matrix{Float64}       # e × e   (M if not reduced)
     K::Matrix{Float64}       # r × r   (H if not reduced)
-    schur_F::Any             # complex Schur forms of F and K for the Schur kernel
-    schur_K::Any
+    schur_F::Union{Nothing, ComplexifiedSchur}   # complex Schur forms of F and K (from the real ones)
+    schur_K::Union{Nothing, ComplexifiedSchur}
 end
 
 """
@@ -400,8 +409,8 @@ function stein_reduction(M::Matrix{Float64}, H::Matrix{Float64}, algorithm::Symb
         K = reduce_H ? Nt * L : H
     end
     schur_based = uses_schur_forms(algorithm) && size(F, 1) > 0 && size(K, 1) > 0
-    SF = schur_based ? ℒ.schur(complex(F)) : nothing
-    SK = schur_based ? ℒ.schur(complex(K)) : nothing
+    SF = schur_based ? complexified_schur(F) : nothing
+    SK = schur_based ? complexified_schur(K) : nothing
     return SteinReduction(reduce_M, reduce_H, Cm, Dm, L, Nt, F, K, SF, SK)
 end
 
