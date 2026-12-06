@@ -1150,6 +1150,9 @@ end
     rc_pos = zeros(Int, n_rowC)
     rb_list = Int[]
     rc_list = Int[]
+    # entries of A that meet a zero row of B or C contribute nothing
+    B_rowused = vec(any(!iszero, B, dims = 2))
+    C_rowused = vec(any(!iszero, C, dims = 2))
     @inbounds for row in eachindex(row_head)
         row_head[row] == 0 && continue
         empty!(rb_list); empty!(rc_list)
@@ -1158,6 +1161,10 @@ end
             lin = nz_col[p] - 1
             rc = lin % n_rowC + 1
             rb = lin ÷ n_rowC + 1
+            if !(B_rowused[rb] && C_rowused[rc])
+                p = row_next[p]
+                continue
+            end
             if rc_pos[rc] == 0
                 push!(rc_list, rc); rc_pos[rc] = length(rc_list)
             end
@@ -1170,12 +1177,18 @@ end
         p = row_head[row]
         while p != 0
             lin = nz_col[p] - 1
-            Ā_sub[rc_pos[lin % n_rowC + 1], rb_pos[lin ÷ n_rowC + 1]] += T(A_nzv[p])
+            ic = rc_pos[lin % n_rowC + 1]; ib = rb_pos[lin ÷ n_rowC + 1]
+            (ic > 0 && ib > 0) && (Ā_sub[ic, ib] += T(A_nzv[p]))
             p = row_next[p]
         end
-        ĀB_sub = Ā_sub * B[rb_list, :]
-        CĀB_sub = C[rc_list, :]' * ĀB_sub
-        copyto!(vCĀB, CĀB_sub)
+        if isempty(rc_list)
+            fill!(vCĀB, zero(T))
+        else
+            ĀB_sub = Ā_sub * Matrix(B[rb_list, :])
+            # dense slice of C: BLAS instead of a sparse-transpose product
+            CĀB_sub = Matrix(C[rc_list, :])' * ĀB_sub
+            copyto!(vCĀB, CĀB_sub)
+        end
         for rb in rb_list; rb_pos[rb] = 0; end
         for rc in rc_list; rc_pos[rc] = 0; end
         ℒ.mul!(vCĀBD, D', vCĀB)
