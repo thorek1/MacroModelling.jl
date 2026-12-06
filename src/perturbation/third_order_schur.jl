@@ -60,13 +60,20 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
 
     red = reduction === nothing ? stein_reduction(Ā₊, hx, stein_algorithm) : reduction
 
-    # (x,x,x)
-    Cxxx = Matrix{Float64}(undef, n₊, n₋^3)
-    @inbounds for a in 1:n₋, b in 1:n₋, c in 1:n₋
-        copyto!(view(Cxxx, :, ((a - 1) * n₋ + (b - 1)) * n₋ + c), view(C₊, :, tidx(a, b, c)))
+    packed = stein_algorithm === :doubling
+    # (x,x,x): with :doubling everything stays on packed symmetric cubes (the
+    # first P3(n₋) compressed columns are the state triples in packed order)
+    if packed
+        Y0p, res0 = solve_kron3_stein_packed(Ā₊, hx, C₊[:, 1:packed3_length(n₋)], reduction = red, tol = tol)
+    else
+        # (x,x,x)
+        Cxxx = Matrix{Float64}(undef, n₊, n₋^3)
+        @inbounds for a in 1:n₋, b in 1:n₋, c in 1:n₋
+            copyto!(view(Cxxx, :, ((a - 1) * n₋ + (b - 1)) * n₋ + c), view(C₊, :, tidx(a, b, c)))
+        end
+        Y0, res0 = solve_kron3_stein(Ā₊, hx, Cxxx, reduction = red, algorithm = stein_algorithm, tol = tol)
+        Cxxx = nothing
     end
-    Y0, res0 = solve_kron3_stein(Ā₊, hx, Cxxx, reduction = red, algorithm = stein_algorithm, tol = tol)
-    Cxxx = nothing
 
     # (x,x,1)
     Cxx1 = Matrix{Float64}(undef, n₊, n₋^2)
@@ -82,23 +89,33 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
 
     Z = zeros(n₊, nc)
 
-    # columns without a "1": Z(α,β,γ) = Y0 (G⊗G⊗G), α ≥ β ≥ γ over SE positions
-    Y0r = reshape(Y0, n₊ * n₋^2, n₋)
-    Vα = zeros(n₊ * n₋^2)
-    Uαβ = zeros(n₊ * n₋, nSE)
-    tmp = zeros(n₊, nSE)
-    @inbounds for α in 1:nSE
-        ℒ.mul!(Vα, Y0r, view(G, :, α))
-        ℒ.mul!(view(Uαβ, :, 1:α), reshape(Vα, n₊ * n₋, n₋), view(G, :, 1:α))
-        for β in 1:α
-            Uβ = reshape(view(Uαβ, :, β), n₊, n₋)
-            ℒ.mul!(view(tmp, :, 1:β), Uβ, view(G, :, 1:β))
-            for γ in 1:β
-                copyto!(view(Z, :, tidx(SE[α], SE[β], SE[γ])), view(tmp, :, γ))
+    if packed
+        # Z(α,β,γ) = Y0 (G⊗G⊗G) on packed cubes over the SE positions
+        W0 = packed_kron3_right(Y0p, G)
+        @inbounds for α in 1:nSE, β in 1:α, γ in 1:β
+            copyto!(view(Z, :, tidx(SE[α], SE[β], SE[γ])), view(W0, :, packed3(α, β, γ)))
+        end
+        W0 = nothing; Y0p = nothing
+    else
+
+        # columns without a "1": Z(α,β,γ) = Y0 (G⊗G⊗G), α ≥ β ≥ γ over SE positions
+        Y0r = reshape(Y0, n₊ * n₋^2, n₋)
+        Vα = zeros(n₊ * n₋^2)
+        Uαβ = zeros(n₊ * n₋, nSE)
+        tmp = zeros(n₊, nSE)
+        @inbounds for α in 1:nSE
+            ℒ.mul!(Vα, Y0r, view(G, :, α))
+            ℒ.mul!(view(Uαβ, :, 1:α), reshape(Vα, n₊ * n₋, n₋), view(G, :, 1:α))
+            for β in 1:α
+                Uβ = reshape(view(Uαβ, :, β), n₊, n₋)
+                ℒ.mul!(view(tmp, :, 1:β), Uβ, view(G, :, 1:β))
+                for γ in 1:β
+                    copyto!(view(Z, :, tidx(SE[α], SE[β], SE[γ])), view(tmp, :, γ))
+                end
             end
         end
+        Y0 = nothing; Y0r = nothing
     end
-    Y0 = nothing; Y0r = nothing
 
     # columns with one "1": Z(α,β,1) = Y1 (G⊗G)
     W1 = kron_right(Y1, G, G)
@@ -148,8 +165,8 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     Y3 = lu111 \ (3 .* (Ā₊ * q1) .+ view(C₊, :, j111))
     Z[:, j111] .= Y3 .+ 3 .* q1
 
-    X = Ā * Z
-    X .+= C
+    X = copy(C)
+    ℒ.mul!(X, Ā, Z, true, true)
     return X, all(isfinite, X), Z
 end
 
@@ -467,4 +484,166 @@ function third_order_schur_adjoint(Ā::Matrix{Float64}, s::AbstractMatrix{Float6
                                                     max_bytes = max_bytes)
     end
     return ∂C, solved
+end
+
+# ── Packed symmetric cubes (as in the Rust port, `stein3.rs` / `packed3.rs`) ──
+#
+# A row of the (x,x,x) block is a symmetric cube; it is stored packed: column
+# `packed3(i, j, k)` for i ≥ j ≥ k in the order `for i, j ≤ i, k ≤ j` (the
+# first P3(m) = m(m+1)(m+2)/6 compressed columns of the states). Everything
+# below keeps the cubes packed: 1/6 of the memory, about half the flops of
+# the unpacked mode products.
+
+@inline packed3(i::Int, j::Int, k::Int) = third_order_triple_index(i, j, k)
+@inline packed2(i::Int, j::Int) = i ≥ j ? (i * (i - 1)) ÷ 2 + j : (j * (j - 1)) ÷ 2 + i
+packed3_length(m::Int) = m * (m + 1) * (m + 2) ÷ 6
+
+"""
+    packed_kron3_right(Y, A)
+
+`Y * kron(A, A, A)` for rows of `Y` that are packed symmetric cubes over
+`size(A, 1)` indices; the result is packed over `size(A, 2)` indices.
+Three GEMM stages (contract c, then b for b' ≥ c' only, then a), each on
+half-packed intermediates.
+"""
+function packed_kron3_right(Y::AbstractMatrix{T}, A::AbstractMatrix{T}) where T <: Real
+    p = size(Y, 1)
+    m, s = size(A)
+    @assert size(Y, 2) == packed3_length(m)
+    P2m = m * (m + 1) ÷ 2
+    P2s = s * (s + 1) ÷ 2
+    At = Matrix(transpose(A))                             # s × m
+    # stage 1: U1[c', row, (a ≥ b)] = Σ_c Y[row, (a,b,c)] A[c, c']
+    G1 = Array{T}(undef, m, p, P2m)
+    @inbounds for a in 1:m, b in 1:a
+        ab = packed2(a, b)
+        for c in 1:m
+            t = packed3(a, b, c)
+            for row in 1:p
+                G1[c, row, ab] = Y[row, t]
+            end
+        end
+    end
+    U1 = reshape(At * reshape(G1, m, p * P2m), s, p, P2m)
+    G1 = nothing
+    # stage 2: V[b', row, a, c'] = Σ_b U1[c', row, (a,b)] A[b, b'] for b' ≥ c'
+    V = zeros(T, s, p, m, s)
+    G2 = Array{T}(undef, m, p, m)
+    @inbounds for c′ in 1:s
+        for a in 1:m, b in 1:m
+            ab = packed2(a, b)
+            for row in 1:p
+                G2[b, row, a] = U1[c′, row, ab]
+            end
+        end
+        tmp = view(At, c′:s, :) * reshape(G2, m, p * m)
+        V[c′:s, :, :, c′] = reshape(tmp, s - c′ + 1, p, m)
+    end
+    U1 = nothing; G2 = nothing
+    # stage 3: out[row, (a' ≥ b' ≥ c')] = Σ_a V[b', row, a, c'] A[a, a']
+    G3 = Array{T}(undef, m, p, P2s)
+    @inbounds for b′ in 1:s, c′ in 1:b′
+        bc = packed2(b′, c′)
+        for a in 1:m, row in 1:p
+            G3[a, row, bc] = V[b′, row, a, c′]
+        end
+    end
+    V = nothing
+    W = reshape(At * reshape(G3, m, p * P2s), s, p, P2s)   # [a', row, (b',c')]
+    out = Matrix{T}(undef, p, packed3_length(s))
+    @inbounds for a′ in 1:s, b′ in 1:a′, c′ in 1:b′
+        t = packed3(a′, b′, c′)
+        bc = packed2(b′, c′)
+        for row in 1:p
+            out[row, t] = W[a′, row, bc]
+        end
+    end
+    return out
+end
+
+# Σ_{full (a,b,c)} Y[row, (a,b,c)] x_a y_b z_c for packed symmetric rows.
+function packed_cube_apply(Y::AbstractMatrix{T}, x::AbstractVector, y::AbstractVector, z::AbstractVector) where T
+    m = length(x)
+    out = zeros(T, size(Y, 1))
+    @inbounds for i in 1:m, j in 1:i, k in 1:j
+        t = packed3(i, j, k)
+        w = if i == j == k
+            x[i] * y[i] * z[i]
+        elseif i == j
+            x[i] * y[i] * z[k] + x[i] * y[k] * z[i] + x[k] * y[i] * z[i]
+        elseif j == k
+            x[i] * y[j] * z[j] + x[j] * y[i] * z[j] + x[j] * y[j] * z[i]
+        else
+            x[i] * y[j] * z[k] + x[i] * y[k] * z[j] + x[j] * y[i] * z[k] +
+            x[j] * y[k] * z[i] + x[k] * y[i] * z[j] + x[k] * y[j] * z[i]
+        end
+        for row in axes(Y, 1)
+            out[row] += Y[row, t] * w
+        end
+    end
+    return out
+end
+
+# Probe residual of Y = M Y H^{⊗3} + R on packed rows (two rank-one probes).
+function packed_kron3_stein_probe_residual(Y::AbstractMatrix{Float64}, M::AbstractMatrix{Float64},
+                                            H::AbstractMatrix{Float64}, R::AbstractMatrix{Float64})
+    m = size(H, 1)
+    worst = 0.0
+    for probe in 1:2
+        x = [sin(1.3 * i + probe) for i in 1:m]
+        y = [cos(0.7 * i + 2 * probe) for i in 1:m]
+        z = [sin(0.4 * i + 3 * probe) for i in 1:m]
+        Yv = packed_cube_apply(Y, x, y, z)
+        Rv = packed_cube_apply(R, x, y, z)
+        r = Yv - M * packed_cube_apply(Y, H * x, H * y, H * z) - Rv
+        worst = max(worst, ℒ.norm(r) / max(ℒ.norm(Yv), ℒ.norm(Rv), eps()))
+    end
+    return worst
+end
+
+# Doubling on packed cubes: Y ← Y + Mⱼ Y Hⱼ^{⊗3}, Mⱼ ← Mⱼ², Hⱼ ← Hⱼ².
+function packed_stein3_doubling(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}; maxiter::Int = 64)
+    Y = copy(R)
+    Mj = copy(M)
+    Hj = copy(H)
+    for _ in 1:maxiter
+        Δ = Mj * packed_kron3_right(Y, Hj)
+        Y .+= Δ
+        nΔ = ℒ.norm(Δ)
+        (nΔ ≤ eps() * max(ℒ.norm(Y), eps()) || !isfinite(nΔ)) && break
+        Mj = Mj * Mj
+        Hj = Hj * Hj
+    end
+    return Y
+end
+
+"""
+    solve_kron3_stein_packed(M, H, R; reduction, tol)
+
+`Y = M Y H^{⊗3} + R` with symmetric-cube rows, everything packed: the rank
+reduction (σ = F σ K^{⊗3} + Dm R L^{⊗3}, Y = R + Cm σ (Nᵀ)^{⊗3}) and the
+doubling. Returns `(Y, relative_residual)`.
+"""
+function solve_kron3_stein_packed(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64};
+                                    reduction::Union{Nothing, SteinReduction} = nothing, tol::Float64 = 1e-10)
+    p = size(M, 1)
+    m = size(H, 1)
+    (m == 0 || p == 0) && return zeros(p, packed3_length(m)), 0.0
+    red = reduction === nothing ? stein_reduction(M, H, :doubling) : reduction
+    Y = if !red.reduce_M && !red.reduce_H
+        packed_stein3_doubling(M, H, R)
+    else
+        RL = red.reduce_H ? packed_kron3_right(R, red.L) : R
+        R̃ = red.reduce_M ? red.Dm * RL : Matrix{Float64}(RL)
+        RL = nothing
+        σ = size(red.F, 1) == 0 || size(red.K, 1) == 0 ? zeros(size(red.F, 1), packed3_length(size(red.K, 1))) :
+            packed_stein3_doubling(red.F, red.K, R̃)
+        R̃ = nothing
+        σN = packed_kron3_right(σ, red.reduce_H ? red.Nt : H)
+        Yr = red.reduce_M ? red.Cm * σN : M * σN
+        Yr .+= R
+        Yr
+    end
+    all(isfinite, Y) || return Y, Inf
+    return Y, packed_kron3_stein_probe_residual(Y, M, H, R)
 end

@@ -620,15 +620,18 @@ end
     # @timeit_debug timer "Initialise smaller matrices" begin
 
     # 𝐒₂[i₊, :] * kron(𝐒₁₋╱𝟏ₑ, 𝐒₁₋╱𝟏ₑ) without forming the Kronecker product
-    𝐒₂₊k𝐒₁₋╱𝟏ₑ = kron_right(Matrix(𝐒₂[i₊, :]), 𝐒₁₋╱𝟏ₑ, 𝐒₁₋╱𝟏ₑ)
-    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = @views [(𝐒₂₊k𝐒₁₋╱𝟏ₑ + 𝐒₁[i₊, :] * [𝐒₂[i₋,:] ; zeros(nₑ + 1, nₑ₋^2)])
-            𝐒₂
-            zeros(n₋ + nₑ, nₑ₋^2)];
-            
-    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = choose_matrix_format(⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, density_threshold = 0.0, min_length = 10, tol = opts.tol.third_order.droptol)
+    # Second derivatives of the arguments, only on packed pairs (y ≥ z):
+    # [𝐒₂₊ (s ⊗ s) + 𝐒₁₊ 𝐒₂₋ ; 𝐒₂ ; 0] (rows: leads, present, lags, shocks)
+    pair_cols = packed_pair_columns(nₑ₋)
+    𝐒₁₋╱𝟏ₑᵈ = Matrix(𝐒₁₋╱𝟏ₑ)
+    𝐒₂₊k𝐒₁₋╱𝟏ₑ = kron_right(Matrix(𝐒₂[i₊, :]), 𝐒₁₋╱𝟏ₑᵈ, 𝐒₁₋╱𝟏ₑᵈ)
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ = zeros(S, n₊ + n + n₋ + nₑ, length(pair_cols))
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ[1:n₊, :] = 𝐒₂₊k𝐒₁₋╱𝟏ₑ[:, pair_cols] + 𝐒₁[i₊, 1:n₋] * Matrix(𝐒₂[i₋, pair_cols])
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ[n₊ + 1:n₊ + n, :] = Matrix(𝐒₂[:, pair_cols])
+    𝐒₂₊k𝐒₁₋╱𝟏ₑ = nothing
         
-    𝐒₂₊╱𝟎 = @views [𝐒₂[i₊,:] 
-            zeros(n₋ + n + nₑ, nₑ₋^2)];
+    𝐒₂₊╱𝟎 = [𝐒₂[i₊,:]
+            spzeros(S, n₋ + n + nₑ, nₑ₋^2)]
 
     aux = M₃.𝐒𝐏 * ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋
     # aux = choose_matrix_format(aux, density_threshold = 1.0, min_length = 10)
@@ -665,17 +668,16 @@ end
 
     # Terms (a)+(b): ∇₂ * kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎) * [tmpkron2 + 𝐏₁ₗ * tmpkron2 * 𝐏₁ᵣ] * 𝐏𝐂₃
     # Compute D_ab to avoid materializing kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎)
-    tmpkron2_sp = ℒ.kron(M₂.𝛔, choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0, tol = opts.tol.third_order.droptol))
-    D_ab = (tmpkron2_sp + M₃.𝐏₁ₗ * tmpkron2_sp * M₃.𝐏₁ᵣ) * M₃.𝐏𝐂₃
-
-    𝐗₃ = mat_mult_kron(∇₂, collect(𝐒₁₊╱𝟎), collect(𝐒₂₊╱𝟎), D_ab, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc2)
+    # 𝛔 selects the shock diagonal (e, e) into (σ, σ), so only the Kronecker
+    # columns (σ, σ, z') and (σ, z', σ) are reached:
+    #   X_ab = V (𝐏𝐂₃[(σ,σ,·), :] + 𝐏𝐂₃[(σ,·,σ), :]),
+    #   V[eq, :] = Σ_e Σ_ab H_eq[a,b] 𝐒₁₊[a,e] 𝐒₂₊[b,(e,·)] s
+    𝐗₃ᵗ = sigma_pair_term(∇₂, collect(𝐒₁₊╱𝟎), 𝐒₂₊╱𝟎, Matrix(𝐒₁₋╱𝟏ₑ), M₃.𝐏𝐂₃ᵀ, n₋, nₑ)
 
     # Terms (c) and (d): ∇₂ * kron(⎸𝐒₁..⎹, W) * 𝐏𝐂₃ with W = ⎸𝐒₂k..⎹ and
     # W = 𝐒₂₊╱𝟎 * 𝛔, both symmetric in their pair index: packed-cube kernel,
     # accumulated densely (packed triples × equations).
-    pair_cols = packed_pair_columns(nₑ₋)
-    𝐗₃ᵗ = zeros(S, size(M₃.𝐏𝐂₃, 2), n)
-    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, Matrix(⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎[:, pair_cols]))
+    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ)
     add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, Matrix((𝐒₂₊╱𝟎 * M₂.𝛔)[:, pair_cols]))
 
     # Term (e): ∇₁₊ * 𝐒₂ * kron(𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎) * 𝐏𝐂₃
@@ -697,7 +699,7 @@ end
     ℂ.tmpkron0 *= M₂.𝛔
     # ℒ.rmul!(ℂ.tmpkron0, M₂.𝛔)
 
-    𝐗₃ += mul_compressed_permuted_mixed_kron(∇₃, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋,
+    𝐗₃ = mul_compressed_permuted_mixed_kron(∇₃, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋,
                                                 ℂ.tmpkron0,
                                                 sparse_preallocation = ℂ.tmp_sparse_prealloc6)
     # end # timeit_debug
@@ -1144,6 +1146,44 @@ function add_sym_pair_term!(Xt::AbstractMatrix{T}, ∇₂::SparseMatrixCSC, Z::A
         end
     end
     return Xt
+end
+
+# Terms (a)+(b) of the third-order right-hand side (see the call site).
+function sigma_pair_term(∇₂::SparseMatrixCSC, Z1::AbstractMatrix{T}, Z2::AbstractMatrix,
+                         s::AbstractMatrix, PC3t::SparseMatrixCSC, n₋::Int, nₑ::Int) where T
+    m = size(s, 1)                     # nₑ₋
+    n_args = size(Z1, 1)
+    σ = n₋ + 1
+    shocks = n₋ + 2:m
+    n = size(∇₂, 1)
+    # M_e = Z2[:, (e, ·)] s  (n_args × m) for each shock e
+    Ms = [Matrix(Z2[:, (e - 1) * m + 1:e * m]) * s for e in shocks]
+    V = zeros(T, n, m)
+    rv = SparseArrays.rowvals(∇₂); nz = SparseArrays.nonzeros(∇₂)
+    @inbounds for col in 1:size(∇₂, 2)
+        lin = col - 1
+        b = lin % n_args + 1; a = lin ÷ n_args + 1
+        for (ie, e) in enumerate(shocks)
+            z1 = Z1[a, e]
+            iszero(z1) && continue
+            Me = Ms[ie]
+            any(!iszero, view(Me, b, :)) || continue
+            for q in SparseArrays.nzrange(∇₂, col)
+                w = nz[q] * z1
+                r = rv[q]
+                for z in 1:m
+                    V[r, z] += w * Me[b, z]
+                end
+            end
+        end
+    end
+    # T = 𝛔 ⊗ s reaches (σ, σ, z'); the 𝐏₁ₗ T 𝐏₁ᵣ copy swaps the two fastest
+    # Kronecker indices and reaches (σ, z', σ), with the same values
+    rows1 = [((σ - 1) * m + (σ - 1)) * m + z for z in 1:m]
+    rows2 = [((σ - 1) * m + (z - 1)) * m + σ for z in 1:m]
+    # rows of 𝐏𝐂₃ as columns of its stored transpose (row slices of a CSC
+    # matrix with m³ rows are slow); returned transposed (packed triples × n)
+    return (PC3t[:, rows1] + PC3t[:, rows2]) * transpose(V)
 end
 
 # Inverse of the packed triple index (i ≥ j ≥ k ↦ (i-1)i(i+1)/6 + (j-1)j/2 + k).
