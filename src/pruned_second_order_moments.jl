@@ -59,7 +59,7 @@ function pruned_curvatures(𝐒₂f::AbstractMatrix{Float64}, nx::Int, nᵉ::Int
 end
 
 # Adjoint of `pruned_curvatures`: dense ∂𝐒₂ (n × nz²).
-function pruned_curvatures_adjoint(∂G::Array{Float64, 3}, ∂vv::Vector{Float64}, nx::Int, nᵉ::Int)
+function pruned_curvatures_adjoint(∂G::AbstractArray{Float64, 3}, ∂vv::AbstractVector{Float64}, nx::Int, nᵉ::Int)
     n = size(∂G, 3)
     nz = nx + 1 + nᵉ
     ∂S = zeros(n, nz * nz)

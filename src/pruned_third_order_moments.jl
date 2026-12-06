@@ -195,7 +195,7 @@ function pruned_cubic_curvatures(𝐒₃f::AbstractMatrix{Float64}, nx::Int, n�
     return G3, Γy
 end
 
-function pruned_cubic_curvatures_adjoint(∂G3::Array{Float64, 4}, ∂Γy::Matrix{Float64}, nx::Int, nᵉ::Int)
+function pruned_cubic_curvatures_adjoint(∂G3::AbstractArray{Float64, 4}, ∂Γy::AbstractMatrix{Float64}, nx::Int, nᵉ::Int)
     n = size(∂G3, 4)
     nz = nx + 1 + nᵉ
     σ = nx + 1
@@ -272,7 +272,7 @@ end
 Odd-part variance Var(O) = out1 + out3 of the pruned third-order solution.
 Returns `(out, tape, ok)`; `tape` feeds `pruned_third_core_pullback`.
 """
-function pruned_third_core(gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::Matrix{Float64},
+function pruned_third_core_impl(gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::Matrix{Float64},
                            G::Array{Float64, 3}, m::Vector{Float64}, V3::Array{Float64, 3}, ΣS::Matrix{Float64},
                            G3::Array{Float64, 4}, Γy::Matrix{Float64}, iˢ::Vector{Int}, nᵉ::Int,
                            lyap_ws::lyapunov_workspace;
@@ -450,7 +450,7 @@ end
 Reverse pass of `pruned_third_core`. Returns the cotangents
 `(∂gx, ∂ge, ∂Σx, ∂G, ∂m, ∂V3, ∂ΣS, ∂G3, ∂Γy)`.
 """
-function pruned_third_core_pullback(∂out::Matrix{Float64}, tp,
+function pruned_third_core_pullback_impl(∂out::Matrix{Float64}, tp,
                                     gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::Matrix{Float64},
                                     G::Array{Float64, 3}, m::Vector{Float64}, V3::Array{Float64, 3}, ΣS::Matrix{Float64},
                                     G3::Array{Float64, 4}, Γy::Matrix{Float64}, iˢ::Vector{Int}, nᵉ::Int,
@@ -801,6 +801,38 @@ function pruned_third_core_pullback(∂out::Matrix{Float64}, tp,
     return ∂gx, ∂ge, ∂Σx, ∂G, ∂m, ∂V3, ∂ΣS, ∂G3, ∂Γy
 end
 
+# Dense Float64 array without a copy when it already is one.
+dense_f64(x::Array{Float64, N}) where N = x
+dense_f64(x::AbstractArray{<:Real, N}) where N = Array{Float64, N}(x)
+
+# Entry points with loose argument types (dense arrays for the kernels).
+function pruned_third_core(gx::AbstractMatrix{<:Real}, ge::AbstractMatrix{<:Real}, Σx::AbstractMatrix{<:Real},
+                           G::AbstractArray{<:Real, 3}, m::AbstractVector{<:Real}, V3::AbstractArray{<:Real, 3},
+                           ΣS::AbstractMatrix{<:Real}, G3::AbstractArray{<:Real, 4}, Γy::AbstractMatrix{<:Real},
+                           iˢ::Vector{Int}, nᵉ::Int, lyap_ws::lyapunov_workspace;
+                           lyapunov_algorithm::Symbol = :doubling,
+                           tol::SolverTolerances = SolverTolerances(),
+                           verbose::Bool = false)
+    return pruned_third_core_impl(dense_f64(gx), dense_f64(ge), dense_f64(Σx), dense_f64(G),
+                                  dense_f64(m), dense_f64(V3), dense_f64(ΣS), dense_f64(G3),
+                                  dense_f64(Γy), iˢ, nᵉ, lyap_ws;
+                                  lyapunov_algorithm = lyapunov_algorithm, tol = tol, verbose = verbose)
+end
+
+function pruned_third_core_pullback(∂out::AbstractMatrix{<:Real}, tp,
+                                    gx::AbstractMatrix{<:Real}, ge::AbstractMatrix{<:Real}, Σx::AbstractMatrix{<:Real},
+                                    G::AbstractArray{<:Real, 3}, m::AbstractVector{<:Real}, V3::AbstractArray{<:Real, 3},
+                                    ΣS::AbstractMatrix{<:Real}, G3::AbstractArray{<:Real, 4}, Γy::AbstractMatrix{<:Real},
+                                    iˢ::Vector{Int}, nᵉ::Int, lyap_ws::lyapunov_workspace;
+                                    lyapunov_algorithm::Symbol = :doubling,
+                                    tol::SolverTolerances = SolverTolerances(),
+                                    verbose::Bool = false)
+    return pruned_third_core_pullback_impl(dense_f64(∂out), tp, dense_f64(gx), dense_f64(ge), dense_f64(Σx),
+                                           dense_f64(G), dense_f64(m), dense_f64(V3), dense_f64(ΣS),
+                                           dense_f64(G3), dense_f64(Γy), iˢ, nᵉ, lyap_ws;
+                                           lyapunov_algorithm = lyapunov_algorithm, tol = tol, verbose = verbose)
+end
+
 """
     pruned_third_moments_closed_form(m2, Σʸ₁, 𝐒₁, G3, Γy, iˢ, nᵉ, lyap_ws; ...)
 
@@ -810,8 +842,8 @@ closed-form second-order moments (`pruned_second_moments_closed_form`).
 function pruned_third_moments_closed_form(m2::PrunedSecondMoments,
                                           Σʸ₁::AbstractMatrix{Float64},
                                           𝐒₁::AbstractMatrix{Float64},
-                                          G3::Array{Float64, 4},
-                                          Γy::Matrix{Float64},
+                                          G3::AbstractArray{Float64, 4},
+                                          Γy::AbstractMatrix{Float64},
                                           iˢ::Vector{Int},
                                           nᵉ::Int,
                                           lyap_ws::lyapunov_workspace;
