@@ -670,18 +670,23 @@ end
 
     𝐗₃ = mat_mult_kron(∇₂, collect(𝐒₁₊╱𝟎), collect(𝐒₂₊╱𝟎), D_ab, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc2)
 
-    # Term (c): ∇₂ * kron(⎸𝐒₁..⎹, ⎸𝐒₂k..⎹) * 𝐏𝐂₃
-    𝐗₃ += mat_mult_kron(∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, M₃.𝐏𝐂₃, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc3)
-
-    # Term (d): ∇₂ * kron(⎸𝐒₁..⎹, 𝐒₂₊╱𝟎*𝛔) * 𝐏𝐂₃
-    𝐗₃ += mat_mult_kron(∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, collect(𝐒₂₊╱𝟎 * M₂.𝛔), M₃.𝐏𝐂₃, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc4)
+    # Terms (c) and (d): ∇₂ * kron(⎸𝐒₁..⎹, W) * 𝐏𝐂₃ with W = ⎸𝐒₂k..⎹ and
+    # W = 𝐒₂₊╱𝟎 * 𝛔, both symmetric in their pair index: packed-cube kernel,
+    # accumulated densely (packed triples × equations).
+    pair_cols = packed_pair_columns(nₑ₋)
+    𝐗₃ᵗ = zeros(S, size(M₃.𝐏𝐂₃, 2), n)
+    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, Matrix(⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎[:, pair_cols]))
+    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, Matrix((𝐒₂₊╱𝟎 * M₂.𝛔)[:, pair_cols]))
 
     # Term (e): ∇₁₊ * 𝐒₂ * kron(𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎) * 𝐏𝐂₃
     𝐒₁₋╱𝟏ₑ = choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0, tol = opts.tol.third_order.droptol)
     
-    # ∇₁₊ 𝐒₂ = ∇₁[:, 1:n₊] 𝐒₂[i₊, :]: build the n₊ lead rows, then mix (n₊ instead of n rows)
-    𝐗₃ += choose_matrix_format(∇₁[:, 1:n₊], density_threshold = 0.0, tol = opts.tol.third_order.droptol) *
-          mat_mult_kron(𝐒₂[i₊, :], 𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎, M₃.𝐏𝐂₃, sparse = true)
+    # ∇₁₊ 𝐒₂ = ∇₁[:, 1:n₊] 𝐒₂[i₊, :]: the n₊ lead rows on packed cubes (same
+    # kernel as terms (c), (d): 𝐒₂₋╱𝟎 is symmetric in its pair index), then mixed.
+    𝐗₃ᵗ₊ = zeros(S, size(M₃.𝐏𝐂₃, 2), n₊)
+    add_sym_pair_term!(𝐗₃ᵗ₊, sparse(𝐒₂[i₊, :]), Matrix(𝐒₁₋╱𝟏ₑ), Matrix(𝐒₂₋╱𝟎[:, pair_cols]))
+    ℒ.mul!(𝐗₃ᵗ, 𝐗₃ᵗ₊, transpose(∇₁[:, 1:n₊]), true, true)
+    𝐗₃ᵗ₊ = nothing
 
     if length(ℂ.tmpkron0) > 0 && eltype(ℂ.tmpkron0) == S
         ℒ.kron!(ℂ.tmpkron0, 𝐒₁₊╱𝟎, 𝐒₁₊╱𝟎)
@@ -700,16 +705,19 @@ end
     # @timeit_debug timer "3rd Kronecker power" begin
 
     # 𝐗₃ += mat_mult_kron(∇₃, collect(aux), collect(ℒ.kron(aux, aux)), M₃.𝐂₃) # slower than direct compression
-    𝐗₃ += mul_compressed_kron³(∇₃, aux, tol = opts.tol.third_order.droptol, sparse_preallocation = ℂ.tmp_sparse_prealloc5) #, timer = timer)
+    # third derivatives against Z on packed cubes, per equation (Rust: slices M_a)
+    add_kron3_term!(𝐗₃ᵗ, ∇₃, Matrix(aux))
     
     # end # timeit_debug
     # @timeit_debug timer "Mult 2" begin
 
+    C = collect(𝐗₃)
+    C .+= transpose(𝐗₃ᵗ)
+    𝐗₃ᵗ = nothing
     if S === Float64
-        C = collect(𝐗₃)
         solve_lu_left!(∇₁₊𝐒₁➕∇₁₀, C, qme_ws.fast_lu_ws_nabla0, lu_handle)
     else
-        C = ∇₁₊𝐒₁➕∇₁₀lu \ 𝐗₃# * M₃.𝐂₃
+        C = ∇₁₊𝐒₁➕∇₁₀lu \ C
     end
 
     # end # timeit_debug
@@ -1060,6 +1068,146 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
     to.𝐏₁ᵣ̃ᵀ = sparse(𝐏₁ᵣ̃')
     to.𝐏₂ᵣ̃ᵀ = sparse(𝐏₂ᵣ̃')
     return to
+end
+
+# Packed-cube kernels for the third-order right-hand side (as in the Rust
+# port, `higher_order/third.rs`). Packed pairs are (y ≥ z) in the order
+# `for y in 1:m, z in 1:y`; packed triples (i ≥ k ≥ l) in the order
+# `for i in 1:m, k in 1:i, l in 1:k` (the columns of 𝐂₃).
+
+packed_pair_index(y::Int, z::Int) = (y * (y - 1)) ÷ 2 + z   # y ≥ z
+
+# Columns (y ≥ z) of a full m² pair layout ((y-1)m + z).
+function packed_pair_columns(m::Int)
+    cols = Vector{Int}(undef, m * (m + 1) ÷ 2)
+    p = 0
+    @inbounds for y in 1:m, z in 1:y
+        p += 1
+        cols[p] = (y - 1) * m + z
+    end
+    return cols
+end
+
+# Row structure of a sparse matrix as (row => [(col, val)...]) lists.
+function sparse_rows(A::SparseMatrixCSC{T}) where T
+    rows = [Tuple{Int, T}[] for _ in 1:size(A, 1)]
+    rv = SparseArrays.rowvals(A); nz = SparseArrays.nonzeros(A)
+    @inbounds for col in 1:size(A, 2), q in SparseArrays.nzrange(A, col)
+        push!(rows[rv[q]], (col, nz[q]))
+    end
+    return rows
+end
+
+#     add_sym_pair_term!(Xt, ∇₂, Z, Wp)
+#
+# Adds `(∇₂ * kron(Z, W) * 𝐏𝐂₃)'` to `Xt` (packed triples × equations), with
+# `W` symmetric in its pair index and given on packed pairs as `Wp`
+# (`n_args × m(m+1)/2`). Per equation `k`, with `Y_c = Σ_b H_k[b, c] Z[b, :]`
+# over the arguments the equation references, `G = Yᵀ Wp` and
+#
+#     Xt[(i,k,l), eq] += G[i, (k,l)] + G[k, (i,l)] + G[l, (i,k)].
+#
+# No m³-sized product and no permutation matrix.
+function add_sym_pair_term!(Xt::AbstractMatrix{T}, ∇₂::SparseMatrixCSC, Z::AbstractMatrix, Wp::AbstractMatrix) where T
+    n_args_W = size(Wp, 1)
+    m = size(Z, 2)
+    Z_rowused = vec(any(!iszero, Z, dims = 2))
+    W_rowused = vec(any(!iszero, Wp, dims = 2))
+    eq_rows = sparse_rows(∇₂)
+    Threads.@threads for eq in eachindex(eq_rows)
+        entries = eq_rows[eq]
+        isempty(entries) && continue
+        rb_list = Int[]; rc_list = Int[]
+        rb_pos = Dict{Int, Int}(); rc_pos = Dict{Int, Int}()
+        for (col, _) in entries
+            lin = col - 1
+            rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
+            (Z_rowused[rb] && W_rowused[rc]) || continue
+            haskey(rc_pos, rc) || (push!(rc_list, rc); rc_pos[rc] = length(rc_list))
+            haskey(rb_pos, rb) || (push!(rb_list, rb); rb_pos[rb] = length(rb_list))
+        end
+        isempty(rc_list) && continue
+        H = zeros(T, length(rb_list), length(rc_list))
+        for (col, v) in entries
+            lin = col - 1
+            rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
+            (Z_rowused[rb] && W_rowused[rc]) || continue
+            H[rb_pos[rb], rc_pos[rc]] += v
+        end
+        Y = H' * Z[rb_list, :]                    # |rc| × m
+        G = Y' * Wp[rc_list, :]                   # m × m(m+1)/2
+        x = view(Xt, :, eq)
+        t = 0
+        @inbounds for i in 1:m, k in 1:i, l in 1:k
+            t += 1
+            x[t] += G[i, packed_pair_index(k, l)] + G[k, packed_pair_index(i, l)] + G[l, packed_pair_index(i, k)]
+        end
+    end
+    return Xt
+end
+
+# Inverse of the packed triple index (i ≥ j ≥ k ↦ (i-1)i(i+1)/6 + (j-1)j/2 + k).
+function packed_triple_from_index(idx::Int)
+    i = 1
+    while i * (i + 1) * (i + 2) ÷ 6 < idx
+        i += 1
+    end
+    r = idx - (i - 1) * i * (i + 1) ÷ 6
+    j = 1
+    while j * (j + 1) ÷ 2 < r
+        j += 1
+    end
+    k = r - (j - 1) * j ÷ 2
+    return i, j, k
+end
+
+# Adds (multiplicity-weighted) Σ_{abc} f_abc Z_a ⊗ Z_b ⊗ Z_c on packed triples
+# per equation: the third-derivative term `mul_compressed_kron³(∇₃, Z)`
+# as three GEMM contractions of the small symmetric derivative cube of the
+# arguments the equation references (Rust: slices M_a = Σ_bc f_abc Z_b Z_cᵀ).
+function add_kron3_term!(Xt::AbstractMatrix{T}, ∇₃::SparseMatrixCSC, Z::AbstractMatrix) where T
+    m = size(Z, 2)
+    Z_rowused = vec(any(!iszero, Z, dims = 2))
+    eq_rows = sparse_rows(∇₃)
+    pair_index = [packed_pair_index(max(k, l), min(k, l)) for k in 1:m, l in 1:m]
+    Threads.@threads for eq in eachindex(eq_rows)
+        entries = eq_rows[eq]
+        isempty(entries) && continue
+        args = Int[]; pos = Dict{Int, Int}()
+        decoded = Tuple{Int, Int, Int, eltype(∇₃)}[]
+        for (col, v) in entries
+            i, j, k = packed_triple_from_index(col)
+            (Z_rowused[i] && Z_rowused[j] && Z_rowused[k]) || continue
+            for a in (i, j, k)
+                haskey(pos, a) || (push!(args, a); pos[a] = length(args))
+            end
+            push!(decoded, (i, j, k, v))
+        end
+        isempty(args) && continue
+        q = length(args)
+        F = zeros(T, q, q, q)
+        for (i, j, k, v) in decoded
+            a, b, c = pos[i], pos[j], pos[k]
+            for (x, y, z) in ((a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a))
+                F[x, y, z] = v
+            end
+        end
+        Zs = Z[args, :]                                   # q × m
+        T1 = reshape(F, q * q, q) * Zs                    # (a,b) × l
+        T2 = Array{T}(undef, q, m, m)                     # a × k × l
+        T1r = reshape(T1, q, q, m)
+        for l in 1:m
+            T2[:, :, l] = view(T1r, :, :, l) * Zs         # a × k
+        end
+        G = Zs' * reshape(T2, q, m * m)                    # i × (k, l)
+        x = view(Xt, :, eq)
+        t = 0
+        @inbounds for i in 1:m, k in 1:i, l in 1:k
+            t += 1
+            x[t] += G[i, (l - 1) * m + k]
+        end
+    end
+    return Xt
 end
 
 @unstable function mat_mult_kron(A::AbstractSparseMatrix{R},
