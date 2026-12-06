@@ -961,11 +961,11 @@ mutable struct caches
     jacobian_parameters::AbstractMatrix{<: Real}           # ∂∇f/∂θ, stored as (targets × vec(∇f))
     jacobian_SS_and_pars::AbstractMatrix{<: Real}          # ∂∇f/∂(SS,θ), stored as (targets × vec(∇f))
     hessian::AbstractMatrix{<: Real}                       # ∇²f at SS
-    hessian_parameters::AbstractMatrix{<: Real}            # ∂∇²f/∂θ, stored as (targets × vec(∇²f))
-    hessian_SS_and_pars::AbstractMatrix{<: Real}           # ∂∇²f/∂(SS,θ), stored as (targets × vec(∇²f))
+    hessian_parameters::AbstractMatrix{<: Real}            # ∂∇²f/∂θ, stored as (vec(∇²f) × targets)
+    hessian_SS_and_pars::AbstractMatrix{<: Real}           # ∂∇²f/∂(SS,θ), stored as (vec(∇²f) × targets)
     third_order_derivatives::AbstractMatrix{<: Real}       # ∇³f at SS
-    third_order_derivatives_parameters::AbstractMatrix{<: Real}  # ∂∇³f/∂θ, stored as (targets × vec(∇³f))
-    third_order_derivatives_SS_and_pars::AbstractMatrix{<: Real} # ∂∇³f/∂(SS,θ), stored as (targets × vec(∇³f))
+    third_order_derivatives_parameters::AbstractMatrix{<: Real}  # ∂∇³f/∂θ, stored as (vec(∇³f) × targets)
+    third_order_derivatives_SS_and_pars::AbstractMatrix{<: Real} # ∂∇³f/∂(SS,θ), stored as (vec(∇³f) × targets)
     
     # =========================================================================
     # PERTURBATION SOLUTION CACHES

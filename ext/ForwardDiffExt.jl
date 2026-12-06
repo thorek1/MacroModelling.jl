@@ -57,19 +57,27 @@ MacroModelling.primal(x::ℱ.Dual) = ℱ.value(x)
 function MacroModelling.schur_perturbation_solve_dual(::Val{O}, Ā::AbstractMatrix{ℱ.Dual{Z,Float64,N}},
                                     s::AbstractMatrix, C::AbstractMatrix{ℱ.Dual{Z,Float64,N}},
                                     i₊::AbstractVector{Int}, n₋::Int, nₑ::Int;
-                                    tol::Float64 = 1e-10) where {O,Z,N}
+                                    tol::Float64 = 1e-10, stein_algorithm::Symbol = :schur) where {O,Z,N}
     Āv = Matrix{Float64}(ℱ.value.(Ā))
     Cv = Matrix{Float64}(ℱ.value.(C))
     sv = Matrix{Float64}(ℱ.value.(s))
     nₑ₋ = n₋ + 1 + nₑ
     SE = [collect(1:n₋); collect(n₋ + 2:nₑ₋)]
-    SM = ℒ.schur(complex(Āv[i₊, :]))
-    SH = ℒ.schur(complex(sv[1:n₋, 1:n₋]))
+    # Schur forms are computed once and reused for every partial. If a
+    # non-Schur inner solver fails on the values, all partials use the Schur
+    # kernel too.
+    alg = stein_algorithm
+    red = MacroModelling.stein_reduction(Āv[i₊, :], sv[1:n₋, 1:n₋], alg)
     solve(R) = O == 2 ?
-        MacroModelling.second_order_schur_solve(Āv, sv, R, i₊, n₋, nₑ, tol = tol, schur_M = SM, schur_H = SH) :
-        MacroModelling.third_order_schur_solve(Āv, sv, R, i₊, n₋, nₑ, tol = tol, schur_M = SM, schur_H = SH)
+        MacroModelling.second_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, reduction = red) :
+        MacroModelling.third_order_schur_solve_inner(Āv, sv, R, i₊, n₋, nₑ, tol = tol, stein_algorithm = alg, reduction = red)
 
     Xv, ok, Zv = solve(Cv)
+    if !ok && !MacroModelling.uses_schur_forms(alg)
+        alg = :schur
+        red = MacroModelling.stein_reduction(Āv[i₊, :], sv[1:n₋, 1:n₋], alg)
+        Xv, ok, Zv = solve(Cv)
+    end
     ok || return C, false
 
     X₊ = Xv[i₊, :]
@@ -468,11 +476,6 @@ function MacroModelling.solve_stochastic_steady_state_newton(::Val{:third_order}
     C = 𝐒₃̂
     Ĉ = C
 
-    # Allocate or reuse workspace for partials and SSS kron buffers.
-    # See note in the `:second_order` overload above — fall back to fresh
-    # `S`-typed local buffers when the cached workspace got mutated to a
-    # `Dual`-typed one upstream.
-    ensure_sss_kron_buffers!(ℂ, nPast; third_order=true)
     if size(ℂ.∂x_third_order) != (nPast, N) || eltype(ℂ.∂x_third_order) !== S
         ℂ.∂x_third_order = zeros(S, nPast, N)
     else
@@ -480,57 +483,37 @@ function MacroModelling.solve_stochastic_steady_state_newton(::Val{:third_order}
     end
     ∂x̄ = ℂ.∂x_third_order
     n_aug = nPast + 1
-    n_aug2 = n_aug * (n_aug + 1) ÷ 2
-    n_aug3 = n_aug * (n_aug + 1) * (n_aug + 2) ÷ 6
-    if eltype(ℂ.x_aug_buf) === S && length(ℂ.kron_x_aug_xx) == n_aug2 &&
-       length(ℂ.kron_x_aug_x_kron) == n_aug3 &&
-       size(ℂ.kron_x_aug_I) == (n_aug2, nPast) &&
-       size(ℂ.kron_x_kron_I) == (n_aug3, nPast)
-        x_aug = ℂ.x_aug_buf
-        kron_x_aug = ℂ.kron_x_aug_xx
-        kron_x_kron = ℂ.kron_x_aug_x_kron
-        kron_x_aug_I = ℂ.kron_x_aug_I
-        kron_x_kron_I = ℂ.kron_x_kron_I
-    else
-        x_aug = zeros(S, n_aug)
-        kron_x_aug = zeros(S, n_aug2)
-        kron_x_kron = zeros(S, n_aug3)
-        kron_x_aug_I = zeros(S, n_aug2, nPast)
-        kron_x_kron_I = zeros(S, n_aug3, nPast)
-    end
-    state_identity = @view so.I_state_vol[:, 1:nPast]
+    x_aug = zeros(S, n_aug)
     x_aug[end] = one(S)
+    Bs = SparseMatrixCSC{Float64, Int}(B)
+    Cs = SparseMatrixCSC{Float64, Int}(C)
+    x_new = zeros(S, nPast)
+    ∂x = zeros(S, nPast, nPast)
 
     max_iters = 100
     for i in 1:max_iters
         copyto!(x_aug, 1, x̂, 1, nPast)
-        compressed_kron²_power!(kron_x_aug, x_aug)
-        compressed_kron³_power!(kron_x_kron, x_aug)
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        ∂x = (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        MacroModelling.third_order_sss_map!(x_new, ∂x, A, Bs, Cs, x_aug, nPast)
 
-        Δx = A * x̂ + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6 - x̂
-        ∂x_lu = ℒ.lu(∂x, check = false)
-        ℒ.issuccess(∂x_lu) || break
-        Δx = ∂x_lu \ Δx
-
-        if i > 5 && isapprox(A * x̂ + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6, x̂, rtol = tol)
+        if i > 5 && isapprox(x_new, x̂, rtol = tol)
             break
         end
-        
+
+        ∂x_lu = ℒ.lu(∂x, check = false)
+        ℒ.issuccess(∂x_lu) || break
+        Δx = ∂x_lu \ (x_new - x̂)
+
         ℒ.axpy!(-1, Δx, x̂)
     end
 
     copyto!(x_aug, 1, x̂, 1, nPast)
-    compressed_kron²_power!(kron_x_aug, x_aug)
-    compressed_kron³_power!(kron_x_kron, x_aug)
-    compressed_kron²!(kron_x_aug_I, x_aug, @view(so.I_state_vol[:, 1:nPast]))
-    compressed_kron³!(kron_x_kron_I, x_aug, x_aug, @view(so.I_state_vol[:, 1:nPast]))
-    solved = isapprox(A * x̂ + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6, x̂, rtol = tol)
-    
+    kron_x_aug = MacroModelling.compressed_kron²_power(x_aug)
+    kron_x_kron = MacroModelling.compressed_kron³_power(x_aug)
+    MacroModelling.third_order_sss_map!(x_new, ∂x, A, Bs, Cs, x_aug, nPast)
+    solved = isapprox(x_new, x̂, rtol = tol)
+
     if solved
-        TMP = A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast
+        TMP = ∂x
         for i in 1:N
             ∂𝐒₁ = ℱ.partials.(𝐒₁, i)
             ∂𝐒₂ = ℱ.partials.(𝐒₂, i)

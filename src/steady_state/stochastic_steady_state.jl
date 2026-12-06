@@ -287,11 +287,21 @@ function solve_stochastic_steady_state_newton(::Val{:second_order},
     for i in 1:max_iters
         copyto!(x_aug, 1, x, 1, nPast)
 
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        ∂x = (A + B * kron_x_aug_I - I_nPast)
+        if R === Float64 && B isa SparseMatrixCSC{Float64, Int}
+            # one walk over the non-zeros of the packed 𝐒₂ block (see the third-order map)
+            x̂ = A * x
+            ∂x = Matrix{Float64}(A)
+            packed_quadratic_value_jacobian!(x̂, ∂x, B, x_aug, nPast)
+            @inbounds for j in 1:nPast
+                ∂x[j, j] -= 1
+            end
+        else
+            compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
+            ∂x = (A + B * kron_x_aug_I - I_nPast)
 
-        compressed_kron²_power!(kron_x_aug_xx, x_aug)
-        x̂ = A * x + B̂ * kron_x_aug_xx / 2
+            compressed_kron²_power!(kron_x_aug_xx, x_aug)
+            x̂ = A * x + B̂ * kron_x_aug_xx / 2
+        end
 
         Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
@@ -479,6 +489,75 @@ function calculate_stochastic_steady_state(::Val{:pruned_third_order},
 end
 
 
+# f += B w(x)/2 and J += ∂(B w(x)/2)/∂x for the packed pairs w of x_aug
+# (sorted i ≥ j, off-diagonal entries doubled, see compressed_kron²_power!).
+# Only the first nPast entries of x_aug are unknowns.
+function packed_quadratic_value_jacobian!(f::AbstractVector{Float64}, J::AbstractMatrix{Float64},
+                                          B::SparseMatrixCSC{Float64}, x::AbstractVector{Float64}, nPast::Int)
+    rows = SparseArrays.rowvals(B); vals = SparseArrays.nonzeros(B)
+    n = length(x)
+    p = 0
+    @inbounds for i in 1:n, j in 1:i
+        p += 1
+        p > size(B, 2) && return nothing
+        rng = SparseArrays.nzrange(B, p)
+        isempty(rng) && continue
+        s = i == j ? 0.5 : 1.0
+        xi = x[i]; xj = x[j]
+        val = xi * xj
+        for q in rng
+            r = rows[q]; v = vals[q] * s
+            f[r] += v * val
+            i <= nPast && (J[r, i] += v * xj)
+            j <= nPast && (J[r, j] += v * xi)
+        end
+    end
+    return nothing
+end
+
+# f += C w(x)/6 and J += ∂(C w(x)/6)/∂x for the packed triples w of x_aug
+# (sorted i ≥ j ≥ k, multiplicities 1, 3, 6, see compressed_kron³_power!).
+function packed_cubic_value_jacobian!(f::AbstractVector{Float64}, J::AbstractMatrix{Float64},
+                                      C::SparseMatrixCSC{Float64}, x::AbstractVector{Float64}, nPast::Int)
+    rows = SparseArrays.rowvals(C); vals = SparseArrays.nonzeros(C)
+    n = length(x)
+    p = 0
+    @inbounds for i in 1:n, j in 1:i, k in 1:j
+        p += 1
+        p > size(C, 2) && return nothing
+        rng = SparseArrays.nzrange(C, p)
+        isempty(rng) && continue
+        s = i == k ? 1 / 6 : (i == j || j == k) ? 0.5 : 1.0
+        xi = x[i]; xj = x[j]; xk = x[k]
+        val = xi * xj * xk
+        di = xj * xk; dj = xi * xk; dk = xi * xj
+        for q in rng
+            r = rows[q]; v = vals[q] * s
+            f[r] += v * val
+            i <= nPast && (J[r, i] += v * di)
+            j <= nPast && (J[r, j] += v * dj)
+            k <= nPast && (J[r, k] += v * dk)
+        end
+    end
+    return nothing
+end
+
+
+# Residual map x̂ = A x + B w²(x)/2 + C w³(x)/6 and its Jacobian minus I,
+# for x = x_aug[1:nPast] (x_aug[end] = 1).
+function third_order_sss_map!(x̂::AbstractVector{Float64}, ∂x::AbstractMatrix{Float64},
+                              A::AbstractMatrix{Float64}, B::SparseMatrixCSC{Float64},
+                              C::SparseMatrixCSC{Float64}, x_aug::AbstractVector{Float64}, nPast::Int)
+    ℒ.mul!(x̂, A, view(x_aug, 1:nPast))
+    copyto!(∂x, A)
+    packed_quadratic_value_jacobian!(x̂, ∂x, B, x_aug, nPast)
+    packed_cubic_value_jacobian!(x̂, ∂x, C, x_aug, nPast)
+    @inbounds for j in 1:nPast
+        ∂x[j, j] -= 1
+    end
+    return x̂, ∂x
+end
+
 function solve_stochastic_steady_state_newton(::Val{:third_order}, 
                                               𝐒₁::Matrix{Float64}, 
                                               𝐒₂::AbstractMatrix{Float64},
@@ -507,24 +586,46 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
     ℂ = 𝓂.workspaces.third_order
     nPast = length(x)
     state_identity = @view so.I_state_vol[:, 1:nPast]
-    ensure_sss_kron_buffers!(ℂ, nPast; third_order=true)
+    # No n_state_triple × nPast buffer (NAWM: 180 MB); only the vectors.
+    ensure_sss_kron_buffers!(ℂ, nPast; third_order=false)
+    n_aug3 = (nPast + 1) * (nPast + 2) * (nPast + 3) ÷ 6
+    length(ℂ.kron_x_aug_x_kron) == n_aug3 || (ℂ.kron_x_aug_x_kron = zeros(n_aug3))
     x_aug = ℂ.x_aug_buf
     x_aug[end] = 1.0
     kron_x_aug = ℂ.kron_x_aug_xx
     kron_x_kron = ℂ.kron_x_aug_x_kron
-    kron_x_aug_I = ℂ.kron_x_aug_I
-    kron_x_kron_I = ℂ.kron_x_kron_I
 
+    # Value and Jacobian of the quadratic and cubic terms come from one walk
+    # over the non-zeros of the packed 𝐒₂/𝐒₃ blocks (as in the Rust port),
+    # instead of products with the n_state_triple × nPast matrix
+    # compressed_kron³(x, x, I) (NAWM: 210 000 × 106 per iteration).
+    Bs = B isa SparseMatrixCSC ? B : sparse(B)
+    Cs = C isa SparseMatrixCSC ? C : sparse(C)
+    x̂ = zeros(nPast)
+    ∂x = zeros(nPast, nPast)
+    best_residual = Inf
+    stalled = 0
     for i in 1:max_iters
         copyto!(x_aug, 1, x, 1, nPast)
-        compressed_kron²_power!(kron_x_aug, x_aug)
-        compressed_kron³_power!(kron_x_kron, x_aug)
+        third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
 
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        ∂x = (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        if i > 5 && isapprox(x̂, x, rtol = tol)
+            break
+        end
 
-        Δx = (A * x + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6 - x)
+        # Stop a diverging Newton early (e.g. unit roots, no SSS): 5 steps
+        # without a new best residual, or a non-finite one.
+        residual = ℒ.norm(x̂ - x)
+        isfinite(residual) || return x, false
+        if residual < best_residual
+            best_residual = residual
+            stalled = 0
+        else
+            stalled += 1
+            stalled >= 5 && break
+        end
+
+        Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
@@ -533,10 +634,6 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
         end
         copyto!(Δx, sol.u)
 
-        if i > 5 && isapprox(A * x + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6, x, rtol = tol)
-            break
-        end
-        
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
     end

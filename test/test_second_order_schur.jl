@@ -1,7 +1,7 @@
 using Test
 using MacroModelling
 import LinearAlgebra as ℒ
-import SparseArrays: sparse, sparsevec, findnz
+import SparseArrays: sparse, sparsevec, findnz, spzeros, spdiagm
 using Random
 import Zygote
 import ForwardDiff
@@ -96,6 +96,105 @@ end
     end
 end
 
+@testset "Inner Stein solvers (sylvester_algorithm) on the structured path" begin
+    Random.seed!(10)
+    p, m = 4, 3
+    M = randn(p, p); M .*= 0.7 / maximum(abs.(ℒ.eigvals(M)))
+    H = randn(m, m); H .*= 0.8 / maximum(abs.(ℒ.eigvals(H)))
+    for k in 1:3
+        K = k == 1 ? H : k == 2 ? ℒ.kron(H, H) : ℒ.kron(H, ℒ.kron(H, H))
+        R = randn(p, m^k)
+        Bk = similar(R); Ak = similar(R)
+        @test MMschur.kron_power_right!(Bk, R, H, k, Ak) ≈ R * K
+        Yref = reshape((ℒ.I - ℒ.kron(K', M)) \ vec(R), p, m^k)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            Y, res = MMschur.solve_stein_structured(M, H, R, k, algorithm = alg)
+            @test res < 1e-10
+            @test isapprox(Y, Yref, rtol = 1e-9)
+        end
+    end
+
+    # rank-deficient M and H (the Rust rank reductions)
+    p2, m2 = 6, 5
+    M2 = randn(p2, 3) * randn(3, p2); M2 .*= 0.7 / maximum(abs.(ℒ.eigvals(M2)))
+    H2 = randn(m2, 2) * randn(2, m2); H2 .*= 0.8 / maximum(abs.(ℒ.eigvals(H2)))
+    red = MMschur.stein_reduction(M2, H2, :schur)
+    @test red.reduce_M && size(red.F) == (3, 3)
+    @test red.reduce_H && size(red.K) == (2, 2)
+    for k in 1:3
+        K = k == 1 ? H2 : k == 2 ? ℒ.kron(H2, H2) : ℒ.kron(H2, ℒ.kron(H2, H2))
+        R = randn(p2, m2^k)
+        Yref = reshape((ℒ.I - ℒ.kron(K', M2)) \ vec(R), p2, m2^k)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            Y, res = MMschur.solve_stein_structured(M2, H2, R, k, algorithm = alg)
+            @test res < 1e-10
+            @test isapprox(Y, Yref, rtol = 1e-9)
+        end
+        # only one of the two reduced
+        for (Mx, Hx) in ((M2, H), (M, H2))
+            Kx = k == 1 ? Hx : k == 2 ? ℒ.kron(Hx, Hx) : ℒ.kron(Hx, ℒ.kron(Hx, Hx))
+            Rx = randn(size(Mx, 1), size(Hx, 1)^k)
+            Yx, resx = MMschur.solve_stein_structured(Mx, Hx, Rx, k)
+            @test resx < 1e-10
+            @test isapprox(Yx, reshape((ℒ.I - ℒ.kron(Kx', Mx)) \ vec(Rx), size(Rx)), rtol = 1e-9)
+        end
+    end
+
+    for (n, i₊, n₋, nₑ) in [(8, [2, 4, 5, 7], 3, 2), (7, [2, 4, 5], 2, 2)]
+        nₑ₋ = n₋ + 1 + nₑ
+        Ā, A, s, B = schur_reference_problem(n, i₊, n₋, nₑ)
+        C = randn(n, size(B, 1))
+        G = randn(n, size(B, 1))
+        Xref, ok, _ = MMschur.second_order_schur_solve(Ā, s, C, i₊, n₋, nₑ)
+        ∂Cref, _ = MMschur.second_order_schur_adjoint(Ā, s, G, i₊, n₋, nₑ)
+        redu = sparsevec(nₑ₋ - nₑ + 1:nₑ₋, 1)
+        redu_idxs = findnz(ℒ.kron(redu, redu))[1]
+        𝛔 = sparse(redu_idxs[Int.(range(1, nₑ^2, nₑ))], fill(n₋ * (nₑ₋ + 1) + 1, nₑ), 1.0, nₑ₋^2, nₑ₋^2)
+        B₃ = Matrix(MMschur.compressed_permuted_mixed_kron(sparse(s), 𝛔) + MMschur.compressed_kron³(sparse(s)))
+        C₃ = randn(n, size(B₃, 1))
+        G₃ = randn(n, size(B₃, 1))
+        X₃ref, _, _ = MMschur.third_order_schur_solve(Ā, s, C₃, i₊, n₋, nₑ)
+        ∂C₃ref, _ = MMschur.third_order_schur_adjoint(Ā, s, G₃, i₊, n₋, nₑ)
+        for alg in MMschur.STRUCTURED_STEIN_ALGORITHMS
+            X, ok, _ = MMschur.second_order_schur_solve_inner(Ā, s, C, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(X, Xref, rtol = 1e-9)
+            ∂C, ok = MMschur.second_order_schur_adjoint_inner(Ā, s, G, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(∂C, ∂Cref, rtol = 1e-9)
+            X₃, ok, _ = MMschur.third_order_schur_solve_inner(Ā, s, C₃, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(X₃, X₃ref, rtol = 1e-9)
+            ∂C₃, ok = MMschur.third_order_schur_adjoint_inner(Ā, s, G₃, i₊, n₋, nₑ, stein_algorithm = alg)
+            @test ok
+            @test isapprox(∂C₃, ∂C₃ref, rtol = 1e-9)
+        end
+    end
+end
+
+@testset "Third-order auxiliary matrices and tall sparse builder" begin
+    for m in (2, 3, 5)
+        N = m^3
+        old = Int[]
+        for k in 1:m, j in 1:m, i in 1:m
+            s = sort([k,j,i]); push!(old, (s[3]-1)*m^2 + (s[2]-1)*m + s[1])
+        end
+        @test MMschur.sorted_triple_indices(m) == old
+        colls3 = [m^2 * (i-1) + m * (k-1) + l for i in 1:m for k in 1:i for l in 1:k]
+        C∇₃ = sparse(colls3, 1:length(colls3), 1.0)
+        @test MMschur.compressed_triple_selector(m) == C∇₃' * sparse(old, 1:N, 1)
+        M = reshape(1:N,1,m,m,m)
+        P = spzeros(N,N)
+        for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)); MMschur.add_sparse_entries!(P, PermutedDimsArray(M,pd)); end
+        @test MMschur.sum_of_permutation_matrices(N, (vec(PermutedDimsArray(M,pd)) for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)))...) == P
+        perm = vec(permutedims(reshape(1:N,m,m,m),(3,1,2)))
+        @test MMschur.row_permutation_matrix(perm) == sparse(spdiagm(ones(N))[perm,:])
+        @test MMschur.col_permutation_matrix(perm) == sparse(spdiagm(ones(N))[:,perm])
+    end
+    I = [3, 1, 3, 2]; J = [1, 2, 1, 2]; V = [1.0, 2.0, 3.0, 4.0]
+    @test MMschur.tall_sparse_from_triplets(I, J, V, 5, 2) == sparse(I, J, V, 5, 2)
+end
+
 @testset "Schur pullback and tangent of X₊ B(s) match the dense B" begin
     Random.seed!(11)
     for (n, i₊, n₋, nₑ) in [(7, [2, 4, 5], 2, 2), (9, [1, 3, 6, 8], 3, 2), (6, [2, 3], 1, 1)]
@@ -139,6 +238,76 @@ end
     MMschur.clear_solution_caches!(FS2000, :third_order)
     b = get_solution(FS2000, algorithm = :third_order, sylvester_algorithm = [:doubling, :doubling])
     @test isapprox(collect(a), collect(b), rtol = 1e-10)
+end
+
+@testset "All sylvester_algorithm values give the same higher-order solution" begin
+    include("../models/FS2000.jl")
+    get_solution(FS2000)
+    MMschur.clear_solution_caches!(FS2000, :third_order)
+    ref = get_solution(FS2000, algorithm = :third_order)
+    for alg in (:bartels_stewart, :doubling, :bicgstab, :gmres, :dqgmres)
+        MMschur.clear_solution_caches!(FS2000, :third_order)
+        x = get_solution(FS2000, algorithm = :third_order, sylvester_algorithm = (alg, alg))
+        @test isapprox(collect(x), collect(ref), rtol = 1e-9)
+    end
+end
+
+@testset "Rank-reduced and full Stein solves give the same solution" begin
+    include("../models/Smets_Wouters_2007.jl")
+    get_solution(Smets_Wouters_2007)
+    MMschur.clear_solution_caches!(Smets_Wouters_2007, :third_order)
+    a = get_solution(Smets_Wouters_2007, algorithm = :third_order)
+    MMschur.STEIN_RANK_REDUCTION[] = false
+    try
+        MMschur.clear_solution_caches!(Smets_Wouters_2007, :third_order)
+        b = get_solution(Smets_Wouters_2007, algorithm = :third_order)
+        @test isapprox(collect(a), collect(b), rtol = 1e-9)
+    finally
+        MMschur.STEIN_RANK_REDUCTION[] = true
+    end
+end
+
+@testset "Rank-reduced first-order Lyapunov solve (covariance)" begin
+    Random.seed!(7)
+    n = 12
+    # rank 7, with a nested rank loss (D C is rank-deficient again)
+    L = randn(n, 5); R = randn(5, n)
+    B = L * R + randn(n, 2) * randn(2, n)
+    B .*= 0.9 / maximum(abs.(ℒ.eigvals(B)))
+    B[:, 1] .= 0
+    Q0 = randn(n, 3); Q = Q0 * Q0'
+    red = MMschur.lyapunov_reduction(B)
+    @test MMschur.is_reduced(red)
+    @test size(red.core, 1) < n
+    core = (K, Qc) -> (MMschur.solve_lyapunov_equation(K, Qc, MMschur.Lyapunov_workspace(size(K, 1)))[1], true)
+    Y, ok = MMschur.reduced_lyapunov_solve(red, Q, core)
+    @test ok
+    @test ℒ.norm(Y - B * Y * B' - Q) / ℒ.norm(Q) < 1e-10
+    Ȳ = randn(n, n)
+    X, _ = MMschur.reduced_lyapunov_solve(red, Ȳ, core; adjoint = true)
+    @test ℒ.norm(X - B' * X * B - Ȳ) / ℒ.norm(Ȳ) < 1e-10
+
+    include("../models/Smets_Wouters_2007.jl")
+    get_solution(Smets_Wouters_2007)
+    p0 = copy(Smets_Wouters_2007.parameter_values)
+    clear_cov() = (Smets_Wouters_2007.caches.valid_for.covariance_first_order = Float64[])
+    f(p) = (clear_cov(); sum(abs2, MMschur.calculate_covariance(p, Smets_Wouters_2007)[1]))
+    old_min = MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[]
+    MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[] = 0
+    vals = []; grads = []
+    for on in (false, true)
+        MMschur.LYAPUNOV_RANK_REDUCTION[] = on
+        try
+            clear_cov()
+            push!(vals, copy(MMschur.calculate_covariance(p0, Smets_Wouters_2007)[1]))
+            push!(grads, Zygote.gradient(f, p0)[1])
+        finally
+            MMschur.LYAPUNOV_RANK_REDUCTION[] = true
+        end
+    end
+    MMschur.LYAPUNOV_RANK_REDUCTION_MIN_STATES[] = old_min
+    @test isapprox(vals[1], vals[2], rtol = 1e-10)
+    @test isapprox(grads[1], grads[2], rtol = 1e-9)
 end
 
 @testset "Cold steady state and second order after a cache reset (GNSS_2010)" begin
@@ -226,6 +395,38 @@ end
     A = zeros(n, n); B = zeros(n, n); C = zeros(n, n)
     r = MMschur.qme_standard_schur_solve(A, B, C, D, E, nothing, nothing, n, n)
     @test r[3] == false
+end
+
+@testset "Packed symmetric-cube kernels match the full ones" begin
+    Random.seed!(7)
+    unpack(Yp, m) = begin
+        Yf = zeros(eltype(Yp), size(Yp, 1), m^3)
+        for a in 1:m, b in 1:m, c in 1:m
+            x = sort([a, b, c], rev = true)
+            Yf[:, ((a - 1) * m + (b - 1)) * m + c] = Yp[:, MMschur.packed3(x...)]
+        end
+        Yf
+    end
+    p, m, s = 3, 5, 4
+    Yp = randn(p, MMschur.packed3_length(m)); A = randn(m, s)
+    @test unpack(MMschur.packed_kron3_right(Yp, A), s) ≈ MMschur.kron_right3(unpack(Yp, m), A, A, A)
+    Yc = complex.(Yp, randn(size(Yp))); Ac = complex.(A, randn(m, s))
+    @test unpack(MMschur.packed_kron3_right(Yc, Ac), s) ≈ MMschur.kron_right3(unpack(Yc, m), Ac, Ac, Ac)
+    Tm = ℒ.triu(randn(ComplexF64, p, p)) / 2; Th = ℒ.triu(randn(ComplexF64, m, m)) / 2
+    Rp = randn(ComplexF64, p, MMschur.packed3_length(m))
+    Yf = zeros(ComplexF64, p, m^3)
+    MMschur.kron3_triangular!(Yf, Tm, Th, unpack(Rp, m), one(ComplexF64))
+    @test unpack(MMschur.packed_kron3_triangular(Tm, Th, Rp), m) ≈ Yf
+    # Stein Y = M Y H^{⊗3} + R with rank-deficient M, H and complex eigenvalues
+    M = randn(4, 3) * randn(3, 4) / 4
+    H = [0.5 -0.4 0.1 0.0 0.2; 0.4 0.5 0.0 0.1 0.0; 0.0 0.0 0.3 0.2 0.1; 0.0 0.0 0.0 0.0 0.0; 0.1 0.0 0.2 0.0 0.0]
+    R = randn(4, MMschur.packed3_length(5))
+    Yref, _ = MMschur.solve_kron3_stein(M, H, unpack(R, 5), algorithm = :schur)
+    for alg in (:schur, :doubling, :gmres, :bicgstab)
+        Ypk, res = MMschur.solve_kron3_stein_packed(M, H, R, algorithm = alg)
+        @test res < 1e-10
+        @test isapprox(unpack(Ypk, 5), Yref, rtol = 1e-9)
+    end
 end
 
 @testset "ForwardDiff uses the Schur and structured paths" begin

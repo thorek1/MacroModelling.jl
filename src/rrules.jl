@@ -256,35 +256,28 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
     ℂ = 𝓂.workspaces.third_order
     nPast = length(x)
-    state_identity = @view so.I_state_vol[:, 1:nPast]
-    ensure_sss_kron_buffers!(ℂ, nPast; third_order=true)
-    kron_x_aug_buf = ℂ.kron_x_aug_xx
-    kron_x_kron_buf = ℂ.kron_x_aug_x_kron
-    kron_x_aug_I = ℂ.kron_x_aug_I
-    kron_x_kron_I = ℂ.kron_x_kron_I
+    Bs = sparse(B)
+    Cs = sparse(C)
+    x̂ = zeros(nPast)
+    ∂x = zeros(nPast, nPast)
 
     for i in 1:max_iters
         copyto!(x_aug, 1, x, 1, nPast)
-        compressed_kron²_power!(kron_x_aug_buf, x_aug)
-        compressed_kron³_power!(kron_x_kron_buf, x_aug)
+        third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
 
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        ∂x = (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        if i > 5 && isapprox(x̂, x, rtol = tol)
+            break
+        end
 
-        Δx = (A * x + B̂ * kron_x_aug_buf / 2 + Ĉ * kron_x_kron_buf / 6 - x)
+        Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
         sol = 𝒮.solve!(ℂ.dx_lu_buffer)
 
         if linear_solve_failed(sol)
-            return x, false
+            return (x, false), _ -> (NoTangent(), NoTangent(), zero(𝐒₁), zero(𝐒₂), zero(𝐒₃), NoTangent(), NoTangent(), NoTangent())
         end
         copyto!(Δx, sol.u)
 
-        if i > 5 && isapprox(A * x + B̂ * kron_x_aug_buf / 2 + Ĉ * kron_x_kron_buf / 6, x, rtol = tol)
-            break
-        end
-        
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
     end
@@ -293,7 +286,9 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
     # Local kron for closure capture (workspace buffers may be overwritten before pullback runs)
     kron_x_aug = compressed_kron²_power(x_aug)
     kron_x_kron = compressed_kron³_power(x_aug)
-    solved = isapprox(A * x + B̂ * kron_x_aug / 2 + Ĉ * kron_x_kron / 6, x, rtol = tol)         
+    third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
+    solved = isapprox(x̂, x, rtol = tol)
+    J = copy(∂x)
 
     ∂𝐒₁ =  zero(𝐒₁)
     ∂𝐒₂ =  zero(𝐒₂)
@@ -301,9 +296,7 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
     function third_order_stochastic_steady_state_pullback(∂x)
         ∂x₁ = unthunk(∂x[1])
-        compressed_kron²!(kron_x_aug_I, x_aug, state_identity)
-        compressed_kron³!(kron_x_kron_I, x_aug, x_aug, state_identity)
-        S = -∂x₁' / (A + B * kron_x_aug_I + C * kron_x_kron_I / 2 - I_nPast)
+        S = -∂x₁' / J
 
         ∂𝐒₁[𝓂.constants.post_model_macro.past_not_future_and_mixed_idx,1:𝓂.constants.post_model_macro.nPast_not_future_and_mixed] = S' * x'
         
@@ -367,8 +360,8 @@ function rrule(::typeof(calculate_hessian),
         hessian_funcs.f_parameters(caches_obj.hessian_parameters, parameters, SS_and_pars)
         hessian_funcs.f_SS_and_pars(caches_obj.hessian_SS_and_pars, parameters, SS_and_pars)
 
-        ∂parameters = caches_obj.hessian_parameters * ∂∇₂_vec
-        ∂SS_and_pars = caches_obj.hessian_SS_and_pars * ∂∇₂_vec
+        ∂parameters = ℒ.transpose(caches_obj.hessian_parameters) * ∂∇₂_vec
+        ∂SS_and_pars = ℒ.transpose(caches_obj.hessian_SS_and_pars) * ∂∇₂_vec
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end
@@ -397,8 +390,8 @@ function rrule(::typeof(calculate_third_order_derivatives),
         third_order_derivatives_funcs.f_parameters(caches_obj.third_order_derivatives_parameters, parameters, SS_and_pars)
         third_order_derivatives_funcs.f_SS_and_pars(caches_obj.third_order_derivatives_SS_and_pars, parameters, SS_and_pars)
         
-        ∂parameters = caches_obj.third_order_derivatives_parameters * ∂∇₃_vec
-        ∂SS_and_pars = caches_obj.third_order_derivatives_SS_and_pars * ∂∇₃_vec
+        ∂parameters = ℒ.transpose(caches_obj.third_order_derivatives_parameters) * ∂∇₃_vec
+        ∂SS_and_pars = ℒ.transpose(caches_obj.third_order_derivatives_SS_and_pars) * ∂∇₃_vec
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end
@@ -1872,7 +1865,7 @@ function rrule(::typeof(get_loglikelihood),
     opts = merge_calculation_options(tol = tol, verbose = verbose,
                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                             sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
-                            sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM : sylvester_algorithm[2],
+                            sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
 
     observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
@@ -2617,7 +2610,7 @@ function rrule(::typeof(get_irf),
         quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
         sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
         sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ?
-            DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM :
+            DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) :
             sylvester_algorithm[2],
         lyapunov_algorithm = lyapunov_algorithm)
 
@@ -2777,10 +2770,39 @@ function rrule(::typeof(calculate_covariance),
         B_states = Ps[past_idx, :]
         # Cold solve, as in `calculate_covariance`, so repeated calls give the same Σ.
         lyap_ws = ensure_lyapunov_workspace!(𝓂.workspaces, nPast, :first_order)
-        lyap_out, lyap_pb = rrule(solve_lyapunov_equation, B_states, CC[past_idx, past_idx], lyap_ws;
-                                    lyapunov_algorithm = opts.lyapunov_algorithm,
-                                    tol = opts.tol.first_order.ad.lyapunov,
-                                    verbose = opts.verbose)
+        red = S === Float64 && use_lyapunov_reduction(nPast) ? lyapunov_reduction(B_states) : nothing
+        if red !== nothing && is_reduced(red)
+            # Same equation, solved on the rank levels of B (forward and adjoint).
+            # The core adjoint reuses the core rrule (doubling power cache).
+            core_ws = lyap_ws.n == size(red.core, 1) ? lyap_ws : Lyapunov_workspace(size(red.core, 1))
+            core_pb = Ref{Any}(nothing)
+            core_solve = function (K, Qc)
+                out, pb = rrule(solve_lyapunov_equation, K, Qc, core_ws;
+                                lyapunov_algorithm = opts.lyapunov_algorithm,
+                                tol = opts.tol.first_order.ad.lyapunov,
+                                verbose = opts.verbose)
+                core_pb[] = pb
+                return out[1], out[2]
+            end
+            lyap_out = reduced_lyapunov_solve(red, CC[past_idx, past_idx], core_solve)
+            Y_red = lyap_out[1]
+            B_red = Matrix{Float64}(B_states)
+            core_adjoint = function (Kt, Q̄)
+                g = core_pb[] === nothing ? nothing : core_pb[]((Q̄, NoTangent()))
+                return (g === nothing || g[3] isa AbstractZero ? zeros(size(Q̄)) : Matrix{Float64}(g[3])), true
+            end
+            lyap_pb = function (Δ)
+                Ȳ = Matrix{Float64}(unthunk(Δ[1]))
+                # X = B' X B + Ȳ;  ∂Q = X,  ∂B = X B Y' + X' B Y
+                X, _ = reduced_lyapunov_solve(red, Ȳ, core_adjoint; adjoint = true)
+                return NoTangent(), X * B_red * Y_red' + X' * B_red * Y_red, X, NoTangent()
+            end
+        else
+            lyap_out, lyap_pb = rrule(solve_lyapunov_equation, B_states, CC[past_idx, past_idx], lyap_ws;
+                                        lyapunov_algorithm = opts.lyapunov_algorithm,
+                                        tol = opts.tol.first_order.ad.lyapunov,
+                                        verbose = opts.verbose)
+        end
         Y_states = Matrix(lyap_out[1])
         covar_raw = Ps * Y_states * Ps' + CC
         covar_raw = (covar_raw + covar_raw') / 2
@@ -6157,12 +6179,13 @@ function rrule(::typeof(calculate_second_order_solution),
     Ā_schur = zeros(0, 0)
     s_schur = zeros(0, 0)
     Z_schur = zeros(0, 0)
-    if S === Float64 && opts.sylvester_algorithm² == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm² ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         Ā_schur = Matrix{Float64}(A[:, i₊])
         s_schur = Matrix{Float64}(𝐒₁₋╱𝟏ₑ)
         𝐒₂, schur_used_2nd, Z_schur = second_order_schur_solve(Ā_schur, s_schur, Matrix{Float64}(C), i₊, n₋, nₑ,
-                                                        tol = opts.tol.second_order.ad.sylvester.acceptance_tol)
-        if opts.verbose println("Second order solution: state-block Schur solve - solved: $schur_used_2nd") end
+                                                        tol = opts.tol.second_order.ad.sylvester.acceptance_tol,
+                                                        stein_algorithm = opts.sylvester_algorithm²)
+        if opts.verbose println("Second order solution: structured solve ($(opts.sylvester_algorithm²)) - solved: $schur_used_2nd") end
     end
 
     𝐒₁₋╱𝟏ₑ = choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0)
@@ -6280,7 +6303,8 @@ function rrule(::typeof(calculate_second_order_solution),
         solved = false
         if schur_used_2nd
             ∂C, solved = second_order_schur_adjoint(Ā_schur, s_schur, Matrix{Float64}(∂𝐒₂), i₊, n₋, nₑ,
-                                                    tol = opts.tol.second_order.ad.sylvester.acceptance_tol)
+                                                    tol = opts.tol.second_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm²)
         end
         if !solved && !schur_used_2nd   # B was not formed on the Schur path
             ws = ℂ.sylvester_workspace
@@ -8244,12 +8268,13 @@ function rrule(::typeof(calculate_third_order_solution),
     Ā_schur3 = zeros(0, 0)
     s_schur3 = zeros(0, 0)
     Z_schur3 = zeros(0, 0)
-    if S === Float64 && opts.sylvester_algorithm³ == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm³ ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         Ā_schur3 = Matrix{Float64}(A[:, i₊])
         s_schur3 = Matrix{Float64}(𝐒₁₋╱𝟏ₑ)
         𝐒₃, schur_used_3rd, Z_schur3 = third_order_schur_solve(Ā_schur3, s_schur3, Matrix{Float64}(C), i₊, n₋, nₑ,
-                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol)
-        if opts.verbose println("Third order solution: state-block Schur solve - solved: $schur_used_3rd") end
+                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm³)
+        if opts.verbose println("Third order solution: structured solve ($(opts.sylvester_algorithm³)) - solved: $schur_used_3rd") end
     end
     B = schur_used_3rd ? spzeros(S, 0, 0) : build_B₃()
     sylv_alg_3rd = opts.sylvester_algorithm³ == :schur ? schur_fallback_sylvester_algorithm(size(C, 2)) : opts.sylvester_algorithm³
@@ -8346,7 +8371,8 @@ function rrule(::typeof(calculate_third_order_solution),
         slvd = false
         if schur_used_3rd
             ∂C_adj, slvd = third_order_schur_adjoint(Ā_schur3, s_schur3, Matrix{Float64}(∂𝐒₃), i₊, n₋, nₑ,
-                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol)
+                                                    tol = opts.tol.third_order.ad.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm³)
         end
         if !slvd
             # Schur adjoint failed: the generic solver needs B
@@ -18050,7 +18076,7 @@ function rrule(::typeof(get_statistics),
                                     verbose = verbose,
                                     quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                     sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
-                                    sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM : sylvester_algorithm[2],
+                                    sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
 
     @assert length(parameter_values) == length(parameters) "Vector of `parameters` must correspond to `parameter_values` in length and order. Define the parameter names in the `parameters` keyword argument."
@@ -18649,7 +18675,7 @@ function rrule(::typeof(get_solution),
     opts = merge_calculation_options(tol = tol, verbose = verbose,
                                     quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                     sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
-                                    sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM : sylvester_algorithm[2])
+                                    sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2])
 
     estimation = true
 
@@ -19727,7 +19753,7 @@ function rrule(::typeof(get_loglikelihood),
     opts = merge_calculation_options(tol = tol, verbose = verbose,
                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                             sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
-                            sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM : sylvester_algorithm[2],
+                            sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
 
     observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
