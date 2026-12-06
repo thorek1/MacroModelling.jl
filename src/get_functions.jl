@@ -4345,7 +4345,11 @@ Base.@noinline function get_statistics(𝓂::ℳ,
 
         elseif !(standard_deviation == Symbol[]) || !(variance == Symbol[]) || !(covariance == Symbol[]) || !(correlation == Symbol[])
 
-            covar_dcmp, state_μ, SS_and_pars, solved = calculate_third_order_moments(all_parameters, 𝓂.constants.post_model_macro.var[union(std_var_idx, var_var_idx, corr_var_idx)], 𝓂, covariance = 𝓂.constants.post_model_macro.var[union(covar_var_idx, corr_var_idx)], opts = opts)
+            if eltype(all_parameters) === Float64 && pruned_third_order_closed_form_applies(𝓂)
+                covar_dcmp, state_μ, SS_and_pars, solved = calculate_third_order_covariance(all_parameters, 𝓂, opts = opts)
+            else
+                covar_dcmp, state_μ, SS_and_pars, solved = calculate_third_order_moments(all_parameters, 𝓂.constants.post_model_macro.var[union(std_var_idx, var_var_idx, corr_var_idx)], 𝓂, covariance = 𝓂.constants.post_model_macro.var[union(covar_var_idx, corr_var_idx)], opts = opts)
+            end
 
         end
 

@@ -8103,6 +8103,163 @@ function mul_compressed_kron³_pullback!(∂X::AbstractMatrix{T},
     end
 end
 
+# CSC view of a sparse factor (ThreadedSparseMatrixCSC wraps one).
+lowrank_csc(M::ThreadedSparseArrays.ThreadedSparseMatrixCSC) = M.A
+lowrank_csc(M::SparseMatrixCSC) = M
+lowrank_csc(M::AbstractMatrix) = sparse(M)
+
+# Packed index (i ≥ j ≥ k) of the compressed third Kronecker power, and its inverse.
+@inline packed3_index(i::Int, j::Int, k::Int) = (i - 1) * i * (i + 1) ÷ 6 + (j - 1) * j ÷ 2 + k
+
+@inline function packed3_unpack(p::Int)
+    i = max(1, floor(Int, cbrt(6.0 * p)) - 1)
+    while i * (i + 1) * (i + 2) ÷ 6 < p
+        i += 1
+    end
+    r = p - (i - 1) * i * (i + 1) ÷ 6
+    j = max(1, floor(Int, sqrt(2.0 * r)) - 1)
+    while j * (j + 1) ÷ 2 < r
+        j += 1
+    end
+    return i, j, r - (j - 1) * j ÷ 2
+end
+
+"""
+    mul_compressed_kron³_pullback_lowrank!(∂X, M1, M2, X)
+
+Same result as `mul_compressed_kron³_pullback!(∂X, M1, M2, X)` (tol = 0), using
+that the cotangent `M1 * M2` has rank `size(M1, 2)`. For each rank-one term
+uᵣ vᵣᵀ the contribution is ½ unfold₁(Aᵣ) unfold₁(Bᵣ ×₂ X ×₃ X)ᵀ with Aᵣ, Bᵣ the
+symmetric cubes of uᵣ (packed rows of `M1`) and vᵣ (packed columns of `M2`,
+weighted by the column multiplicity). Only the row triples where uᵣ is nonzero
+are visited, so a sparse `M1` (e.g. ∇₃ᵀ) costs a few small GEMMs per term.
+"""
+function mul_compressed_kron³_pullback_lowrank!(∂X::AbstractMatrix{T},
+                                                M1::AbstractMatrix,
+                                                M2::AbstractMatrix,
+                                                X::AbstractMatrix{T}) where T <: Real
+    Xd = X isa DenseMatrix ? X : collect(X)
+    nr, nc = size(Xd)
+    q = size(M1, 2)
+    @assert size(M1, 1) == nr * (nr + 1) * (nr + 2) ÷ 6
+    @assert size(M2) == (q, nc * (nc + 1) * (nc + 2) ÷ 6)
+    S = lowrank_csc(M1)
+    rows = SparseArrays.rowvals(S)
+    vals = SparseArrays.nonzeros(S)
+
+    # Ordered column triples → packed column and multiplicity weight.
+    nc3 = nc^3
+    colidx = Vector{Int}(undef, nc3)
+    colw = Vector{T}(undef, nc3)
+    @inbounds for c3 in 1:nc, c2 in 1:nc, c1 in 1:nc
+        a, b, c = c1, c2, c3
+        a < b && ((a, b) = (b, a))
+        b < c && ((b, c) = (c, b))
+        a < b && ((a, b) = (b, a))
+        t = c1 + (c2 - 1) * nc + (c3 - 1) * nc * nc
+        colidx[t] = packed3_index(a, b, c)
+        colw[t] = (a == b == c) ? T(6) : ((a == b || b == c) ? T(2) : T(1))
+    end
+
+    Xt = Matrix{T}(transpose(Xd))                 # nc × nr
+    Bq = Vector{T}(undef, nc3)
+    Bm = reshape(Bq, nc * nc, nc)
+    need = falses(nr)
+    perm_buf = Vector{NTuple{3, Int}}(undef, 6)
+
+    for r in 1:q
+        rng = SparseArrays.nzrange(S, r)
+        isempty(rng) && continue
+        fill!(need, false)
+        @inbounds for idx in rng
+            i, j, k = packed3_unpack(rows[idx])
+            need[i] = true; need[j] = true; need[k] = true
+        end
+        r3s = findall(need)
+        @inbounds for t in 1:nc3
+            Bq[t] = M2[r, colidx[t]] * colw[t]
+        end
+        # Y1[(c1, c2), r3] = Σ_c3 B[c1, c2, c3] X[r3, c3]
+        Y1 = Bm * Xt[:, r3s]
+        # Y[c1, r2, r3] = Σ_c2 Y1[c1, c2, r3] X[r2, c2]
+        Y = Array{T}(undef, nc, nr, length(r3s))
+        @inbounds for (s, _) in enumerate(r3s)
+            ℒ.mul!(view(Y, :, :, s), reshape(view(Y1, :, s), nc, nc), Xt)
+        end
+        pos = zeros(Int, nr)
+        @inbounds for (s, r3) in enumerate(r3s)
+            pos[r3] = s
+        end
+        @inbounds for idx in rng
+            a = vals[idx] / 2
+            iszero(a) && continue
+            i, j, k = packed3_unpack(rows[idx])
+            np = 0
+            for (x1, x2, x3) in ((i, j, k), (i, k, j), (j, i, k), (j, k, i), (k, i, j), (k, j, i))
+                dup = false
+                for t in 1:np
+                    perm_buf[t] == (x1, x2, x3) && (dup = true; break)
+                end
+                dup && continue
+                np += 1
+                perm_buf[np] = (x1, x2, x3)
+                s = pos[x3]
+                for c in 1:nc
+                    ∂X[x1, c] += a * Y[c, x2, s]
+                end
+            end
+        end
+    end
+    return ∂X
+end
+
+"""
+    mul_fill_kron_adjoint_lowrank!(∂A, ∂B, M1, M2, A, B)
+
+Same result as `mul_fill_kron_adjoint!(∂A, ∂B, M1, M2, A, B)` (tol = 0), using
+that `M1 * M2` has rank `size(M1, 2)`: with uᵣ = M1[:, r] as Uᵣ (n2 × n1) and
+vᵣ = M2[r, :] as Vᵣ (m2 × m1), ∂A += Uᵣ B Vᵣᵀ and ∂B += Uᵣᵀ A Vᵣ.
+"""
+function mul_fill_kron_adjoint_lowrank!(∂A::AbstractMatrix{R},
+                                        ∂B::AbstractMatrix{R},
+                                        M1::AbstractMatrix,
+                                        M2::AbstractMatrix,
+                                        A::AbstractMatrix,
+                                        B::AbstractMatrix) where R <: Real
+    n2, m2 = size(A)
+    n1, m1 = size(B)
+    q = size(M1, 2)
+    @assert size(M1, 1) == n1 * n2
+    @assert size(M2) == (q, m1 * m2)
+    Ad = Matrix{R}(A)
+    Bd = Matrix{R}(B)
+    sparse_M1 = M1 isa AbstractSparseMatrix
+    S = sparse_M1 ? lowrank_csc(M1) : spzeros(R, 0, 0)
+    M1d = sparse_M1 ? zeros(R, 0, 0) : Matrix{R}(M1)
+    UB = Matrix{R}(undef, n2, m1)
+    AV = Matrix{R}(undef, n2, m1)
+    Vr = Matrix{R}(undef, m2, m1)
+    @inbounds for r in 1:q
+        if sparse_M1
+            rng = SparseArrays.nzrange(S, r)
+            isempty(rng) && continue
+            Ur = sparse(mod1.(SparseArrays.rowvals(S)[rng], n2), (SparseArrays.rowvals(S)[rng] .- 1) .÷ n2 .+ 1,
+                        SparseArrays.nonzeros(S)[rng], n2, n1)
+        else
+            Ur = reshape(view(M1d, :, r), n2, n1)
+            all(iszero, Ur) && continue
+        end
+        for t in 1:m1 * m2
+            Vr[t] = M2[r, t]
+        end
+        ℒ.mul!(UB, Ur, Bd)                       # n2 × m1
+        ℒ.mul!(∂A, UB, transpose(Vr), 1, 1)     # n2 × m2
+        ℒ.mul!(AV, Ad, Vr)                       # n2 × m1
+        ℒ.mul!(∂B, transpose(Ur), AV, 1, 1)     # n1 × m1
+    end
+    return nothing
+end
+
 # =====================================================================================
 # Third-order solution rrule  (correctness-first, allocating version)
 # =====================================================================================
@@ -8511,7 +8668,7 @@ function rrule(::typeof(calculate_third_order_solution),
 
         # --- term (c): through ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 ---
         # Fused: ∇₂ᵀ * ∂out2 with fill_kron_adjoint! — avoids materializing ∇₂t_∂out2
-        mul_fill_kron_adjoint!(∂R_c, ∂L_c, ∇₂t, ∂out2, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, tol = opts.tol.third_order.droptol)
+        mul_fill_kron_adjoint_lowrank!(∂R_c, ∂L_c, ∇₂t, ∂out2, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋)
 
         # ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = [ (𝐒₂·kron𝐒₁₋╱𝟏ₑ + 𝐒₁·[𝐒₂[i₋,:];0])[i₊,:] ; 𝐒₂ ; 0 ]
         # Top block (rows 1:n₊): depends on 𝐒₂ through 𝐒₂·kron𝐒₁₋╱𝟏ₑ and 𝐒₁·[𝐒₂[i₋,:];0]
@@ -8531,7 +8688,7 @@ function rrule(::typeof(calculate_third_order_solution),
 
         # --- term (d): through kron(⎸𝐒₁..⎹, 𝐒₂₊╱𝟎·𝛔) ---
         # Fused: ∇₂ᵀ * ∂out2 with fill_kron_adjoint! — same pattern, different kron factors
-        mul_fill_kron_adjoint!(∂R_d, ∂L_d, ∇₂t, ∂out2, S2p0_sigma, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, tol = opts.tol.third_order.droptol)
+        mul_fill_kron_adjoint_lowrank!(∂R_d, ∂L_d, ∇₂t, ∂out2, S2p0_sigma, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋)
 
         # 𝐒₂₊╱𝟎·𝛔  →  ∂𝐒₂₊╱𝟎_d = ∂R_d · 𝛔ᵀ
         ∂𝐒₂₊╱𝟎_d = ∂R_d * 𝛔t
@@ -8545,7 +8702,7 @@ function rrule(::typeof(calculate_third_order_solution),
 
         # ∂(∇₁₊·𝐒₂·kron(𝐒₁₋╱𝟏ₑ,𝐒₂₋╱𝟎)) w.r.t. 𝐒₂₋╱𝟎  (through the kron)
         # Fused: (∇₁₊·𝐒₂)ᵀ · ∂out2 with fill_kron_adjoint! in one pass
-        mul_fill_kron_adjoint!(∂𝐒₂₋╱𝟎, ∂𝐒₁₋╱𝟏ₑ_t8, ∇₁₊_𝐒₂_t, ∂out2, 𝐒₂₋╱𝟎, 𝐒₁₋╱𝟏ₑ, tol = opts.tol.third_order.droptol)
+        mul_fill_kron_adjoint_lowrank!(∂𝐒₂₋╱𝟎, ∂𝐒₁₋╱𝟏ₑ_t8, ∇₁₊_𝐒₂_t, ∂out2, 𝐒₂₋╱𝟎, 𝐒₁₋╱𝟏ₑ)
 
         # 𝐒₂₋╱𝟎 = [𝐒₂[i₋,:]; 0]  →  ∂𝐒₂[i₋,:] += ∂𝐒₂₋╱𝟎[1:n₋,:]
         @views ∂𝐒₂[i₋,:] .+= ∂𝐒₂₋╱𝟎[1:n₋,:]
@@ -8611,7 +8768,7 @@ function rrule(::typeof(calculate_third_order_solution),
 
         # --- ∂⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋ : from compressed_kron³(aux) → 𝐗₃ ---
         # Fused: compute g_col = ∇₃ᵀ * ∂𝐗₃[:, col] lazily per (i2,j2,k2) triple
-        mul_compressed_kron³_pullback!(∂aux, ∇₃t, ∂𝐗₃, aux; tol = opts.tol.third_order.droptol)
+        mul_compressed_kron³_pullback_lowrank!(∂aux, ∇₃t, ∂𝐗₃, aux)
         ℒ.mul!(∂S1S1_stack, M₃.𝐒𝐏', ∂aux, 1, 1)
 
         # --- ∂𝐒₁₊╱𝟎 : from tmpkron1 (already computed for ∂𝐒₂) ---
@@ -18218,12 +18375,16 @@ function rrule(::typeof(get_statistics),
             SS_and_pars = toma_out[4]
             solved = toma_out[5]
         elseif !(standard_deviation == Symbol[]) || !(variance == Symbol[]) || !(covariance == Symbol[]) || !(correlation == Symbol[])
-            tom_out, tom_pb_local = rrule(calculate_third_order_moments,
-                                        all_parameters,
-                                        𝓂.constants.post_model_macro.var[union(std_var_idx, var_var_idx, corr_var_idx)],
-                                        𝓂;
-                                        covariance = 𝓂.constants.post_model_macro.var[union(covar_var_idx, corr_var_idx)],
-                                        opts = opts)
+            tom_out, tom_pb_local = if eltype(all_parameters) === Float64 && pruned_third_order_closed_form_applies(𝓂)
+                rrule(calculate_third_order_covariance, all_parameters, 𝓂; opts = opts)
+            else
+                rrule(calculate_third_order_moments,
+                      all_parameters,
+                      𝓂.constants.post_model_macro.var[union(std_var_idx, var_var_idx, corr_var_idx)],
+                      𝓂;
+                      covariance = 𝓂.constants.post_model_macro.var[union(covar_var_idx, corr_var_idx)],
+                      opts = opts)
+            end
             tom_pb = tom_pb_local
 
             covar_dcmp = tom_out[1]

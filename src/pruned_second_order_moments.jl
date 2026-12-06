@@ -242,7 +242,11 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
                                                     lyap_ws::lyapunov_workspace;
                                                     lyapunov_algorithm::Symbol = :doubling,
                                                     tol::SolverTolerances = SolverTolerances(),
-                                                    verbose::Bool = false)
+                                                    verbose::Bool = false,
+                                                    ∂Vᵗ_in::Union{Nothing, Matrix{Float64}} = nothing,
+                                                    ∂Σˢ_in::Union{Nothing, Matrix{Float64}} = nothing,
+                                                    ∂Δμ_in::Union{Nothing, Vector{Float64}} = nothing,
+                                                    ∂G_in::Union{Nothing, Array{Float64, 3}} = nothing)
     n = size(𝐒₁, 1)
     nx = length(iˢ)
     ns = nx + nᵉ
@@ -256,7 +260,7 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
     ∂Σʸ₁ = copy(D)
     ∂gx = zeros(n, nx)
     ∂hx = zeros(nx, nx)
-    ∂G = zeros(ns, ns, n)
+    ∂G = ∂G_in === nothing ? zeros(ns, ns, n) : copy(∂G_in)
     ∂Γ = zeros(ns, ns)
     ∂vv = zeros(n)
 
@@ -264,12 +268,14 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
     Ds = D + D'
     ∂gx .+= Ds * (gx * m.Σˢ)
     ∂Σˢ = gx' * D * gx
+    if ∂Σˢ_in !== nothing; ∂Σˢ .+= ∂Σˢ_in; end
     ∂gx .+= Ds * m.W'
     ∂W = gx' * Ds
     ∂T = 0.5 .* D
 
     # W = ½ Vᵗ Gxxᵗᵀ
     ∂Vᵗ = 0.5 .* (∂W * m.Gxxᵗ)
+    if ∂Vᵗ_in !== nothing; ∂Vᵗ .+= ∂Vᵗ_in; end
     ∂Gxxᵗ = 0.5 .* (∂W' * m.Vᵗ)
 
     # Σˢ = hx Σˢ hxᵀ + C
@@ -337,9 +343,11 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
     end
 
     # mean: μ₂ = gx Δμ + m₂,  Δμ = (I - hx)⁻¹ m₂[iˢ],  m₂ = ½(⟨G_i, Γ⟩ + vv)
-    if any(!iszero, ∂μ₂)
+    if any(!iszero, ∂μ₂) || (∂Δμ_in !== nothing && any(!iszero, ∂Δμ_in))
         ∂gx .+= ∂μ₂ * m.Δμ'
-        λμ = (ℒ.I - hx)' \ (gx' * ∂μ₂)
+        ∂Δμ = gx' * ∂μ₂
+        if ∂Δμ_in !== nothing; ∂Δμ .+= ∂Δμ_in; end
+        λμ = (ℒ.I - hx)' \ ∂Δμ
         ∂hx .+= λμ * m.Δμ'
         ∂m₂ = Vector{Float64}(∂μ₂)
         @views ∂m₂[iˢ] .+= λμ

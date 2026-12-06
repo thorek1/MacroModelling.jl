@@ -478,3 +478,59 @@ end
         @test isapprox(gs[1][2], gs[2][2], rtol = 1e-8)
     end
 end
+
+@testset "Low-rank kron adjoint kernels match the loop kernels" begin
+    Random.seed!(3)
+    P3(n) = n * (n + 1) * (n + 2) ÷ 6
+    nr, nc, q = 7, 5, 4
+    X = randn(nr, nc)
+    M1 = MMschur.sparse(randn(P3(nr), q) .* (rand(P3(nr), q) .< 0.05))
+    M2 = randn(q, P3(nc))
+    d1 = zeros(nr, nc); MMschur.mul_compressed_kron³_pullback!(d1, M1, M2, X)
+    d2 = zeros(nr, nc); MMschur.mul_compressed_kron³_pullback_lowrank!(d2, M1, M2, X)
+    @test isapprox(d1, d2, rtol = 1e-12)
+    for p in 1:P3(9)
+        i, j, k = MMschur.packed3_unpack(p)
+        @test MMschur.packed3_index(i, j, k) == p && i >= j >= k
+    end
+    n1, m1, n2, m2 = 6, 9, 5, 4
+    A = randn(n2, m2); B = randn(n1, m1)
+    for M1 in (randn(n1 * n2, q), MMschur.sparse(randn(n1 * n2, q) .* (rand(n1 * n2, q) .< 0.2)))
+        M2 = randn(q, m1 * m2)
+        a1 = zeros(n2, m2); b1 = zeros(n1, m1); MMschur.mul_fill_kron_adjoint!(a1, b1, M1, M2, A, B)
+        a2 = zeros(n2, m2); b2 = zeros(n1, m1); MMschur.mul_fill_kron_adjoint_lowrank!(a2, b2, M1, M2, A, B)
+        @test isapprox(a1, a2, rtol = 1e-12)
+        @test isapprox(b1, b2, rtol = 1e-12)
+    end
+end
+
+@testset "Closed-form pruned third-order covariance matches the augmented Lyapunov solve" begin
+    include("../models/Smets_Wouters_2007.jl")
+    for m in (FS2000, Smets_Wouters_2007)
+        p0 = copy(m.parameter_values)
+        get_solution(m, algorithm = :pruned_third_order)
+        old = MMschur.calculate_third_order_moments(p0, :full_covar, m)
+        new = MMschur.calculate_third_order_covariance(p0, m)
+        @test new[4]
+        @test isapprox(new[1], old[1], rtol = 1e-9)
+        @test isapprox(new[2], old[2], rtol = 1e-9)
+
+        w = collect(range(0.5, 1.5, length = size(old[1], 1)))
+        f(p) = (s = get_statistics(m, p, algorithm = :pruned_third_order, variance = :all, covariance = :all);
+                sum(w .* s[:variance]) + sum(s[:covariance]) / 10)
+        g = Zygote.gradient(f, p0)[1]
+        if m === FS2000
+            MMschur.PRUNED_THIRD_ORDER_CLOSED_FORM[] = false
+            MMschur.invalidate_cache_validity!(m)
+            g_old = Zygote.gradient(f, p0)[1]
+            MMschur.PRUNED_THIRD_ORDER_CLOSED_FORM[] = true
+            MMschur.invalidate_cache_validity!(m)
+            @test isapprox(g, g_old, rtol = 1e-8)
+        end
+        # directional finite difference
+        Random.seed!(4)
+        d = randn(length(p0)) .* abs.(p0) .* 1e-6
+        fd = (f(p0 + d) - f(p0 - d)) / 2
+        @test isapprox(fd, ℒ.dot(g, d), rtol = 1e-5)
+    end
+end
