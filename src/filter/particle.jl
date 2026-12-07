@@ -2439,7 +2439,7 @@ end
 
     dat = missing_data_to_nan(collect(data_in_deviations))
     obs_idx_per_t, has_missing = build_obs_index(dat)
-    nT = size(dat, 2)
+    nT = size(dat, 2)::Int
 
     # solution matrices and the initial state, exactly as the likelihood path builds them
     _, _, 𝐒, state, solved = get_relevant_steady_state_and_state_update(Val(algo), 𝓂.parameter_values, 𝓂, opts = opts)
