@@ -205,14 +205,24 @@ const DEFAULT_QME_THRESHOLD = 1000000
 const DEFAULT_LARGE_QME_ALGORITHM = :doubling
 const DEFAULT_QME_SELECTOR = 𝓂 -> (𝓂.constants.post_model_macro.nVars - 𝓂.constants.post_model_macro.nPresent_only)^2 > DEFAULT_QME_THRESHOLD ? DEFAULT_LARGE_QME_ALGORITHM : DEFAULT_QME_ALGORITHM
 const DEFAULT_LYAPUNOV_ALGORITHM = :doubling
-const DEFAULT_SYLVESTER_ALGORITHM = :doubling
-const DEFAULT_SYLVESTER_THRESHOLD = 10000
-const DEFAULT_LARGE_SYLVESTER_ALGORITHM = :bicgstab
-# Second order: the state-block Schur solver (falls back to :doubling).
-const DEFAULT_SECOND_ORDER_SYLVESTER_ALGORITHM = :schur
-# Third order: the state-block Schur solver (falls back by size to :doubling or :bicgstab).
-const DEFAULT_THIRD_ORDER_SYLVESTER_ALGORITHM = :schur
-const DEFAULT_SYLVESTER_SELECTOR = 𝓂 -> DEFAULT_SECOND_ORDER_SYLVESTER_ALGORITHM
+# Higher-order perturbation: the Sylvester equation is split into Stein
+# equations on the forward-looking state block (see second_order_schur.jl).
+# Size gate on the largest Stein block, n₊ · n₋ᵏ elements (k = 2 at second,
+# k = 3 at third order): the Schur kernel below the threshold, doubling above
+# (about 15 % faster and about half the memory on large blocks).
+const DEFAULT_SYLVESTER_ALGORITHM = :schur
+const DEFAULT_SYLVESTER_THRESHOLD = 1_000_000
+const DEFAULT_LARGE_SYLVESTER_ALGORITHM = :doubling
+stein_size_sylvester_algorithm(nelements::Integer) = nelements > DEFAULT_SYLVESTER_THRESHOLD ? DEFAULT_LARGE_SYLVESTER_ALGORITHM : DEFAULT_SYLVESTER_ALGORITHM
+stein_block_size(𝓂, k::Int) = 𝓂.constants.post_model_macro.nFuture_not_past_and_mixed * 𝓂.constants.post_model_macro.nPast_not_future_and_mixed^k
+const DEFAULT_SYLVESTER_SELECTOR = 𝓂 -> stein_size_sylvester_algorithm(stein_block_size(𝓂, 2))
+const DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR = 𝓂 -> stein_size_sylvester_algorithm(stein_block_size(𝓂, 3))
+# Size gate for the full Sylvester equation A X B + C = X (B formed), size =
+# number of columns of B. Only used when the structured solve fails, or for a
+# generic Sylvester equation called with :schur.
+const DEFAULT_FULL_SYLVESTER_ALGORITHM = :doubling
+const DEFAULT_FULL_SYLVESTER_THRESHOLD = 10000
+const DEFAULT_LARGE_FULL_SYLVESTER_ALGORITHM = :bicgstab
 
 # StatsPlots specific constants
 const DEFAULT_PLOT_ATTRIBUTES = Dict(

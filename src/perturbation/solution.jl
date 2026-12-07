@@ -397,14 +397,16 @@ end
     # forward-looking block and never forms B.
     solved = false
     𝐒₂ = C
-    if S === Float64 && opts.sylvester_algorithm² == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm² ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         𝐒₂, solved, _ = second_order_schur_solve(Matrix{Float64}(A[:, i₊]), 𝐒₁₋╱𝟏ₑ, C, i₊, n₋, nₑ,
-                                                tol = opts.tol.second_order.sylvester.acceptance_tol)
-        if opts.verbose println("Second order solution: state-block Schur solve - solved: $solved") end
-    elseif opts.sylvester_algorithm² == :schur && n₋ > 0
+                                                tol = opts.tol.second_order.sylvester.acceptance_tol,
+                                                stein_algorithm = opts.sylvester_algorithm²)
+        if opts.verbose println("Second order solution: structured solve ($(opts.sylvester_algorithm²)) - solved: $solved") end
+    elseif opts.sylvester_algorithm² ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         # AD numbers (ForwardDiff.Dual): Schur solve for the values and each partial
         𝐒₂, solved = schur_perturbation_solve_dual(Val(2), A[:, i₊], 𝐒₁₋╱𝟏ₑ, C, i₊, n₋, nₑ,
-                                                    tol = opts.tol.second_order.sylvester.acceptance_tol)
+                                                    tol = opts.tol.second_order.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm²)
     end
 
     if !solved
@@ -618,15 +620,18 @@ end
     # @timeit_debug timer "Initialise smaller matrices" begin
 
     # 𝐒₂[i₊, :] * kron(𝐒₁₋╱𝟏ₑ, 𝐒₁₋╱𝟏ₑ) without forming the Kronecker product
-    𝐒₂₊k𝐒₁₋╱𝟏ₑ = kron_right(Matrix(𝐒₂[i₊, :]), 𝐒₁₋╱𝟏ₑ, 𝐒₁₋╱𝟏ₑ)
-    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = @views [(𝐒₂₊k𝐒₁₋╱𝟏ₑ + 𝐒₁[i₊, :] * [𝐒₂[i₋,:] ; zeros(nₑ + 1, nₑ₋^2)])
-            𝐒₂
-            zeros(n₋ + nₑ, nₑ₋^2)];
-            
-    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = choose_matrix_format(⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, density_threshold = 0.0, min_length = 10, tol = opts.tol.third_order.droptol)
+    # Second derivatives of the arguments, only on packed pairs (y ≥ z):
+    # [𝐒₂₊ (s ⊗ s) + 𝐒₁₊ 𝐒₂₋ ; 𝐒₂ ; 0] (rows: leads, present, lags, shocks)
+    pair_cols = packed_pair_columns(nₑ₋)
+    𝐒₁₋╱𝟏ₑᵈ = Matrix(𝐒₁₋╱𝟏ₑ)
+    𝐒₂₊k𝐒₁₋╱𝟏ₑ = kron_right(Matrix(𝐒₂[i₊, :]), 𝐒₁₋╱𝟏ₑᵈ, 𝐒₁₋╱𝟏ₑᵈ)
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ = zeros(S, n₊ + n + n₋ + nₑ, length(pair_cols))
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ[1:n₊, :] = 𝐒₂₊k𝐒₁₋╱𝟏ₑ[:, pair_cols] + 𝐒₁[i₊, 1:n₋] * Matrix(𝐒₂[i₋, pair_cols])
+    ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ[n₊ + 1:n₊ + n, :] = Matrix(𝐒₂[:, pair_cols])
+    𝐒₂₊k𝐒₁₋╱𝟏ₑ = nothing
         
-    𝐒₂₊╱𝟎 = @views [𝐒₂[i₊,:] 
-            zeros(n₋ + n + nₑ, nₑ₋^2)];
+    𝐒₂₊╱𝟎 = [𝐒₂[i₊,:]
+            spzeros(S, n₋ + n + nₑ, nₑ₋^2)]
 
     aux = M₃.𝐒𝐏 * ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋
     # aux = choose_matrix_format(aux, density_threshold = 1.0, min_length = 10)
@@ -663,21 +668,27 @@ end
 
     # Terms (a)+(b): ∇₂ * kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎) * [tmpkron2 + 𝐏₁ₗ * tmpkron2 * 𝐏₁ᵣ] * 𝐏𝐂₃
     # Compute D_ab to avoid materializing kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎)
-    tmpkron2_sp = ℒ.kron(M₂.𝛔, choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0, tol = opts.tol.third_order.droptol))
-    D_ab = (tmpkron2_sp + M₃.𝐏₁ₗ * tmpkron2_sp * M₃.𝐏₁ᵣ) * M₃.𝐏𝐂₃
+    # 𝛔 selects the shock diagonal (e, e) into (σ, σ), so only the Kronecker
+    # columns (σ, σ, z') and (σ, z', σ) are reached:
+    #   X_ab = V (𝐏𝐂₃[(σ,σ,·), :] + 𝐏𝐂₃[(σ,·,σ), :]),
+    #   V[eq, :] = Σ_e Σ_ab H_eq[a,b] 𝐒₁₊[a,e] 𝐒₂₊[b,(e,·)] s
+    𝐗₃ᵗ = sigma_pair_term(∇₂, collect(𝐒₁₊╱𝟎), 𝐒₂₊╱𝟎, Matrix(𝐒₁₋╱𝟏ₑ), M₃.𝐏𝐂₃ᵀ, n₋, nₑ)
 
-    𝐗₃ = mat_mult_kron(∇₂, collect(𝐒₁₊╱𝟎), collect(𝐒₂₊╱𝟎), D_ab, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc2)
-
-    # Term (c): ∇₂ * kron(⎸𝐒₁..⎹, ⎸𝐒₂k..⎹) * 𝐏𝐂₃
-    𝐗₃ += mat_mult_kron(∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, M₃.𝐏𝐂₃, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc3)
-
-    # Term (d): ∇₂ * kron(⎸𝐒₁..⎹, 𝐒₂₊╱𝟎*𝛔) * 𝐏𝐂₃
-    𝐗₃ += mat_mult_kron(∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, collect(𝐒₂₊╱𝟎 * M₂.𝛔), M₃.𝐏𝐂₃, sparse = true, sparse_preallocation = ℂ.tmp_sparse_prealloc4)
+    # Terms (c) and (d): ∇₂ * kron(⎸𝐒₁..⎹, W) * 𝐏𝐂₃ with W = ⎸𝐒₂k..⎹ and
+    # W = 𝐒₂₊╱𝟎 * 𝛔, both symmetric in their pair index: packed-cube kernel,
+    # accumulated densely (packed triples × equations).
+    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎ᵖ)
+    add_sym_pair_term!(𝐗₃ᵗ, ∇₂, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋, Matrix((𝐒₂₊╱𝟎 * M₂.𝛔)[:, pair_cols]))
 
     # Term (e): ∇₁₊ * 𝐒₂ * kron(𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎) * 𝐏𝐂₃
     𝐒₁₋╱𝟏ₑ = choose_matrix_format(𝐒₁₋╱𝟏ₑ, density_threshold = 0.0, tol = opts.tol.third_order.droptol)
     
-    𝐗₃ += mat_mult_kron(∇₁₊ * 𝐒₂, 𝐒₁₋╱𝟏ₑ, 𝐒₂₋╱𝟎, M₃.𝐏𝐂₃, sparse = true)
+    # ∇₁₊ 𝐒₂ = ∇₁[:, 1:n₊] 𝐒₂[i₊, :]: the n₊ lead rows on packed cubes (same
+    # kernel as terms (c), (d): 𝐒₂₋╱𝟎 is symmetric in its pair index), then mixed.
+    𝐗₃ᵗ₊ = zeros(S, size(M₃.𝐏𝐂₃, 2), n₊)
+    add_sym_pair_term!(𝐗₃ᵗ₊, sparse(𝐒₂[i₊, :]), Matrix(𝐒₁₋╱𝟏ₑ), Matrix(𝐒₂₋╱𝟎[:, pair_cols]))
+    ℒ.mul!(𝐗₃ᵗ, 𝐗₃ᵗ₊, transpose(∇₁[:, 1:n₊]), true, true)
+    𝐗₃ᵗ₊ = nothing
 
     if length(ℂ.tmpkron0) > 0 && eltype(ℂ.tmpkron0) == S
         ℒ.kron!(ℂ.tmpkron0, 𝐒₁₊╱𝟎, 𝐒₁₊╱𝟎)
@@ -688,7 +699,7 @@ end
     ℂ.tmpkron0 *= M₂.𝛔
     # ℒ.rmul!(ℂ.tmpkron0, M₂.𝛔)
 
-    𝐗₃ += mul_compressed_permuted_mixed_kron(∇₃, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋,
+    𝐗₃ = mul_compressed_permuted_mixed_kron(∇₃, ⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋,
                                                 ℂ.tmpkron0,
                                                 sparse_preallocation = ℂ.tmp_sparse_prealloc6)
     # end # timeit_debug
@@ -696,16 +707,26 @@ end
     # @timeit_debug timer "3rd Kronecker power" begin
 
     # 𝐗₃ += mat_mult_kron(∇₃, collect(aux), collect(ℒ.kron(aux, aux)), M₃.𝐂₃) # slower than direct compression
-    𝐗₃ += mul_compressed_kron³(∇₃, aux, tol = opts.tol.third_order.droptol, sparse_preallocation = ℂ.tmp_sparse_prealloc5) #, timer = timer)
+    # third derivatives against Z on packed cubes, per equation (Rust: slices M_a)
+    add_kron3_term!(𝐗₃ᵗ, ∇₃, Matrix(aux))
     
     # end # timeit_debug
     # @timeit_debug timer "Mult 2" begin
 
+    # C = 𝐗₃ + 𝐗₃ᵗᵀ: blocked transpose of the dense packed-row accumulator,
+    # then the non-zeros of the sparse mixed ∇₃ term
+    C = permutedims(𝐗₃ᵗ)
+    𝐗₃ᵗ = nothing
+    let rv = SparseArrays.rowvals(𝐗₃), nz = SparseArrays.nonzeros(𝐗₃)
+        @inbounds for col in axes(𝐗₃, 2), q in SparseArrays.nzrange(𝐗₃, col)
+            C[rv[q], col] += nz[q]
+        end
+    end
+    𝐗₃ = nothing
     if S === Float64
-        C = collect(𝐗₃)
         solve_lu_left!(∇₁₊𝐒₁➕∇₁₀, C, qme_ws.fast_lu_ws_nabla0, lu_handle)
     else
-        C = ∇₁₊𝐒₁➕∇₁₀lu \ 𝐗₃# * M₃.𝐂₃
+        C = ∇₁₊𝐒₁➕∇₁₀lu \ C
     end
 
     # end # timeit_debug
@@ -714,14 +735,16 @@ end
 
     solved = false
     𝐒₃ = C
-    if S === Float64 && opts.sylvester_algorithm³ == :schur && n₋ > 0
+    if S === Float64 && opts.sylvester_algorithm³ ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         𝐒₃, solved, _ = third_order_schur_solve(Matrix{Float64}(A[:, i₊]), Matrix{Float64}(𝐒₁₋╱𝟏ₑ), Matrix{Float64}(C), i₊, n₋, nₑ,
-                                                tol = opts.tol.third_order.sylvester.acceptance_tol)
-        if opts.verbose println("Third order solution: state-block Schur solve - solved: $solved") end
-    elseif opts.sylvester_algorithm³ == :schur && n₋ > 0
+                                                tol = opts.tol.third_order.sylvester.acceptance_tol,
+                                                stein_algorithm = opts.sylvester_algorithm³)
+        if opts.verbose println("Third order solution: structured solve ($(opts.sylvester_algorithm³)) - solved: $solved") end
+    elseif opts.sylvester_algorithm³ ∈ STRUCTURED_STEIN_ALGORITHMS && n₋ > 0
         # AD numbers (ForwardDiff.Dual): Schur solve for the values and each partial
         𝐒₃, solved = schur_perturbation_solve_dual(Val(3), A[:, i₊], 𝐒₁₋╱𝟏ₑ, C, i₊, n₋, nₑ,
-                                                    tol = opts.tol.third_order.sylvester.acceptance_tol)
+                                                    tol = opts.tol.third_order.sylvester.acceptance_tol,
+                                                    stein_algorithm = opts.sylvester_algorithm³)
     end
 
     if !solved
@@ -875,6 +898,63 @@ function add_sparse_entries!(P, perm)
     end
 end
 
+# Sum of the permutation matrices with entries (perm[i], i), built in one pass
+# (inserting into a SparseMatrixCSC entry by entry is quadratic in nnz).
+function sum_of_permutation_matrices(N::Int, perms...)
+    I = Vector{Int}(undef, N * length(perms))
+    J = Vector{Int}(undef, N * length(perms))
+    o = 0
+    for perm in perms
+        @inbounds for i in 1:N
+            I[o + i] = perm[i]
+            J[o + i] = i
+        end
+        o += N
+    end
+    return sparse(I, J, ones(length(I)), N, N)
+end
+
+# Row permutation of the identity: Matrix(I)[perm, :] (entries (i, perm[i])).
+row_permutation_matrix(perm::AbstractVector{Int}) = sparse(collect(1:length(perm)), collect(perm), ones(length(perm)), length(perm), length(perm))
+# Column permutation of the identity: Matrix(I)[:, perm] (entries (perm[j], j)).
+col_permutation_matrix(perm::AbstractVector{Int}) = sparse(collect(perm), collect(1:length(perm)), ones(length(perm)), length(perm), length(perm))
+
+# Index of the sorted triple (k, j, i) in the uncompressed cube of side m,
+# for all (k, j, i) in column-major order of (i, j, k).
+function sorted_triple_indices(m::Int)
+    idxs = Vector{Int}(undef, m^3)
+    t = 0
+    @inbounds for k in 1:m, j in 1:m, i in 1:m
+        a, b, c = k, j, i
+        if a > b; a, b = b, a; end
+        if b > c; b, c = c, b; end
+        if a > b; a, b = b, a; end
+        t += 1
+        idxs[t] = (c - 1) * m^2 + (b - 1) * m + a
+    end
+    return idxs
+end
+
+
+# Selector from uncompressed third-order columns (m³, column-major (l, k, i))
+# to compressed columns (i ≥ k ≥ l): column u has a one at the compressed index
+# of the sorted triple of u.
+const THIRD_ORDER_DERIVATIVE_SELECTOR_MAX_COLUMNS = 10_000_000
+
+function compressed_triple_selector(m::Int)
+    N = m^3
+    rows = Vector{Int}(undef, N)
+    t = 0
+    @inbounds for k in 1:m, j in 1:m, i in 1:m
+        a, b, c = k, j, i
+        if a > b; a, b = b, a; end
+        if b > c; b, c = c, b; end
+        if a > b; a, b = b, a; end
+        t += 1
+        rows[t] = (c - 1) * c * (c + 1) ÷ 6 + (b - 1) * b ÷ 2 + a
+    end
+    return SparseMatrixCSC{Int, Int}(m * (m + 1) * (m + 2) ÷ 6, N, collect(1:N + 1), rows, ones(Int, N))
+end
 
 function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_indices::Vector{Int})
     T = constants.post_model_macro
@@ -890,35 +970,27 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
 
     # compression matrices for third order derivatives matrix
     nₑ₋ = T.nPast_not_future_and_mixed + T.nVars + T.nFuture_not_past_and_mixed + T.nExo
-    colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
-    𝐂∇₃ = sparse(colls3, 1:length(colls3) , 1.0)
-    
-    idxs = Int[]
-    for k in 1:nₑ₋
-        for j in 1:nₑ₋
-            for i in 1:nₑ₋
-                sorted_ids = sort([k,j,i])
-                push!(idxs, (sorted_ids[3] - 1) * nₑ₋ ^ 2 + (sorted_ids[2] - 1) * nₑ₋ + sorted_ids[1])
-            end
-        end
+    # 𝐂∇₃ and 𝐔∇₃ (compress / uncompress the third-order derivative columns)
+    # are not used by the solution code. They have n̄³ columns (6.6e7 for NAWM,
+    # about 1.9 GB together), so they are only stored for smaller models.
+    if nₑ₋^3 ≤ THIRD_ORDER_DERIVATIVE_SELECTOR_MAX_COLUMNS
+        colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
+        𝐂∇₃ = sparse(colls3, 1:length(colls3) , 1.0)
+        # 𝐔∇₃ maps every uncompressed column (any order of the triple) to its
+        # compressed column; built directly (the product 𝐂∇₃' * selector
+        # needs several n̄³-sized temporaries).
+        𝐔∇₃ = compressed_triple_selector(nₑ₋)
+    else
+        𝐂∇₃ = spzeros(Int, 0, 0)
+        𝐔∇₃ = spzeros(Int, 0, 0)
     end
-    
-    𝐔∇₃ = 𝐂∇₃' * sparse(idxs,1:nₑ₋ ^ 3, 1)
 
     # compression matrices for third order transition matrix
     nₑ₋ = n₋ + 1 + nₑ
     colls3 = [nₑ₋^2 * (i-1) + nₑ₋ * (k-1) + l for i in 1:nₑ₋ for k in 1:i for l in 1:k]
     𝐂₃ = sparse(colls3, 1:length(colls3) , 1.0)
     
-    idxs = Int[]
-    for k in 1:nₑ₋
-        for j in 1:nₑ₋
-            for i in 1:nₑ₋
-                sorted_ids = sort([k,j,i])
-                push!(idxs, (sorted_ids[3] - 1) * nₑ₋ ^ 2 + (sorted_ids[2] - 1) * nₑ₋ + sorted_ids[1])
-            end
-        end
-    end
+    idxs = sorted_triple_indices(nₑ₋)
     
     𝐔₃ = 𝐂₃' * sparse(idxs,1:nₑ₋ ^ 3, 1)
     
@@ -937,45 +1009,43 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
     # permutation matrices
     M = reshape(1:nₑ₋^3,1,nₑ₋,nₑ₋,nₑ₋)
 
-    𝐏 = spzeros(nₑ₋^3, nₑ₋^3)  # Preallocate the sparse matrix
-
-    # Create the permutations directly
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 4, 2, 3)))
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 2, 4, 3)))
-    add_sparse_entries!(𝐏, PermutedDimsArray(M, (1, 2, 3, 4)))
+    𝐏 = sum_of_permutation_matrices(nₑ₋^3, vec(PermutedDimsArray(M, (1, 4, 2, 3))),
+                                            vec(PermutedDimsArray(M, (1, 2, 4, 3))),
+                                            vec(PermutedDimsArray(M, (1, 2, 3, 4))))
 
     # 𝐏 = @views sparse(reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 4, 2, 3])],nₑ₋^3,nₑ₋^3)
     #                     + reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 2, 4, 3])],nₑ₋^3,nₑ₋^3)
     #                     + reshape(spdiagm(ones(nₑ₋^3))[:,PermutedDimsArray(M,[1, 2, 3, 4])],nₑ₋^3,nₑ₋^3))
 
-    𝐏₁ₗ = sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))),:])
-    𝐏₁ᵣ = sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3)))])
+    𝐏₁ₗ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))))
+    𝐏₁ᵣ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(2,1,3))))
 
-    𝐏₁ₗ̂  = @views sparse(spdiagm(ones(n̄^3))[vec(permutedims(reshape(1:n̄^3,n̄,n̄,n̄),(1,3,2))),:])
-    𝐏₂ₗ̂  = @views sparse(spdiagm(ones(n̄^3))[vec(permutedims(reshape(1:n̄^3,n̄,n̄,n̄),(3,1,2))),:])
+    # 𝐏₁ₗ̂ and 𝐏₂ₗ̂ (n̄³ × n̄³ permutations) are not used anywhere; they are
+    # left empty (about 1.6 GB each for NAWM).
+    𝐏₁ₗ̂  = spzeros(Int, 0, 0)
+    𝐏₂ₗ̂  = spzeros(Int, 0, 0)
 
-    𝐏₁ₗ̄ = @views sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))),:])
-    𝐏₂ₗ̄ = @views sparse(spdiagm(ones(nₑ₋^3))[vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))),:])
+    𝐏₁ₗ̄ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))))
+    𝐏₂ₗ̄ = row_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))))
 
 
-    𝐏₁ᵣ̃ = @views sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2)))])
-    𝐏₂ᵣ̃ = @views sparse(spdiagm(ones(nₑ₋^3))[:,vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2)))])
+    𝐏₁ᵣ̃ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(1,3,2))))
+    𝐏₂ᵣ̃ = col_permutation_matrix(vec(permutedims(reshape(1:nₑ₋^3,nₑ₋,nₑ₋,nₑ₋),(3,1,2))))
 
-    ∇₃_col_indices_extended = Set{Int}(findnz(sparse(ones(Int,length(∇₃_col_indices)),∇₃_col_indices,ones(Int,length(∇₃_col_indices)),1,size(𝐔∇₃,1)) * 𝐔∇₃)[2])
-
-    nonnull_columns = Set{Int}()
-    for i in 1:n̄ 
-        for j in i:n̄ 
-            for k in j:n̄ 
-                if (n̄^2 * (i - 1)  + n̄ * (j - 1) + k) ∈ ∇₃_col_indices_extended
-                    push!(nonnull_columns,i)
-                    push!(nonnull_columns,j)
-                    push!(nonnull_columns,k)
-                end
-            end
+    # variables that appear in a structurally nonzero third-order derivative
+    # column (compressed triples i ≥ k ≥ l of the n̄ variables)
+    wanted = falses(n̄ * (n̄ + 1) * (n̄ + 2) ÷ 6)
+    wanted[∇₃_col_indices] .= true
+    nonnull = falses(n̄)
+    idx = 0
+    @inbounds for i in 1:n̄, k in 1:i, l in 1:k
+        idx += 1
+        if wanted[idx]
+            nonnull[i] = true; nonnull[k] = true; nonnull[l] = true
         end
     end
-    
+    nonnull_columns = findall(nonnull)
+
     𝐒𝐏 = sparse(collect(nonnull_columns), collect(nonnull_columns), 1, n̄, n̄)
 
     to = constants.third_order
@@ -1007,6 +1077,184 @@ function create_third_order_auxiliary_matrices(constants::constants, ∇₃_col_
     to.𝐏₁ᵣ̃ᵀ = sparse(𝐏₁ᵣ̃')
     to.𝐏₂ᵣ̃ᵀ = sparse(𝐏₂ᵣ̃')
     return to
+end
+
+# Packed-cube kernels for the third-order right-hand side (as in the Rust
+# port, `higher_order/third.rs`). Packed pairs are (y ≥ z) in the order
+# `for y in 1:m, z in 1:y`; packed triples (i ≥ k ≥ l) in the order
+# `for i in 1:m, k in 1:i, l in 1:k` (the columns of 𝐂₃).
+
+packed_pair_index(y::Int, z::Int) = (y * (y - 1)) ÷ 2 + z   # y ≥ z
+
+# Columns (y ≥ z) of a full m² pair layout ((y-1)m + z).
+function packed_pair_columns(m::Int)
+    cols = Vector{Int}(undef, m * (m + 1) ÷ 2)
+    p = 0
+    @inbounds for y in 1:m, z in 1:y
+        p += 1
+        cols[p] = (y - 1) * m + z
+    end
+    return cols
+end
+
+# Row structure of a sparse matrix as (row => [(col, val)...]) lists.
+function sparse_rows(A::SparseMatrixCSC{T}) where T
+    rows = [Tuple{Int, T}[] for _ in 1:size(A, 1)]
+    rv = SparseArrays.rowvals(A); nz = SparseArrays.nonzeros(A)
+    @inbounds for col in 1:size(A, 2), q in SparseArrays.nzrange(A, col)
+        push!(rows[rv[q]], (col, nz[q]))
+    end
+    return rows
+end
+
+#     add_sym_pair_term!(Xt, ∇₂, Z, Wp)
+#
+# Adds `(∇₂ * kron(Z, W) * 𝐏𝐂₃)'` to `Xt` (packed triples × equations), with
+# `W` symmetric in its pair index and given on packed pairs as `Wp`
+# (`n_args × m(m+1)/2`). Per equation `k`, with `Y_c = Σ_b H_k[b, c] Z[b, :]`
+# over the arguments the equation references, `G = Yᵀ Wp` and
+#
+#     Xt[(i,k,l), eq] += G[i, (k,l)] + G[k, (i,l)] + G[l, (i,k)].
+#
+# No m³-sized product and no permutation matrix.
+function add_sym_pair_term!(Xt::AbstractMatrix{T}, ∇₂::SparseMatrixCSC, Z::AbstractMatrix, Wp::AbstractMatrix) where T
+    n_args_W = size(Wp, 1)
+    m = size(Z, 2)
+    Z_rowused = vec(any(!iszero, Z, dims = 2))
+    W_rowused = vec(any(!iszero, Wp, dims = 2))
+    eq_rows = sparse_rows(∇₂)
+    Threads.@threads for eq in eachindex(eq_rows)
+        entries = eq_rows[eq]
+        isempty(entries) && continue
+        rb_list = Int[]; rc_list = Int[]
+        rb_pos = Dict{Int, Int}(); rc_pos = Dict{Int, Int}()
+        for (col, _) in entries
+            lin = col - 1
+            rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
+            (Z_rowused[rb] && W_rowused[rc]) || continue
+            haskey(rc_pos, rc) || (push!(rc_list, rc); rc_pos[rc] = length(rc_list))
+            haskey(rb_pos, rb) || (push!(rb_list, rb); rb_pos[rb] = length(rb_list))
+        end
+        isempty(rc_list) && continue
+        H = zeros(T, length(rb_list), length(rc_list))
+        for (col, v) in entries
+            lin = col - 1
+            rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
+            (Z_rowused[rb] && W_rowused[rc]) || continue
+            H[rb_pos[rb], rc_pos[rc]] += v
+        end
+        Y = H' * Z[rb_list, :]                    # |rc| × m
+        G = Y' * Wp[rc_list, :]                   # m × m(m+1)/2
+        x = view(Xt, :, eq)
+        t = 0
+        @inbounds for i in 1:m, k in 1:i, l in 1:k
+            t += 1
+            x[t] += G[i, packed_pair_index(k, l)] + G[k, packed_pair_index(i, l)] + G[l, packed_pair_index(i, k)]
+        end
+    end
+    return Xt
+end
+
+# Terms (a)+(b) of the third-order right-hand side (see the call site).
+function sigma_pair_term(∇₂::SparseMatrixCSC, Z1::AbstractMatrix{T}, Z2::AbstractMatrix,
+                         s::AbstractMatrix, PC3t::SparseMatrixCSC, n₋::Int, nₑ::Int) where T
+    m = size(s, 1)                     # nₑ₋
+    n_args = size(Z1, 1)
+    σ = n₋ + 1
+    shocks = n₋ + 2:m
+    n = size(∇₂, 1)
+    # M_e = Z2[:, (e, ·)] s  (n_args × m) for each shock e
+    Ms = [Matrix(Z2[:, (e - 1) * m + 1:e * m]) * s for e in shocks]
+    V = zeros(T, n, m)
+    rv = SparseArrays.rowvals(∇₂); nz = SparseArrays.nonzeros(∇₂)
+    @inbounds for col in 1:size(∇₂, 2)
+        lin = col - 1
+        b = lin % n_args + 1; a = lin ÷ n_args + 1
+        for (ie, e) in enumerate(shocks)
+            z1 = Z1[a, e]
+            iszero(z1) && continue
+            Me = Ms[ie]
+            any(!iszero, view(Me, b, :)) || continue
+            for q in SparseArrays.nzrange(∇₂, col)
+                w = nz[q] * z1
+                r = rv[q]
+                for z in 1:m
+                    V[r, z] += w * Me[b, z]
+                end
+            end
+        end
+    end
+    # T = 𝛔 ⊗ s reaches (σ, σ, z'); the 𝐏₁ₗ T 𝐏₁ᵣ copy swaps the two fastest
+    # Kronecker indices and reaches (σ, z', σ), with the same values
+    rows1 = [((σ - 1) * m + (σ - 1)) * m + z for z in 1:m]
+    rows2 = [((σ - 1) * m + (z - 1)) * m + σ for z in 1:m]
+    # rows of 𝐏𝐂₃ as columns of its stored transpose (row slices of a CSC
+    # matrix with m³ rows are slow); returned transposed (packed triples × n)
+    return (PC3t[:, rows1] + PC3t[:, rows2]) * transpose(V)
+end
+
+# Inverse of the packed triple index (i ≥ j ≥ k ↦ (i-1)i(i+1)/6 + (j-1)j/2 + k).
+function packed_triple_from_index(idx::Int)
+    i = 1
+    while i * (i + 1) * (i + 2) ÷ 6 < idx
+        i += 1
+    end
+    r = idx - (i - 1) * i * (i + 1) ÷ 6
+    j = 1
+    while j * (j + 1) ÷ 2 < r
+        j += 1
+    end
+    k = r - (j - 1) * j ÷ 2
+    return i, j, k
+end
+
+# Adds (multiplicity-weighted) Σ_{abc} f_abc Z_a ⊗ Z_b ⊗ Z_c on packed triples
+# per equation: the third-derivative term `mul_compressed_kron³(∇₃, Z)`
+# as three GEMM contractions of the small symmetric derivative cube of the
+# arguments the equation references (Rust: slices M_a = Σ_bc f_abc Z_b Z_cᵀ).
+function add_kron3_term!(Xt::AbstractMatrix{T}, ∇₃::SparseMatrixCSC, Z::AbstractMatrix) where T
+    m = size(Z, 2)
+    Z_rowused = vec(any(!iszero, Z, dims = 2))
+    eq_rows = sparse_rows(∇₃)
+    pair_index = [packed_pair_index(max(k, l), min(k, l)) for k in 1:m, l in 1:m]
+    Threads.@threads for eq in eachindex(eq_rows)
+        entries = eq_rows[eq]
+        isempty(entries) && continue
+        args = Int[]; pos = Dict{Int, Int}()
+        decoded = Tuple{Int, Int, Int, eltype(∇₃)}[]
+        for (col, v) in entries
+            i, j, k = packed_triple_from_index(col)
+            (Z_rowused[i] && Z_rowused[j] && Z_rowused[k]) || continue
+            for a in (i, j, k)
+                haskey(pos, a) || (push!(args, a); pos[a] = length(args))
+            end
+            push!(decoded, (i, j, k, v))
+        end
+        isempty(args) && continue
+        q = length(args)
+        F = zeros(T, q, q, q)
+        for (i, j, k, v) in decoded
+            a, b, c = pos[i], pos[j], pos[k]
+            for (x, y, z) in ((a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a))
+                F[x, y, z] = v
+            end
+        end
+        Zs = Z[args, :]                                   # q × m
+        T1 = reshape(F, q * q, q) * Zs                    # (a,b) × l
+        T2 = Array{T}(undef, q, m, m)                     # a × k × l
+        T1r = reshape(T1, q, q, m)
+        for l in 1:m
+            T2[:, :, l] = view(T1r, :, :, l) * Zs         # a × k
+        end
+        G = Zs' * reshape(T2, q, m * m)                    # i × (k, l)
+        x = view(Xt, :, eq)
+        t = 0
+        @inbounds for i in 1:m, k in 1:i, l in 1:k
+            t += 1
+            x[t] += G[i, (l - 1) * m + k]
+        end
+    end
+    return Xt
 end
 
 @unstable function mat_mult_kron(A::AbstractSparseMatrix{R},
@@ -1089,17 +1337,55 @@ end
     α = .7
     k = 0
 
+    # Each row of A (one equation's derivatives) references only a few
+    # arguments: restrict B and C to the rows those arguments select
+    # (Z_k in the Rust port) instead of multiplying the dense n_rowC × n_rowB
+    # slice. Cost per row: |rc| · n_colC · n_colB instead of n_rowC · n_colC · n_colB.
+    rb_pos = zeros(Int, n_rowB)
+    rc_pos = zeros(Int, n_rowC)
+    rb_list = Int[]
+    rc_list = Int[]
+    # entries of A that meet a zero row of B or C contribute nothing
+    B_rowused = vec(any(!iszero, B, dims = 2))
+    C_rowused = vec(any(!iszero, C, dims = 2))
     @inbounds for row in eachindex(row_head)
         row_head[row] == 0 && continue
-        fill!(Ā, zero(T))
+        empty!(rb_list); empty!(rc_list)
         p = row_head[row]
         while p != 0
-            Ā[nz_col[p]] = T(A_nzv[p])
+            lin = nz_col[p] - 1
+            rc = lin % n_rowC + 1
+            rb = lin ÷ n_rowC + 1
+            if !(B_rowused[rb] && C_rowused[rc])
+                p = row_next[p]
+                continue
+            end
+            if rc_pos[rc] == 0
+                push!(rc_list, rc); rc_pos[rc] = length(rc_list)
+            end
+            if rb_pos[rb] == 0
+                push!(rb_list, rb); rb_pos[rb] = length(rb_list)
+            end
             p = row_next[p]
         end
-        ℒ.mul!(ĀB, Ā, B)
-        ℒ.mul!(CĀB, C', ĀB)
-        copyto!(vCĀB, CĀB)
+        Ā_sub = zeros(T, length(rc_list), length(rb_list))
+        p = row_head[row]
+        while p != 0
+            lin = nz_col[p] - 1
+            ic = rc_pos[lin % n_rowC + 1]; ib = rb_pos[lin ÷ n_rowC + 1]
+            (ic > 0 && ib > 0) && (Ā_sub[ic, ib] += T(A_nzv[p]))
+            p = row_next[p]
+        end
+        if isempty(rc_list)
+            fill!(vCĀB, zero(T))
+        else
+            ĀB_sub = Ā_sub * Matrix(B[rb_list, :])
+            # dense slice of C: BLAS instead of a sparse-transpose product
+            CĀB_sub = Matrix(C[rc_list, :])' * ĀB_sub
+            copyto!(vCĀB, CĀB_sub)
+        end
+        for rb in rb_list; rb_pos[rb] = 0; end
+        for rc in rc_list; rc_pos[rc] = 0; end
         ℒ.mul!(vCĀBD, D', vCĀB)
 
         if sparse
@@ -2108,6 +2394,7 @@ end
 # Duplicate (I,J) entries resolved by sparse!(+).
 function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                     tol::AbstractFloat = eps(),
+                    dense_max_elements::Int = 250_000_000,
                     sparse_preallocation::Tuple{Vector{Int}, Vector{Int}, Vector{T}, Vector{Int}, Vector{Int}, Vector{Int}, Vector{T}} = (Int[], Int[], T[], Int[], Int[], Int[], T[])) where T <: Real
 
     if typeof(a) <: DenseMatrix{T}
@@ -2137,8 +2424,18 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
     row_cache_j = Vector{T}(undef, n_uj)
     row_cache_k = Vector{T}(undef, n_uj)
 
+    # Dense accumulator when the output fits (m × m3_cols elements). The IJV
+    # scatter below stores one entry per (row triple, column triple, nonzero
+    # of M) before duplicates are summed; on large models (NAWM: m = 230,
+    # m3_cols = 357,760) that is far more than the output itself and runs out
+    # of memory.
+    dense_out = m * m3_cols ≤ dense_max_elements
+    out_d = dense_out ? zeros(T, m, m3_cols) : zeros(T, 0, 0)
+
     # --- sparse IJV buffer management ---
-    if length(sparse_preallocation[1]) == 0
+    if dense_out
+        estimated_nnz = 0
+    elseif length(sparse_preallocation[1]) == 0
         estimated_nnz = floor(Int, max(m * m3_cols * (lennz / length(â)) ^ 4, 10000))
         resize!(sparse_preallocation[1], estimated_nnz)
         resize!(sparse_preallocation[2], estimated_nnz)
@@ -2220,6 +2517,12 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                                 scaled_val = val * inv_divisor
                                 col = col_partial + k2
 
+                                if dense_out
+                                    @inbounds for p_M in rng_M
+                                        out_d[rv_M[p_M], col] += nzv_M[p_M] * scaled_val
+                                    end
+                                    continue
+                                end
                                 # Direct IJV scatter through M[:, row]
                                 for p_M in rng_M
                                     k += 1
@@ -2239,6 +2542,15 @@ function mul_compressed_kron³(M::SparseMatrixCSC, a::AbstractMatrix{T};
                 end
             end
         end
+    end
+
+    if dense_out
+        if tol > 0
+            @inbounds for idx in eachindex(out_d)
+                abs(out_d[idx]) ≤ tol && (out_d[idx] = zero(T))
+            end
+        end
+        return sparse(out_d)
     end
 
     resize!(I, k)

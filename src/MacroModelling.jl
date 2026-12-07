@@ -152,6 +152,8 @@ include("./perturbation/derivatives.jl")
 include("./perturbation/solution.jl")
 include("./perturbation/second_order_schur.jl")
 include("./perturbation/third_order_schur.jl")
+include("pruned_second_order_moments.jl")
+include("pruned_third_order_moments.jl")
 include("./steady_state/stochastic_steady_state.jl")
 include("impulse_response_function.jl")
 

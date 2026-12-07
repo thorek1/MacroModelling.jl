@@ -2138,7 +2138,7 @@ function ensure_third_order_pullback_workspaces!(ℂ::higher_order_workspace, ::
     size(ℂ.∂𝐗₃_3rd)            == (n, n_𝐂₃)         || (ℂ.∂𝐗₃_3rd = zeros(S, n, n_𝐂₃))
     size(ℂ.∂𝐗₃_pre_3rd)        == (n, n_𝐂₃_r)      || (ℂ.∂𝐗₃_pre_3rd = zeros(S, n, n_𝐂₃_r))
     size(ℂ.∂out2_3rd)          == (n, n_out2_c)      || (ℂ.∂out2_3rd = zeros(S, n, n_out2_c))
-    size(ℂ.∇₂t_∂out2_3rd)     == (n_∇₂, n_out2_c)  || (ℂ.∇₂t_∂out2_3rd = zeros(S, n_∇₂, n_out2_c))
+    # ∇₂t_∂out2_3rd (n_∇₂ × n_out2_c) is not needed: the pullback uses the fused mul_fill_kron_adjoint! kernels.
 
     # Pullback gradient accumulator buffers (zeroed at start of each pullback call)
     size(ℂ.∂𝐒₁₊╱𝟎_tmp_3rd)    == (n_stack, nₑ₋)    || (ℂ.∂𝐒₁₊╱𝟎_tmp_3rd = zeros(S, n_stack, nₑ₋))

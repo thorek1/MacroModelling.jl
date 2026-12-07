@@ -147,6 +147,74 @@ so only an `nPast × nPast` equation is solved and the full covariance is
 lifted once. Use it only without unit roots: the deflated unit-root solve
 needs the full system to place its NaN masks.
 """
+const LYAPUNOV_RANK_REDUCTION = Ref(true)
+# Below this many states the QR levels cost more than they save
+# (SW07 26, QUEST3 58 states: slower; NAWM 106: 4.6 -> 3.1 ms).
+const LYAPUNOV_RANK_REDUCTION_MIN_STATES = Ref(80)
+
+use_lyapunov_reduction(n::Int) = LYAPUNOV_RANK_REDUCTION[] && n >= LYAPUNOV_RANK_REDUCTION_MIN_STATES[]
+
+"""
+Rank levels of the state transition `B` (as in the Rust port,
+`lyapunov::state_covariance`). Each level factors `B_l = C_l D_l` through
+its numerical rank and moves on with `B_{l+1} = D_l C_l`, until the
+transition has full rank. Then `Y = B Y B' + Q` is solved as
+
+    Q_{l+1} = D_l Q_l D_l',   Z = K Z K' + Q_core,   Y_l = C_l Y_{l+1} C_l' + Q_l
+
+with `K` the full-rank core. The solution is the same as the full solve,
+only the Lyapunov equation is smaller (NAWM: 62 instead of 106 states).
+"""
+struct LyapunovReduction
+    C::Vector{Matrix{Float64}}
+    D::Vector{Matrix{Float64}}
+    core::Matrix{Float64}
+end
+
+function lyapunov_reduction(B::AbstractMatrix{Float64})
+    Cs = Matrix{Float64}[]
+    Ds = Matrix{Float64}[]
+    K = Matrix{Float64}(B)
+    while LYAPUNOV_RANK_REDUCTION[] && size(K, 1) > 0
+        C, D, r = low_rank_factor(K)
+        r == size(K, 1) && break
+        push!(Cs, C)
+        push!(Ds, D)
+        K = D * C
+    end
+    return LyapunovReduction(Cs, Ds, K)
+end
+
+is_reduced(red::LyapunovReduction) = !isempty(red.C)
+
+# Solve Y = B Y B' + Q (or, with `adjoint = true`, X = B' X B + Q) on the
+# rank levels of `red`. `core_solve(K, Qcore)` solves the core equation and
+# returns `(Z, solved)`; it gets `K` (or `K'` for the adjoint).
+function reduced_lyapunov_solve(red::LyapunovReduction, Q::AbstractMatrix{Float64}, core_solve;
+                                adjoint::Bool = false)
+    nlev = length(red.C)
+    Qs = Vector{Matrix{Float64}}(undef, nlev + 1)
+    Qs[1] = Matrix{Float64}(Q)
+    for l in 1:nlev
+        # forward: Q ← D Q D'; adjoint (B' = D' C'): Q ← C' Q C
+        Qs[l + 1] = adjoint ? red.C[l]' * Qs[l] * red.C[l] : red.D[l] * Qs[l] * red.D[l]'
+    end
+    K = adjoint ? Matrix(red.core') : red.core
+    solved = true
+    local Y::Matrix{Float64}
+    if size(K, 1) == 0
+        Y = zeros(0, 0)
+    else
+        Ycore, solved_core = core_solve(K, Qs[nlev + 1])
+        Y = Matrix{Float64}(Ycore)
+        solved = solved_core::Bool
+    end
+    for l in nlev:-1:1
+        Y = adjoint ? red.D[l]' * Y * red.D[l] + Qs[l] : red.C[l] * Y * red.C[l]' + Qs[l]
+    end
+    return adjoint ? Y : (Y + Y') / 2, solved
+end
+
 function first_order_covariance_from_states(sol::AbstractMatrix{R},
                                             CC::AbstractMatrix{R},
                                             nPast::Int,
@@ -161,6 +229,20 @@ function first_order_covariance_from_states(sol::AbstractMatrix{R},
     B = P[past_idx, :]
     CCs = CC[past_idx, past_idx]
     guess = size(initial_guess) == size(CC) ? initial_guess[past_idx, past_idx] : zeros(0, 0)
+    if R === Float64 && use_lyapunov_reduction(nPast)
+        red = lyapunov_reduction(B)
+        if is_reduced(red)
+            Y, solved = reduced_lyapunov_solve(red, CCs, (K, Qc) -> begin
+                                                    ws = lyap_ws.n == size(K, 1) ? lyap_ws : Lyapunov_workspace(size(K, 1))
+                                                    solve_lyapunov_equation(K, Qc, ws,
+                                                                            lyapunov_algorithm = lyapunov_algorithm,
+                                                                            tol = tol,
+                                                                            verbose = verbose)
+                                                end)
+            Σ = P * Y * P' + CC
+            return (Σ + Σ') / 2, solved
+        end
+    end
     Y, solved = solve_lyapunov_equation(B, CCs, lyap_ws,
                                         initial_guess = guess,
                                         lyapunov_algorithm = lyapunov_algorithm,
@@ -2908,18 +2990,22 @@ function state_dependency_links(rows::AbstractVector{Int},
     for (r, row) in enumerate(rows), a in 1:nˢ
         abs(𝐒₁[row, a]) > tol && (L[r, a] = true)
     end
-    for (S, order) in ((𝐒₂, 2), (𝐒₃, 3))
-        isnothing(S) && continue
-        Sr = sparse(S[rows, :])
-        I_r, J_c, V = findnz(Sr)
-        for k in eachindex(V)
-            abs(V[k]) > tol || continue
-            c = J_c[k] - 1
-            for _ in 1:order
-                idx = c % n⁺ + 1
-                c ÷= n⁺
-                idx <= nˢ && (L[I_r[k], idx] = true)
-            end
+    𝐒₂ === nothing || add_kron_state_links!(L, rows, 𝐒₂, 2, n⁺, nˢ, tol)
+    𝐒₃ === nothing || add_kron_state_links!(L, rows, 𝐒₃, 3, n⁺, nˢ, tol)
+    return L
+end
+
+function add_kron_state_links!(L::BitMatrix, rows::AbstractVector{Int}, S::AbstractMatrix{<:Real},
+                               order::Int, n⁺::Int, nˢ::Int, tol::AbstractFloat)
+    Sr = sparse(S[rows, :])
+    I_r, J_c, V = findnz(Sr)
+    for k in eachindex(V)
+        abs(V[k]) > tol || continue
+        c = J_c[k] - 1
+        for _ in 1:order
+            idx = c % n⁺ + 1
+            c ÷= n⁺
+            idx <= nˢ && (L[I_r[k], idx] = true)
         end
     end
     return L
