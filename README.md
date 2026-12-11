@@ -48,7 +48,7 @@ For first-order solves, Dynare is most competitive when using compiled MATLAB me
 
 For higher-order perturbation the gap widens substantially. `MacroModelling.jl` is typically close to an order of magnitude faster at second order, and around two orders of magnitude faster at third order (roughly `40x`–`115x` on the bundled third-order timings for `Caldara_et_al_2012` and `Gali_2015_chapter_3_nonlinear`). Derivative construction (Jacobians and Hessians) shows even larger relative speedups — often `100x`–`1000x` — but because those operations take only microseconds in absolute terms for most models, they are not the main driver of end-to-end runtime. The speedups that actually change the user experience are in the solve steps themselves.
 
-For full benchmarks across operating systems, CPU architectures, and models, see the [Speed Benchmarks](https://thorek1.github.io/MacroModelling.jl/stable/speed/) page. These timings were measured with v0.1.47; v0.3.0 made second- and third-order solutions much faster again.
+For full benchmarks across operating systems, CPU architectures, and models, see the [Speed Benchmarks](https://thorek1.github.io/MacroModelling.jl/stable/speed/) page.
 
 Wall-clock user experience is a different story. `MacroModelling.jl` inherits Julia's just-in-time compilation cost: time-to-first-output can take a minute or more on a small model while the relevant functions are compiled. Once compiled, every subsequent call is fast. Dynare, being built on a compiled host - MATLAB, has the edge on the first call, but this advantage erodes as model size grows and disappears entirely as soon as functions are reused.
 

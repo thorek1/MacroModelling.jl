@@ -2,9 +2,6 @@
 
 This page compares the runtime of `MacroModelling.jl` against [Dynare](https://www.dynare.org), the most widely used DSGE toolbox, on a set of example models. Both tools are timed performing the same tasks on identical models, across three operating systems and CPU architectures.
 
-!!! note "Package version"
-    The timings below were measured with `MacroModelling.jl` v0.1.47. Version 0.3.0 made second- and third-order solutions much faster (new structured Schur and Stein solvers, packed third-order tensors) and model setup 1.6 to 3.5 times faster, so the higher-order rows understate the current speed.
-
 ## How to read the results
 
 - **Models and their size.** Each model is identified by its name together with a `states / variables` pair: the number of state variables and the total number of model variables. This pair gives a sense for model size and difficulty — for example `Caldara_et_al_2012` (`3/12`) is among the smallest systems, while `FRBUS` (`316/428`) is the largest case shown here. Larger models shift the runtime towards the underlying linear-algebra (BLAS/LAPACK) cost.
