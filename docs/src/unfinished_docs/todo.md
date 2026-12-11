@@ -83,7 +83,7 @@
 - [ ] put write_derivatives_function and lock structure inside function
 - [ ] take apart solve_matrix_equation for various cases
 - [ ] try static arrays in KF
-- [ ] check derivatives of erfcinv with Symbolics. seems off
+- [x] check derivatives of erfcinv with Symbolics. seems off
 - [ ] optimise vanilla loglikelihood calculation and gradient thereof (incl comp time)
 - [ ] checkout dynamic perturbation for obc solution: https://www.southampton.ac.uk/~alexmen/dynamic_perturbation.pdf
 - [ ] checkout schedule free ADAM for global methods: https://github.com/facebookresearch/schedule_free
@@ -91,10 +91,10 @@
 - [ ] improve docs: timing in first sentence seems off; have something more general in first sentence; why is the syntax user friendly? give an example; make the former and the latter a footnote
 - [ ] change docs to reflect that the output of irfs include aux vars and also the model info Base.show includes aux vars
 - [ ] feedback: sell the sampler better (ESS vs dynare), more details on algorithm (SS solver)
-- [ ] NaNMath pow does not work (is not substituted)
+- [x] NaNMath pow does not work (is not substituted)
 - [ ] check whether its possible to run parameters macro/block without rerunning model block
 - [ ] eliminate possible log, ^ terms in parameters block equations - because of nonnegativity errors
-- [ ] throw error when equations appear more than once
+- [x] throw error when equations appear more than once
 - [ ] check obc once more
 - [ ] rm obc vars from get_SS
 - [ ] check why warmup_iterations = 0 makes estimated shocks larger
