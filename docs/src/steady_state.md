@@ -18,10 +18,12 @@ The reduced system is partitioned into independent blocks that can be solved sep
 
 ### Step 3: Attempt Symbolic Solution
 
-For each block, the algorithm attempts a full or partial symbolic solution with the package's native symbolic engine. A variable is solved for in closed form when it can be isolated by inverting the operations around it, or when the equation is linear in it (after dividing out common powers of the variable and multiplying out denominators that contain it). When possible, closed-form solutions are obtained, which:
+For each block, the algorithm attempts a full or partial symbolic solution with the package's native symbolic engine. A variable is solved for in closed form when it can be isolated by inverting the operations around it, or when the equation is linear in it (after dividing out common powers of the variable and multiplying out denominators that contain it). An even power (e.g. `x^2 = y`) has two real roots, so it is solved in closed form only if the variable has a lower bound of zero or more in [`@parameters`](@ref) (e.g. `x > 0`); otherwise the numerical solver handles it. When possible, closed-form solutions are obtained, which:
 
 - Provide exact solutions
 - Enable faster computation
+
+The `ss_symbolic_mode` option of [`@parameters`](@ref) controls this step: `:single_equation` (default) solves only single-equation blocks symbolically, `:full` also tries multi-equation blocks, and `:none` skips the symbolic step and uses the numerical solver for all blocks.
 
 ### Step 4: Create Auxiliary Variables for Domain-Constrained Terms
 

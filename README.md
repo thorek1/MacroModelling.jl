@@ -30,7 +30,7 @@ As of now the package can:
 - compute **shock decompositions** of filtered data via the Kalman or inversion filter, including pruned **second- and third-order** solutions where the nonlinear interaction term can optionally be allocated across shocks via **marginal contributions (Shapley values)**
 - **match model moments** (also for pruned **higher order** solutions)
 - estimate the model on data (Kalman filter using first order perturbation) with **gradient based samplers** (e.g. NUTS, HMC), **estimate nonlinear models** using the inversion filter, or the filter-free joint likelihood
-- **differentiate** the model solution, loglikelihood (Kalman filter, inversion filter, or filter free joint loglikelihood), model moments, and steady state **with respect to the parameters** using forward-mode AD ([ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl)) and reverse-mode AD ([Mooncake.jl](https://github.com/compintell/Mooncake.jl) recommended; other ChainRules-compatible backends such as Zygote.jl also work via custom rrules)
+- **differentiate** the model solution, loglikelihood (Kalman filter, inversion filter, or filter free joint loglikelihood), model moments, and steady state **with respect to the parameters** using forward-mode AD ([ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl)) and reverse-mode AD ([Mooncake.jl](https://github.com/compintell/Mooncake.jl) recommended; [Enzyme.jl](https://github.com/EnzymeAD/Enzyme.jl) is supported for `get_loglikelihood`, `get_solution`, `get_irf`, and `get_statistics`; other ChainRules-compatible backends such as Zygote.jl also work via custom rrules)
 - **modify a model after it has been defined** — model and calibration equations can be updated, added, or removed in place (`update_equations!`, `add_equation!`, `remove_equation!`, and the `*_calibration_equation!` variants) without re-running the `@model` / `@parameters` macros. A chronological revision history is kept (`get_revision_history`) and the revised model can be saved to a Julia source file (`write_julia_model_file`); this mirrors the equation-revision workflow from `TROLL`
 
 The package is not:
@@ -48,7 +48,7 @@ For first-order solves, Dynare is most competitive when using compiled MATLAB me
 
 For higher-order perturbation the gap widens substantially. `MacroModelling.jl` is typically close to an order of magnitude faster at second order, and around two orders of magnitude faster at third order (roughly `40x`–`115x` on the bundled third-order timings for `Caldara_et_al_2012` and `Gali_2015_chapter_3_nonlinear`). Derivative construction (Jacobians and Hessians) shows even larger relative speedups — often `100x`–`1000x` — but because those operations take only microseconds in absolute terms for most models, they are not the main driver of end-to-end runtime. The speedups that actually change the user experience are in the solve steps themselves.
 
-For full benchmarks across operating systems, CPU architectures, and models, see the [Speed Benchmarks](https://thorek1.github.io/MacroModelling.jl/stable/speed/) page.
+For full benchmarks across operating systems, CPU architectures, and models, see the [Speed Benchmarks](https://thorek1.github.io/MacroModelling.jl/stable/speed/) page. These timings were measured with v0.1.47; v0.3.0 made second- and third-order solutions much faster again.
 
 Wall-clock user experience is a different story. `MacroModelling.jl` inherits Julia's just-in-time compilation cost: time-to-first-output can take a minute or more on a small model while the relevant functions are compiled. Once compiled, every subsequent call is fast. Dynare, being built on a compiled host - MATLAB, has the edge on the first call, but this advantage erodes as model size grows and disappears entirely as soon as functions are reused.
 
@@ -72,6 +72,7 @@ using Pkg; Pkg.add(["MacroModelling", "StatsPlots"])
 
 ```julia
 using Pkg; Pkg.add(["Turing", "Mooncake"])         # Bayesian estimation with gradient-based samplers
+using Pkg; Pkg.add("Enzyme")                        # Reverse-mode AD with Enzyme (alternative to Mooncake)
 using Pkg; Pkg.add("ForwardDiff")                   # Forward-mode AD for derivatives of loglikelihood, solutions, IRFs, and moments
 using Pkg; Pkg.add("Optim")                         # LBFGS for conditional forecasts; SAMIN for steady state solver tuning
 ```
@@ -79,6 +80,7 @@ using Pkg; Pkg.add("Optim")                         # LBFGS for conditional fore
 **Automatic differentiation backends:**
 
 - **[Mooncake.jl](https://github.com/compintell/Mooncake.jl)** (reverse-mode) is the recommended backend for gradient-based estimation with Turing.jl (NUTS, HMC). Custom ChainRules `rrule` definitions ensure efficient reverse-mode differentiation through all solvers and filters. Other ChainRules-compatible backends (e.g. Zygote.jl) also work through these same rrules.
+- **[Enzyme.jl](https://github.com/EnzymeAD/Enzyme.jl)** (reverse-mode) is supported via a package extension for `get_loglikelihood` (with and without filter), `get_solution`, `get_irf`, and `get_statistics`, with `Float64` parameters. The extension wraps the same analytical rrules as Enzyme rules. The first gradient call compiles for about a minute.
 - **[ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl)** (forward-mode) is supported via a package extension and provides `ForwardDiff.jacobian` / `ForwardDiff.gradient` compatibility for `get_solution`, `get_irf`, and `get_statistics` (steady state, mean, variance, standard deviation, covariance, correlation, autocorrelation) across all perturbation orders (first, second, third, and pruned variants), as well as the different likelihood estimators via `get_loglikelihood` (Kalman filter, inversion filter, and filter free).
 
 ### Example

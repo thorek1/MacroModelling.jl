@@ -6,7 +6,7 @@ Read this file only for operational heuristics, orchestration style, or common t
 
 - New API: update `src/get_functions.jl` and exports in `src/MacroModelling.jl`
 - New model: add file under `models/` using model macros
-- Solver changes: inspect `src/perturbation.jl` and `src/algorithms/`
+- Solver changes: inspect `src/perturbation/` and `src/algorithms/`
 
 ## Typical Task Flows
 

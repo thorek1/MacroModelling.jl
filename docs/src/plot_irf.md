@@ -1569,4 +1569,4 @@ plot_irf(Gali_2015_chapter_3_nonlinear,
 # Block: 2, - Solved with newton using previous solution - 2.220446049250313e-16 - 1.2990825655800334e-16 - [3, 3]
 ```
 
-The choice of algorithm affects both speed and precision: `:doubling` and `:bartels_stewart` are generally faster, while `:bicgstab`, `:dqgmres`, and `:gmres` are better for large sparse problems. Use this argument for specific needs or when encountering issues with the default solver.
+The choice of algorithm affects both speed and precision: `:schur` (or `:bartels_stewart`) and `:doubling` are the fastest. `:doubling` scales better to large models, which is why it is the default above the size threshold. The matrix-free Krylov methods `:bicgstab`, `:dqgmres`, and `:gmres` are usually several times slower on these Stein equations. Use this argument for specific needs or when encountering issues with the default solver.
