@@ -32,9 +32,9 @@
 - [ ] generalised higher order IRF is around mean not SSS. plot mean line?
 - [ ] set irrelevant arguments back to default and inform user
 - [ ] generalised IRF pruned_third_order is somewhat slow - investigate
-- [ ] consider making sympy an extension or try to partially replace with Symbolics
-- [ ] make sympy optional (maybe even an extension) and use Symbolics where possible
-- [ ] switch from sympy to Symbolics
+- [x] consider making sympy an extension or try to partially replace with Symbolics
+- [x] make sympy optional (maybe even an extension) and use Symbolics where possible
+- [x] switch from sympy to Symbolics (done: native symbolic engine replaced SymPy and Symbolics in v0.3.0)
 - [ ] check again return value when NSSS not found, maybe NaN is better here
 - [ ] use isfresh flag on dense linear solves
 - [ ] implement check for plots, that they always return a plot (shocks = :none didn't return a plot)

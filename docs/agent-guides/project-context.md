@@ -35,15 +35,18 @@ MacroModelling.jl/
 Common files in `src/`:
 
 - `MacroModelling.jl` (module/exports/types)
-- `macros.jl` (`@model`, `@parameters`)
 - `get_functions.jl` (user-facing API)
-- `perturbation.jl` (1st-3rd order solvers)
-- `moments.jl`, `structures.jl`, `options_and_caches.jl`
-- `dynare.jl`, `inspect.jl`, `solver_parameters.jl`, `default_options.jl`
+- `moments.jl`, `pruned_second_order_moments.jl`, `pruned_third_order_moments.jl` (moments; closed-form pruned 2nd/3rd-order covariances)
+- `structures.jl`, `options_and_caches.jl`, `default_options.jl`
+- `dynare.jl`, `inspect.jl`, `aumann_shapley.jl`, `impulse_response_function.jl`
 - `common_docstrings.jl` (shared docstring constants with `®` suffix)
-- `nsss_solver.jl` (non-stochastic steady state solver)
-- `obc.jl` (occasionally binding constraints)
-- `algorithms/`, `filter/`, `custom_autodiff_rules/`
+- `occasionally_binding_constraints.jl` (occasionally binding constraints)
+- `rrules.jl` (ChainRules `rrule`s; Mooncake and Enzyme rules in `ext/` wrap them)
+- `parser/` (`@model`, `@parameters`, model setup, equation modification)
+- `symbolic/` (native symbolic engine: expressions, derivatives, closed-form solving, code generation)
+- `perturbation/` (1st-3rd order solutions, structured Schur/Stein solvers for 2nd/3rd order)
+- `steady_state/` (non-stochastic and stochastic steady state, solver parameters)
+- `algorithms/` (QME, Sylvester, Lyapunov, nonlinear solver), `filter/` (Kalman, higher-order Gaussian, inversion, particle filters)
 
 ## Model Syntax Quick Reference
 

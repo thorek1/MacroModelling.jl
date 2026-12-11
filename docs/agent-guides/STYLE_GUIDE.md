@@ -342,13 +342,14 @@ Include files in dependency order — structures before functions that use them:
 ```julia
 include("default_options.jl")
 include("common_docstrings.jl")
+include("./symbolic/expressions.jl")
 include("structures.jl")
-include("solver_parameters.jl")
+include("./steady_state/solver_parameters.jl")
 include("options_and_caches.jl")
-include("nsss_solver.jl")
-include("macros.jl")
+include("./steady_state/nsss_solver.jl")
+include("./parser/macros.jl")
 include("get_functions.jl")
-# ...subdirectories
+# ...further subdirectories
 include("./algorithms/sylvester.jl")
 include("./filter/kalman.jl")
 ```

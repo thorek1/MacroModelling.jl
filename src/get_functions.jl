@@ -4163,6 +4163,10 @@ $(SIGNATURES)
 Return the first and second moments of endogenous variables using either the linearised solution or the pruned second or pruned third order perturbation solution. By default returns a `Dict` with: non-stochastic steady state (NSSS), and standard deviations, but can also return variances, covariance matrix, and correlation matrix. Values are returned in the order given for the specific moment.
 Function to use when differentiating model moments with respect to parameters.
 
+For the pruned second- and third-order solutions, standard deviations, variances, covariances, and correlations are computed in closed form (Isserlis terms and small Stein equations on the state cross-moments), without the large Lyapunov equation of the augmented pruned state. Gradients use hand-written reverse-mode rules. Autocorrelations, models with unit roots, non-`Float64` parameters (e.g. ForwardDiff), and very large third-order models (more than about 88 states) use the augmented-state method.
+
+Reverse-mode gradients are available through ChainRules-compatible backends (e.g. Mooncake.jl, Zygote.jl) and Enzyme.jl; forward-mode gradients through ForwardDiff.jl.
+
 If occasionally binding constraints are present in the model, they are not taken into account here. 
 
 # Arguments
