@@ -600,6 +600,21 @@ function newton(
         
         minmax!(new_guess, lower_bounds, upper_bounds)
 
+        if TRAUB_NSSS[] && T === Float64
+            # Traub: a second correction at the Newton point with the same
+            # factorised Jacobian (third-order convergence).
+            fnj.func(new_residuals, new_guess, parameters_and_solved_vars)
+            func_iter += 1
+            if !has_nonfinite(new_residuals) && ℒ.norm(new_residuals) < new_residuals_norm
+                sol_cache.b = new_residuals
+                sol2 = 𝒮.solve!(sol_cache)
+                if !linear_solve_failed(sol2) && !has_nonfinite(sol_cache.u)
+                    ℒ.axpy!(-1, sol_cache.u, new_guess)
+                    minmax!(new_guess, lower_bounds, upper_bounds)
+                end
+            end
+        end
+
         rel_xtol_reached = guess_update_norm / max(new_guess_norm, ℒ.norm(new_guess))
         # rel_ftol_reached = new_residuals_norm / max(eps(),init_residuals_norm)
         

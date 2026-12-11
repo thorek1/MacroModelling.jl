@@ -268,3 +268,15 @@ const DEFAULT_MAXLOG = 3
 # Caching and workspace defaults
 const DEFAULT_CACHING = true
 const DEFAULT_USE_WORKSPACES = true
+
+# ── Experimental Newton variants (off by default) ────────────────────────────
+# Traub's method reuses the factorised Jacobian of a Newton step for a second
+# correction at the new point: one more residual evaluation and one more
+# back-substitution per iteration, third-order instead of quadratic convergence.
+const TRAUB_NSSS = Ref(false)            # numerical steady-state blocks (`newton`)
+const TRAUB_SSS = Ref(false)             # second/third-order stochastic steady state
+const TRAUB_SQUARE_SHOCKS = Ref(false)   # inversion filter with as many shocks as observables
+# Iterations the stochastic steady state Newton solve always runs before its
+# convergence test may stop it.
+const SSS_MIN_NEWTON_ITERS_2ND = Ref(3)
+const SSS_MIN_NEWTON_ITERS_3RD = Ref(5)
