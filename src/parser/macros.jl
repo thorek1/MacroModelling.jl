@@ -692,7 +692,9 @@ function parse_for_loops(equations_block)::Expr
 
         end
     end
-    return Expr(:block,eqs...) |> flatten
+    # `flatten` unwraps a block holding a single equation; wrap it again so models with one equation work
+    flat = flatten(Expr(:block, eqs...))
+    return flat isa Expr && flat.head == :block ? flat : Expr(:block, flat)
 end
 
 function decompose_name(name::Symbol)
