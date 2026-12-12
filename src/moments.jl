@@ -1,3 +1,11 @@
+# `float64_matrix_if(T, A)` asserts `A::AbstractMatrix{Float64}` when the calling
+# code works in `Float64` and returns `A` unchanged otherwise. Where a matrix's
+# element type is not inferred, the assertion keeps inference off the
+# ForwardDiff (`Dual`) methods of the solvers; without it, loading ForwardDiff
+# (e.g. through Zygote) invalidates the precompiled moments code.
+float64_matrix_if(::Type{Float64}, A) = A::AbstractMatrix{Float64}
+float64_matrix_if(::Type, A) = A
+
 @stable default_mode = "disable" begin
 
 
@@ -690,7 +698,7 @@ function calculate_second_order_moments_with_covariance(parameters::Vector{R}, �
                 # Ensure second-order lyapunov workspace and solve
                 lyap_ws_2nd = ensure_lyapunov_workspace!(𝓂.workspaces, n_ŝ₂, :second_order)
 
-                Σᶻ₂, info = solve_lyapunov_equation(ŝ_to_ŝ₂, C, lyap_ws_2nd,
+                Σᶻ₂, info = solve_lyapunov_equation(float64_matrix_if(R, ŝ_to_ŝ₂), float64_matrix_if(R, C), lyap_ws_2nd,
                                         initial_guess = cached_covar_2nd,
                                         lyapunov_algorithm = opts.lyapunov_algorithm,
                                         tol = opts.tol.second_order.lyapunov,
@@ -1646,7 +1654,7 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
     RHS_LU = A_LU * X_UU * A_UU' + C_LU
     
     sylv_ws = 𝓂_workspaces.sylvester_block
-    X_LU, sylv_solved = solve_sylvester_equation(A_LL, A_UU', RHS_LU, sylv_ws,
+    X_LU, sylv_solved = solve_sylvester_equation(float64_matrix_if(T, A_LL), float64_matrix_if(T, A_UU'), RHS_LU, sylv_ws,
                                                   tol = opts.tol.third_order.sylvester,
                                                   verbose = opts.verbose)
 
@@ -1672,13 +1680,13 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
 
         # Step 3a: X₆₆ via standard Lyapunov
         lyap_ws_66 = ensure_lyapunov_workspace!(𝓂_workspaces, n₃ˢ, :block)
-        X_66, _ = solve_lyapunov_equation(A_LL_LL, C_mod_LL, lyap_ws_66,
+        X_66, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL_LL), float64_matrix_if(T, C_mod_LL), lyap_ws_66,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
 
         # Step 3b: X_{upper,6} via Sylvester
         RHS_UL6 = A_LL_UL * X_66 * A_LL_LL' + C_mod_UL
-        X_UL6, _ = solve_sylvester_equation(A_LL_UU, A_LL_LL', RHS_UL6, sylv_ws,
+        X_UL6, _ = solve_sylvester_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, A_LL_LL'), RHS_UL6, sylv_ws,
                              tol = opts.tol.third_order.sylvester,
                              verbose = opts.verbose)
 
@@ -1689,7 +1697,7 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
                      A_LL_UL * X_UL6' * A_LL_UU'
 
         lyap_ws_inner = ensure_lyapunov_workspace!(𝓂_workspaces, n_upper_LL, :block)
-        X_UU_LL, _ = solve_lyapunov_equation(A_LL_UU, C_UU_mod2, lyap_ws_inner,
+        X_UU_LL, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, C_UU_mod2), lyap_ws_inner,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
 
@@ -1701,7 +1709,7 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
     else
         # Standard Lyapunov on full lower block
         lyap_ws = ensure_lyapunov_workspace!(𝓂_workspaces, N_lower, :block)
-        X_LL_result, _ = solve_lyapunov_equation(A_LL, C_LL_mod, lyap_ws,
+        X_LL_result, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL), float64_matrix_if(T, C_LL_mod), lyap_ws,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
         X_LL = X_LL_result
@@ -2532,8 +2540,9 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
             droptol!(C_LU, eps())
             droptol!(C_LL, eps())
 
-            Σᶻ₃, info = solve_block_triangular_lyapunov(A_UU, A_LU, A_LL, C_LU, C_LL,
-                                                          Σ̂ᶻ₂_compressed,
+            Σᶻ₃, info = solve_block_triangular_lyapunov(float64_matrix_if(T, A_UU), float64_matrix_if(T, A_LU), float64_matrix_if(T, A_LL),
+                                                          float64_matrix_if(T, C_LU), float64_matrix_if(T, C_LL),
+                                                          float64_matrix_if(T, Σ̂ᶻ₂_compressed),
                                                           𝓂.workspaces, opts,
                                                           n₃ˢ = n₃ˢ)
 
@@ -2545,7 +2554,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
             info = false
             Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
             if PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
-                Σᶻ₃, info = solve_pruned_third_order_covariance_structured(ŝ_to_ŝ₃, ê_to_ŝ₃, Γ₃, Eᴸᶻ,
+                Σᶻ₃, info = solve_pruned_third_order_covariance_structured(float64_matrix_if(T, ŝ_to_ŝ₃), ê_to_ŝ₃, Γ₃, Eᴸᶻ,
                                         s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ, D₂ˢ, L₂ˢ, D₃ˢ, L₃ˢ,
                                         𝓂.workspaces, opts,
                                         has_unit_roots = 𝓂.caches.has_unit_roots)
@@ -2559,7 +2568,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
                 droptol!(C, eps())
 
                 lyap_ws_3rd = ensure_lyapunov_workspace!(𝓂.workspaces, size(ŝ_to_ŝ₃, 1), :third_order)
-                Σᶻ₃, info = solve_lyapunov_equation(ŝ_to_ŝ₃, C, lyap_ws_3rd,
+                Σᶻ₃, info = solve_lyapunov_equation(float64_matrix_if(T, ŝ_to_ŝ₃), float64_matrix_if(T, C), lyap_ws_3rd,
                                             lyapunov_algorithm = opts.lyapunov_algorithm,
                                             tol = opts.tol.third_order.lyapunov,
                                             verbose = opts.verbose,
@@ -2915,8 +2924,9 @@ function calculate_third_order_moments(parameters::Vector{T},
             droptol!(C_LU, eps())
             droptol!(C_LL, eps())
 
-            Σᶻ₃, info = solve_block_triangular_lyapunov(A_UU, A_LU, A_LL, C_LU, C_LL,
-                                                          Σ̂ᶻ₂_compressed,
+            Σᶻ₃, info = solve_block_triangular_lyapunov(float64_matrix_if(T, A_UU), float64_matrix_if(T, A_LU), float64_matrix_if(T, A_LL),
+                                                          float64_matrix_if(T, C_LU), float64_matrix_if(T, C_LL),
+                                                          float64_matrix_if(T, Σ̂ᶻ₂_compressed),
                                                           𝓂.workspaces, opts,
                                                           n₃ˢ = n₃ˢ)
         else
@@ -2925,7 +2935,7 @@ function calculate_third_order_moments(parameters::Vector{T},
             info = false
             Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
             if PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
-                Σᶻ₃, info = solve_pruned_third_order_covariance_structured(ŝ_to_ŝ₃, ê_to_ŝ₃, Γ₃, Eᴸᶻ,
+                Σᶻ₃, info = solve_pruned_third_order_covariance_structured(float64_matrix_if(T, ŝ_to_ŝ₃), ê_to_ŝ₃, Γ₃, Eᴸᶻ,
                                         s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ, D₂ˢ, L₂ˢ, D₃ˢ, L₃ˢ,
                                         𝓂.workspaces, opts,
                                         has_unit_roots = 𝓂.caches.has_unit_roots)
@@ -2939,7 +2949,7 @@ function calculate_third_order_moments(parameters::Vector{T},
                 droptol!(C, eps())
 
                 lyap_ws_3rd = ensure_lyapunov_workspace!(𝓂.workspaces, size(ŝ_to_ŝ₃, 1), :third_order)
-                Σᶻ₃, info = solve_lyapunov_equation(ŝ_to_ŝ₃, C, lyap_ws_3rd,
+                Σᶻ₃, info = solve_lyapunov_equation(float64_matrix_if(T, ŝ_to_ŝ₃), float64_matrix_if(T, C), lyap_ws_3rd,
                                             lyapunov_algorithm = opts.lyapunov_algorithm,
                                             tol = opts.tol.third_order.lyapunov,
                                             verbose = opts.verbose,

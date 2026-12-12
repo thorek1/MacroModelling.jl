@@ -1812,9 +1812,30 @@ end
 initial_state_pullback_tangent(initial_state::AbstractVector{<:AbstractVector}, tangent) = tangent
 initial_state_pullback_tangent(initial_state, tangent) = tangent
 
+# The data container enters only through the observables and the data matrix,
+# so this wrapper extracts both and calls the matrix-based rule below. The large
+# rule then compiles once per data element type instead of once per `KeyedArray`
+# type (axis key types, views, adjoints).
 function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray,
+                parameter_values::Vector{S},
+                initial_state::Union{Vector{V},Vector{Vector{V}}};
+                kwargs...) where {S <: Real, V <: Real}
+    observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
+
+    dt = if collect(axiskeys(data, 1)) isa Vector{String}
+        collect(rekey(data, 1 => axiskeys(data, 1) .|> Meta.parse .|> replace_indices)(observables))
+    else
+        collect(data(observables))
+    end
+
+    return get_loglikelihood_rrule(𝓂, observables, dt, parameter_values, initial_state; kwargs...)
+end
+
+function get_loglikelihood_rrule(𝓂::ℳ,
+                observables::Vector{Symbol},
+                dt::Matrix,
                 parameter_values::Vector{S},
                 initial_state::Union{Vector{V},Vector{Vector{V}}};
                 steady_state_function::SteadyStateFunctionType = missing,
@@ -1864,8 +1885,6 @@ function rrule(::typeof(get_loglikelihood),
                             sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
                             sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
-
-    observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
 
     solve!(𝓂, opts = opts, steady_state_function = steady_state_function, algorithm = algorithm)
 
@@ -1923,11 +1942,6 @@ function rrule(::typeof(get_loglikelihood),
     level_override_zeroes_third_state = initial_state isa AbstractVector{<:Real} && length(initial_state) == nVars && algorithm == :pruned_third_order
 
     # ── step 2: data_in_deviations = dt .- SS_and_pars[obs_indices] ──
-    dt = if collect(axiskeys(data, 1)) isa Vector{String}
-        collect(rekey(data, 1 => axiskeys(data, 1) .|> Meta.parse .|> replace_indices)(observables))
-    else
-        collect(data(observables))
-    end
 
     # Mirror the public wrapper's boundary trimming so the inner likelihood
     # rrules see the same retained sample as the primal path.
@@ -6313,7 +6327,7 @@ function rrule(::typeof(calculate_second_order_solution),
                 ws.pow_iters = pow_iters_captured_2nd
                 ws.pow_capture = false
             end
-            ∂C, solved = solve_sylvester_equation(At, Bt, ∂𝐒₂, ws,
+            ∂C, solved = solve_sylvester_equation(float64_matrix_if(S, At), Bt, ∂𝐒₂, ws,
                                                   sylvester_algorithm = sylv_alg_2nd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.second_order.ad.sylvester,
@@ -8540,7 +8554,7 @@ function rrule(::typeof(calculate_third_order_solution),
                 ws.pow_iters = pow_iters_captured_3rd
                 ws.pow_capture = false
             end
-            ∂C_adj, slvd = solve_sylvester_equation(At, Bt_adj, ∂𝐒₃, ws,
+            ∂C_adj, slvd = solve_sylvester_equation(float64_matrix_if(S, At), Bt_adj, ∂𝐒₃, ws,
                                                   sylvester_algorithm = sylv_alg_3rd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.third_order.ad.sylvester,

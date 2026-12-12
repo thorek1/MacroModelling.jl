@@ -383,12 +383,13 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if issparse(cachedA) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
+            # `isa` rather than `issparse`: packages loaded later (e.g. StructArrays via Zygote) add `issparse` methods, which would invalidate this precompiled code.
+            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
                 𝐀 = cachedA
             else
                 𝐀 = convert(typeof(𝐀), cachedA)
             end
-            if issparse(cachedB) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
+            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
                 𝐁 = cachedB
             else
                 𝐁 = convert(typeof(𝐁), cachedB)
@@ -494,12 +495,12 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if issparse(cachedA) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
+            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
                 𝐀 = cachedA
             else
                 𝐀 = convert(typeof(𝐀), cachedA)
             end
-            if issparse(cachedB) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
+            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
                 𝐁 = cachedB
             else
                 𝐁 = convert(typeof(𝐁), cachedB)
@@ -616,12 +617,12 @@ function solve_sylvester_equation(  A::Matrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !issparse(cachedA)
+            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
                 copyto!(𝐀, cachedA)
             else
                 copyto!(𝐀, convert(typeof(𝐀), cachedA))
             end
-            if issparse(cachedB) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
+            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
                 𝐁 = cachedB
             else
                 𝐁 = convert(typeof(𝐁), cachedB)
@@ -739,12 +740,12 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if issparse(cachedA) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
+            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
                 𝐀 = cachedA
             else
                 𝐀 = convert(typeof(𝐀), cachedA)
             end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !issparse(cachedB)
+            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
                 copyto!(𝐁, cachedB)
             else
                 copyto!(𝐁, convert(typeof(𝐁), cachedB))
@@ -844,12 +845,12 @@ function solve_sylvester_equation(  A::Matrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !issparse(cachedA)
+            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
                 copyto!(𝐀, cachedA)
             else
                 copyto!(𝐀, convert(typeof(𝐀), cachedA))
             end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !issparse(cachedB)
+            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
                 copyto!(𝐁, cachedB)
             else
                 copyto!(𝐁, convert(typeof(𝐁), cachedB))
@@ -954,12 +955,12 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if issparse(cachedA) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
+            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
                 𝐀 = cachedA
             else
                 𝐀 = convert(typeof(𝐀), cachedA)
             end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !issparse(cachedB)
+            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
                 copyto!(𝐁, cachedB)
             else
                 copyto!(𝐁, convert(typeof(𝐁), cachedB))
@@ -1063,12 +1064,12 @@ function solve_sylvester_equation(  A::Matrix{T},
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !issparse(cachedA)
+            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
                 copyto!(𝐀, cachedA)
             else
                 copyto!(𝐀, convert(typeof(𝐀), cachedA))
             end
-            if issparse(cachedB) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
+            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
                 𝐁 = cachedB
             else
                 𝐁 = convert(typeof(𝐁), cachedB)
@@ -1191,14 +1192,14 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
         if 𝕊ℂ.pow_iters >= i + 1
             cachedA = 𝕊ℂ.𝐀_pow[i + 1]
             cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !issparse(cachedA)
+            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
                 copyto!(𝐀, cachedA)
             else
                 𝐀 = Matrix{eltype(𝐀)}(cachedA)
                 𝕊ℂ.𝐀 = 𝐀
                 𝐀¹ = 𝕊ℂ.𝐀¹
             end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !issparse(cachedB)
+            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
                 copyto!(𝐁, cachedB)
             else
                 𝐁 = Matrix{eltype(𝐁)}(cachedB)

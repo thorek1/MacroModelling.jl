@@ -3751,7 +3751,10 @@ And data, 4×4 Matrix{Float64}:
         end
 
 
-        if covariance || correlation
+        # `cov_pb` is set above whenever `covariance || correlation`; the
+        # `!== nothing` check narrows its type so that no call on `nothing`
+        # is inferred (such a call invalidates the precompiled code on load).
+        if (covariance || correlation) && cov_pb !== nothing
             # Compute full covariance Jacobian via VJP from hoisted rrule
             np_cov2 = length(𝓂.parameter_values)
             nv_cov2 = size(covar_dcmp, 1)

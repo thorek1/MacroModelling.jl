@@ -253,7 +253,8 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if issparse(cached) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
+            # `isa` rather than `issparse`: packages loaded later (e.g. StructArrays via Zygote) add `issparse` methods, which would invalidate this precompiled code.
+            if (cached isa AbstractSparseMatrix) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
                 𝐀 = cached
             else
                 𝐀 = convert(typeof(𝐀), cached)
@@ -398,7 +399,7 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if issparse(cached) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
+            if (cached isa AbstractSparseMatrix) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
                 𝐀 = cached
             else
                 𝐀 = convert(typeof(𝐀), cached)
@@ -486,7 +487,7 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached) && !issparse(cached)
+            if size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached) && !(cached isa AbstractSparseMatrix)
                 copyto!(𝐀, cached)
             else
                 𝐀 = Matrix{eltype(𝐀)}(cached)
