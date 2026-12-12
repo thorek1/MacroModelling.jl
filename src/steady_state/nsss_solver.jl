@@ -1114,62 +1114,32 @@ end
     )
 end
 
-@unstable function write_steady_state_solver_function!(𝓂::ℳ, symbolic_enabled::Bool = false, symbolics_data::Union{Nothing, symbolics} = nothing;
+@unstable function write_steady_state_solver_function!(𝓂::ℳ, symbolic_enabled::Bool, symbolics_data::symbolics;
                                             verbose::Bool = false,
                                             avoid_solve::Bool = false)
-    symbolic_enabled = symbolic_enabled && (symbolics_data !== nothing)
+    unknowns = union(symbolics_data.calibration_equations_parameters, symbolics_data.vars_in_ss_equations)
 
-    unknowns = if symbolics_data === nothing
-        union(𝓂.constants.post_model_macro.vars_in_ss_equations, 𝓂.equations.calibration_parameters)
-    else
-        union(symbolics_data.calibration_equations_parameters, symbolics_data.vars_in_ss_equations)
-    end
-
-    n_equations_total = if symbolics_data === nothing
-        length(𝓂.equations.steady_state_aux) + length(𝓂.equations.calibration)
-    else
-        length(symbolics_data.ss_equations) + length(symbolics_data.calibration_equations)
-    end
+    n_equations_total = length(symbolics_data.ss_equations) + length(symbolics_data.calibration_equations)
     @assert length(unknowns) <= n_equations_total "Unable to solve steady state. More unknowns than equations."
 
     incidence_matrix = spzeros(Int, length(unknowns), length(unknowns))
 
-    eq_list = if symbolics_data === nothing
-        empty_var_redundant_list = [Symbol[] for _ in eachindex(𝓂.constants.post_model_macro.var_list_aux_SS)]
-        vcat(
-            union.(
-                setdiff.(
-                    union.(
-                        𝓂.constants.post_model_macro.var_list_aux_SS,
-                        𝓂.constants.post_model_macro.ss_list_aux_SS,
-                    ),
-                    empty_var_redundant_list,
+    eq_list = vcat(
+        union.(
+            setdiff.(
+                union.(
+                    symbolics_data.var_list_aux_SS,
+                    symbolics_data.ss_list_aux_SS,
                 ),
-                𝓂.constants.post_model_macro.par_list_aux_SS,
+                symbolics_data.var_redundant_list,
             ),
-            union.(
-                𝓂.constants.post_parameters_macro.ss_calib_list,
-                𝓂.constants.post_parameters_macro.par_calib_list,
-            ),
-        )
-    else
-        vcat(
-            union.(
-                setdiff.(
-                    union.(
-                        symbolics_data.var_list_aux_SS,
-                        symbolics_data.ss_list_aux_SS,
-                    ),
-                    symbolics_data.var_redundant_list,
-                ),
-                symbolics_data.par_list_aux_SS,
-            ),
-            union.(
-                symbolics_data.ss_calib_list,
-                symbolics_data.par_calib_list,
-            ),
-        )
-    end
+            symbolics_data.par_list_aux_SS,
+        ),
+        union.(
+            symbolics_data.ss_calib_list,
+            symbolics_data.par_calib_list,
+        ),
+    )
 
     for (i,u) in enumerate(unknowns)
         for (k,e) in enumerate(eq_list)
@@ -1232,11 +1202,7 @@ end
 
     n = n_blocks
 
-    ss_equations = if symbolics_data === nothing
-        vcat(𝓂.equations.steady_state_aux, 𝓂.equations.calibration)
-    else
-        vcat(symbolics_data.ss_equations, symbolics_data.calibration_equations)
-    end
+    ss_equations = vcat(symbolics_data.ss_equations, symbolics_data.calibration_equations)
 
     output_var_names = unique(Symbol.(replace.(string.(sort(union(
         𝓂.constants.post_model_macro.var,
@@ -1398,7 +1364,7 @@ end
                 minmax_rewritten = true
             end
 
-            if symbolics_data === nothing || avoid_solve || minmax_rewritten || count_ops(parsed_eq_to_solve_for) > 15
+            if avoid_solve || minmax_rewritten || count_ops(parsed_eq_to_solve_for) > 15
                 soll = nothing
             else
                 var_sym = Symbol(var_to_solve_for)
@@ -1663,7 +1629,7 @@ end
                 eq_idx_in_block_to_solve_reduced = eq_idx_in_block_to_solve
                 eliminated_aliases = Tuple{Symbol, SymbolicExpression, Int}[]
 
-                if symbolics_data !== nothing && !avoid_solve && length(vars_to_solve) > 1
+                if !avoid_solve && length(vars_to_solve) > 1
                     alias_excluded_vars = union(Set{Symbol}(keys(𝓂.constants.post_parameters_macro.bounds)),
                                                 Set{Symbol}(𝓂.constants.post_model_macro.➕_vars),
                                                 symbolics_data.positive_symbols)
