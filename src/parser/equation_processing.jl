@@ -575,6 +575,8 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
             end
         end
         
+        precompile && (ss_aux_equation = log_form_of_exp_definition(ss_aux_equation))
+
         if ss_aux_equation isa Symbol 
             push!(ss_aux_equations, Expr(:call,:-,ss_aux_equation,0))
         else#if !(ss_aux_equation isa Int)

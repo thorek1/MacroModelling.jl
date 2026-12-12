@@ -137,6 +137,62 @@ include("functionality_tests.jl")
         @test isapprox(irf_nopre, irf_pre)
     end
 
+    @testset verbose = true "precompile = true: exp definitions" begin
+        # With precompile = true the steady state is solved numerically. The definition
+        # exp(s[0]) = V[1] ^ (1 - gamma) with gamma = 40 has a root around s = 47, which
+        # Newton / Levenberg-Marquardt steps on exp(s) do not reach, so no steady state was
+        # found for most parameter values. It is now solved as s = log(V ^ (1 - gamma)).
+        caldara = """
+        @model NAME OPTIONS begin
+            V[0] = ((1 - beta) * (c[0] ^ nu * (1 - l[0]) ^ (1 - nu)) ^ (1 - 1 / psi) + beta * V[1] ^ (1 - 1 / psi)) ^ (1 / (1 - 1 / psi))
+            exp(s[0]) = V[1] ^ (1 - gamma)
+            1 = beta * c[0] * (1 + zeta * exp(z[1]) * k[0] ^ (zeta - 1) * l[1] ^ (1 - zeta) - delta) * (((1 - l[1]) / (1 - l[0])) ^ (1 - nu) * (c[1] / c[0]) ^ nu) ^ (1 - 1 / psi) / c[1]
+            R_k[0] = zeta * exp(z[1]) * k[0] ^ (zeta - 1) * l[1] ^ (1 - zeta) - delta
+            SDF_plus__1[0] = (((1 - l[1]) / (1 - l[0])) ^ (1 - nu) * (c[1] / c[0]) ^ nu) ^ (1 - 1 / psi) * beta * c[0] / c[1]
+            1 + R_f[0] = 1 / SDF_plus__1[0]
+            c[0] * (1 - nu) / nu / (1 - l[0]) = (1 - zeta) * exp(z[0]) * k[-1] ^ zeta * l[0] ^ (-zeta)
+            c[0] + i[0] = exp(z[0]) * k[-1] ^ zeta * l[0] ^ (1 - zeta)
+            k[0] = i[0] + k[-1] * (1 - delta)
+            z[0] = lambda * z[-1] + sigma[0] * epsilon__z[x]
+            y[0] = exp(z[0]) * k[-1] ^ zeta * l[0] ^ (1 - zeta)
+            log(sigma[0]) = (1 - rho) * log(sigma_bar) + rho * log(sigma[-1]) + eta * omega[x]
+        end
+
+        @parameters NAME silent = true OPTIONS begin
+            beta = 0.991
+            zeta = 0.3
+            delta = 0.0196
+            lambda = 0.95
+            psi = 0.5
+            gamma = 40.0
+            sigma_bar = 0.021
+            eta = 0.1
+            rho = 0.9
+            nu = 0.3621843141705119
+        end
+        """
+
+        include_string(@__MODULE__, replace(caldara, "NAME" => "Caldara_pre", "OPTIONS" => "precompile = true"))
+        include_string(@__MODULE__, replace(caldara, "NAME" => "Caldara_nopre", "OPTIONS" => ""))
+
+        base = Dict(:beta => 0.991, :zeta => 0.3, :delta => 0.0196, :lambda => 0.95, :psi => 0.5,
+                    :gamma => 40.0, :sigma_bar => 0.021, :eta => 0.1, :rho => 0.9, :nu => 0.3621843141705119)
+
+        for changes in (Dict{Symbol,Float64}(),
+                        Dict(:beta => 0.98), Dict(:beta => 0.995), Dict(:psi => 1.1),
+                        Dict(:zeta => 0.35), Dict(:delta => 0.025), Dict(:beta => 0.98, :psi => 1.5))
+            pars = merge(base, changes)
+            # start every case from the calibration, as in an estimation step
+            get_SS(Caldara_pre, parameters = base, silent = true)
+            SS_pre = get_SS(Caldara_pre, parameters = pars, silent = true)
+            SS_nopre = get_SS(Caldara_nopre, parameters = pars, silent = true)
+
+            @test isapprox(SS_pre, SS_nopre, rtol = 1e-8)
+        end
+
+        @test isapprox(get_solution(Caldara_pre), get_solution(Caldara_nopre), rtol = 1e-6)
+    end
+
     @testset verbose = true "Test equation filtering" begin
         include("test_filter_equations.jl")
     end

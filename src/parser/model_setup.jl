@@ -76,6 +76,28 @@ function simplify(ex::Expr)::SymbolicExpression
     return simplify_symbolic(convert_to_ss_equation(ex))
 end
 
+"""
+    log_form_of_exp_definition(ex)
+
+Rewrite a steady-state equation `exp(x) - rhs` (or `rhs - exp(x)`) as `x - log(rhs)`
+when `x` is a single symbol that does not appear in `rhs`. Used for models defined
+with `precompile = true`, where the steady state is solved numerically: a definition
+such as `exp(s) = V ^ (1 - γ)` with γ = 40 has a root around `s = 47`, which Newton or
+Levenberg-Marquardt steps on `exp(s)` do not reach from the usual starting values.
+"""
+function log_form_of_exp_definition(ex)
+    (ex isa Expr && ex.head == :call && length(ex.args) == 3 && ex.args[1] == :-) || return ex
+
+    for (lhs, rhs) in ((ex.args[2], ex.args[3]), (ex.args[3], ex.args[2]))
+        if lhs isa Expr && lhs.head == :call && length(lhs.args) == 2 && lhs.args[1] == :exp &&
+           lhs.args[2] isa Symbol && !(lhs.args[2] in get_symbols(rhs))
+            return Expr(:call, :-, lhs.args[2], Expr(:call, :log, rhs))
+        end
+    end
+
+    return ex
+end
+
 function convert_to_ss_equation(eq::Expr)::Expr
     postwalk(x -> 
         x isa Expr ? 
