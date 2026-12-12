@@ -203,7 +203,9 @@ function qme_standard_schur_solve(A::AbstractMatrix{Float64},
         return fail
     end
 
-    pencil_λ(μ) = isinf(σ) ? abs(μ) : (μ == 0 ? Inf : abs(σ + 1 / μ))
+    # σ is reassigned in the loop above; a closure capturing it directly would box it
+    σ_final = σ
+    pencil_λ(μ) = isinf(σ_final) ? abs(μ) : (μ == 0 ? Inf : abs(σ_final + 1 / μ))
     select = [pencil_λ(μ) ≥ r for μ in Fs.values]
     count(select) == nPfm || return fail
     has_ur = any(μ -> abs(pencil_λ(μ) - 1) ≤ unit_root_tol, Fs.values)

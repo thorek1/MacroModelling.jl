@@ -21,9 +21,14 @@ function calculate_loglikelihood(::Val{:kalman},
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    lyap_ws = ensure_lyapunov_workspace!(workspaces, T.nVars, :first_order)
 
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx,observables_index))
+
+    # sized to the filtered states: the Lyapunov solve below is on A (observables and states),
+
+    # a workspace sized nVars would be rebuilt on every call
+
+    lyap_ws = ensure_lyapunov_workspace!(workspaces, length(observables_and_states), :first_order)
     observables_sorted = sort(observables_index)
     I_nVars = idx_constants.diag_nVars
 
@@ -86,9 +91,14 @@ function calculate_loglikelihood_with_missing(::Val{:kalman},
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    lyap_ws = ensure_lyapunov_workspace!(workspaces, T.nVars, :first_order)
 
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx, observables_index))
+
+    # sized to the filtered states: the Lyapunov solve below is on A (observables and states),
+
+    # a workspace sized nVars would be rebuilt on every call
+
+    lyap_ws = ensure_lyapunov_workspace!(workspaces, length(observables_and_states), :first_order)
     observables_sorted = sort(observables_index)
     I_nVars = idx_constants.diag_nVars
 

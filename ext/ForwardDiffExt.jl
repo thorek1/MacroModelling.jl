@@ -1280,10 +1280,11 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
                                                 
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    lyap_ws = ensure_lyapunov_workspace!(workspaces, T.nVars, :first_order)
     kalman_ws = workspaces.kalman
 
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx, observables_index))
+    # sized to the filtered states (the Lyapunov solve is on A), so the workspace is not rebuilt per call
+    lyap_ws = ensure_lyapunov_workspace!(workspaces, length(observables_and_states), :first_order)
     observables_sorted = sort(observables_index)
     I_nVars = idx_constants.diag_nVars
 
