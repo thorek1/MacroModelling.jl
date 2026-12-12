@@ -505,58 +505,6 @@ end
             ss_and_aux_equations_error = ss_and_aux_equations_error)
 end
 
-struct PartialSolveResult{T,E}
-    remaining_vars::Vector{T}
-    solved_vars::Vector{T}
-    remaining_eqs::Vector{E}
-    solved_exprs::Vector{E}
-    remaining_var_indices::Vector{Int}
-    solved_var_indices::Vector{Int}
-    remaining_eq_indices::Vector{Int}
-    solved_eq_indices::Vector{Int}
-end
-
-@unstable function partial_solve(eqs_to_solve::Vector{E}, vars_to_solve::Vector{T}, incidence_matrix_subset; avoid_solve::Bool = false)::PartialSolveResult{T,E} where {E, T}
-    for n in length(eqs_to_solve)-1:-1:2
-        for eq_combo in combinations(1:length(eqs_to_solve), n)
-            var_indices_to_select_from = findall([sum(incidence_matrix_subset[:,eq_combo],dims = 2)...] .> 0)
-            var_indices_in_remaining_eqs = findall([sum(incidence_matrix_subset[:,setdiff(1:length(eqs_to_solve),eq_combo)],dims = 2)...] .> 0)
-
-            for var_combo in combinations(var_indices_to_select_from, n)
-                remaining_vars_in_remaining_eqs = setdiff(var_indices_in_remaining_eqs, var_combo)
-                if length(remaining_vars_in_remaining_eqs) == length(eqs_to_solve) - n
-                    if avoid_solve || sum(count_ops, eqs_to_solve[eq_combo]) > 15
-                        soll = nothing
-                    else
-                        soll = solve_symbolically(eqs_to_solve[eq_combo], vars_to_solve[var_combo])
-                    end
-
-                    if !(isnothing(soll) || isempty(soll))
-                        soll_collected = E.(collect(values(soll)))
-                        solved_var_indices = Int[var_combo...]
-                        remaining_var_indices = [i for i in 1:length(eqs_to_solve) if i ∉ solved_var_indices]
-                        solved_eq_indices = Int[eq_combo...]
-                        remaining_eq_indices = [i for i in 1:length(eqs_to_solve) if i ∉ solved_eq_indices]
-
-                        return PartialSolveResult(
-                            vars_to_solve[remaining_var_indices],
-                            vars_to_solve[solved_var_indices],
-                            eqs_to_solve[remaining_eq_indices],
-                            soll_collected,
-                            remaining_var_indices,
-                            solved_var_indices,
-                            remaining_eq_indices,
-                            solved_eq_indices,
-                        )
-                    end
-                end
-            end
-        end
-    end
-
-    return PartialSolveResult(T[], T[], E[], E[], Int[], Int[], Int[], Int[])
-end
-
 """
     eliminate_block_aliases(eqs, vars, eq_indices; excluded_vars, max_solution_ops, max_equation_ops, max_passes)
 
@@ -1830,10 +1778,6 @@ end
 
 # ============================================================================
 # Block solver helpers (moved from MacroModelling.jl — used only in NSSS pipeline)
-
-@unstable function replace_symbolic(equation::SymbolicExpression, variable::Symbol, replacement::SymbolicExpression)::SymbolicExpression
-    return substitute_symbolic(equation, variable, replacement)
-end
 
 function update_init_buf!(init_buf::AbstractVector{T}, lbs, ubs, n_guess, ssv_val, sv_val, guess, use_ssv::Bool) where {T}
     @inbounds for i in 1:n_guess

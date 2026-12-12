@@ -16196,32 +16196,6 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 end
 
 
-function fill_kron_adjoint_matrix_vector!(
-    ∂A::AbstractMatrix{Float64},
-    ∂b::AbstractVector{Float64},
-    ∂X::AbstractMatrix{Float64},
-    A::AbstractMatrix{Float64},
-    b::AbstractVector{Float64},
-)
-    ∂b_mat = zeros(Float64, length(b), 1)
-    fill_kron_adjoint!(∂A, ∂b_mat, ∂X, A, reshape(b, :, 1))
-    @views ℒ.axpy!(1, ∂b_mat[:, 1], ∂b)
-    return nothing
-end
-
-
-function fill_kron_adjoint_matrix_vector_rhs!(
-    ∂A::AbstractMatrix{Float64},
-    ∂b::AbstractVector{Float64},
-    ∂X::AbstractMatrix{Float64},
-    A::AbstractMatrix{Float64},
-    b::AbstractVector{Float64},
-)
-    ∂b_mat = zeros(Float64, length(b), 1)
-    fill_kron_adjoint!(∂b_mat, ∂A, ∂X, reshape(b, :, 1), A)
-    @views ℒ.axpy!(1, ∂b_mat[:, 1], ∂b)
-    return nothing
-end
 
 
 function accumulate_cubic_kron_jacobian_pullback!(

@@ -7,7 +7,6 @@ import ThreadedSparseArrays
 using PrecompileTools
 import SpecialFunctions: erfcinv, erfc
 import SpecialFunctions
-import Accessors
 # import TimerOutputs
 # import TimerOutputs: TimerOutput, @timeit, @timeit_debug
 # import NaNMath
@@ -38,7 +37,6 @@ import FastLapackInterface
 # import Octavian: matmul!
 # import TriangularSolve as TS
 # import ComponentArrays as 𝒞
-import Combinatorics: combinations
 import BlockTriangularForm
 import Subscripts: super, sub
 import Krylov
@@ -48,7 +46,6 @@ import DataStructures: CircularBuffer, OrderedDict
 import MacroTools: unblock, postwalk, prewalk, @capture, flatten, rmlines
 
 # import SpeedMapping: speedmapping
-import Suppressor: @suppress
 import REPL
 import Unicode
 import MatrixEquations # good overview: https://cscproxy.mpi-magdeburg.mpg.de/mpcsc/benner/talks/Benner-Melbourne2019.pdf

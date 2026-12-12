@@ -59,23 +59,6 @@ function ivashchenko_gaussian_sixth(indices::NTuple{6, Int}, covariance)
     return value
 end
 
-function ivashchenko_gaussian_sixth_pullback!(covariance_bar, weight,
-                                              indices::NTuple{6, Int}, covariance)
-    @inbounds for pairing in IVASHCHENKO_SIXTH_PAIRINGS
-        first_pair, second_pair, third_pair = pairing
-        first_value = covariance[indices[first_pair[1]], indices[first_pair[2]]]
-        second_value = covariance[indices[second_pair[1]], indices[second_pair[2]]]
-        third_value = covariance[indices[third_pair[1]], indices[third_pair[2]]]
-        first_weight = weight * second_value * third_value
-        second_weight = weight * first_value * third_value
-        third_weight = weight * first_value * second_value
-        covariance_bar[indices[first_pair[1]], indices[first_pair[2]]] += first_weight
-        covariance_bar[indices[second_pair[1]], indices[second_pair[2]]] += second_weight
-        covariance_bar[indices[third_pair[1]], indices[third_pair[2]]] += third_weight
-    end
-    return covariance_bar
-end
-
 function build_ivashchenko_kalman_system_from_constants(cons, 𝐒,
                                                         observables_index::Vector{Int},
                                                         order::Symbol;
@@ -1292,11 +1275,6 @@ function ivashchenko_measurement_covariance(measurement_error, n_obs, scalar_typ
     else
         return Matrix{scalar_type}(ℒ.I(n_obs)) .* measurement_error
     end
-end
-
-function ivashchenko_subset_measurement_covariance(Hm, idx)
-    isempty(idx) && return Matrix{eltype(Hm)}(undef, 0, 0)
-    return Matrix(Hm[idx, idx])
 end
 
 function ivashchenko_copy_moment_tape(ws)

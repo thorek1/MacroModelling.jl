@@ -297,27 +297,7 @@ function write_ss_check_function!(𝓂::ℳ;
     end
 
 
-    # SS_and_pars = Symbol.(vcat(string.(sort(collect(setdiff(reduce(union,get_symbols.(𝓂.ss_aux_equations)),union(𝓂.constants.post_model_macro.parameters_in_equations,𝓂.constants.post_model_macro.➕_vars))))), 𝓂.calibration_equations_parameters))
-
-    # eqs = vcat(𝓂.ss_equations, 𝓂.calibration_equations)
-
-    # nx = length(𝓂.parameter_values)
-
-    # np = length(SS_and_pars)
-
     nϵˢ = length(ss_equations)
-
-    # nc = length(𝓂.calibration_equations_no_var)
-
-    # Symbolics.@variables 𝔛¹[1:nx] 𝔓¹[1:np]
-
-    # ϵˢ = zeros(Symbolics.Num, nϵˢ)
-
-    # calib_vals = zeros(Symbolics.Num, nc)
-
-    # 𝓂.SS_calib_func(calib_vals, 𝔓)
-
-    # 𝓂.functions.NSSS_check(ϵˢ, 𝔓, 𝔘, calib_vals)
 
     ∂SS_equations_∂parameters = symbolic_sparse_jacobian(ss_equations_sub, 𝔓) # nϵ x nx
 
@@ -985,81 +965,6 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
     # Create jacobian_functions struct with all three functions
     𝓂.functions.jacobian = jacobian_functions(func_exprs, func_∇₁_parameters, func_∇₁_SS_and_pars)
 
-
-
-
-    # if max_perturbation_order >= 1
-    #     SS_and_pars = Symbol.(vcat(string.(sort(collect(setdiff(reduce(union,get_symbols.(𝓂.ss_aux_equations)),union(𝓂.constants.post_model_macro.parameters_in_equations,𝓂.constants.post_model_macro.➕_vars))))), 𝓂.calibration_equations_parameters))
-
-    #     eqs = vcat(𝓂.ss_equations, 𝓂.calibration_equations)
-
-    #     nx = length(𝓂.parameter_values)
-
-    #     np = length(SS_and_pars)
-
-    #     nϵˢ = length(eqs)
-
-    #     nc = length(𝓂.calibration_equations_no_var)
-
-    #     Symbolics.@variables 𝔛¹[1:nx] 𝔓¹[1:np]
-
-    #     ϵˢ = zeros(Symbolics.Num, nϵˢ)
-    
-    #     calib_vals = zeros(Symbolics.Num, nc)
-
-    #     𝓂.SS_calib_func(calib_vals, 𝔛¹)
-    
-    #     𝓂.functions.NSSS_check(ϵˢ, 𝔛¹, 𝔓¹, calib_vals)
-    # println(ϵˢ)
-    #     ∂SS_equations_∂parameters = symbolic_sparse_jacobian(ϵˢ, 𝔛¹) # nϵ x nx
-    
-    #     lennz = nnz(∂SS_equations_∂parameters)
-
-    #     if (lennz / length(∂SS_equations_∂parameters) > density_threshold) || (length(∂SS_equations_∂parameters) < min_length)
-    #         derivatives_mat = convert(Matrix, ∂SS_equations_∂parameters)
-    #         buffer = zeros(Float64, size(∂SS_equations_∂parameters))
-    #     else
-    #         derivatives_mat = ∂SS_equations_∂parameters
-    #         buffer = similar(∂SS_equations_∂parameters, Float64)
-    #         buffer.nzval .= 0
-    #     end
-
-    #     if lennz > nnz_parallel_threshold
-    #         parallel = Symbolics.ShardedForm(1500,4)
-    #     else
-    #         parallel = Symbolics.SerialForm()
-    #     end
-        
-    #     func_exprs = build_symbolic_function(derivatives_mat, [𝔛¹, 𝔓¹])
-
-    #     𝓂.functions.NSSS_∂equations_∂parameters = func_exprs
-
-
-
-    #     ∂SS_equations_∂SS_and_pars = symbolic_sparse_jacobian(ϵˢ, 𝔓¹) # nϵ x nx
-    
-    #     lennz = nnz(∂SS_equations_∂SS_and_pars)
-
-    #     if (lennz / length(∂SS_equations_∂SS_and_pars) > density_threshold) || (length(∂SS_equations_∂SS_and_pars) < min_length)
-    #         derivatives_mat = convert(Matrix, ∂SS_equations_∂SS_and_pars)
-    #         buffer = zeros(Float64, size(∂SS_equations_∂SS_and_pars))
-    #     else
-    #         derivatives_mat = ∂SS_equations_∂SS_and_pars
-    #         buffer = similar(∂SS_equations_∂SS_and_pars, Float64)
-    #         buffer.nzval .= 0
-    #     end
-
-    #     if lennz > nnz_parallel_threshold
-    #         parallel = Symbolics.ShardedForm(1500,4)
-    #     else
-    #         parallel = Symbolics.SerialForm()
-    #     end
-
-    #     func_exprs = build_symbolic_function(derivatives_mat, [𝔛¹, 𝔓¹])
-
-    #     𝓂.functions.NSSS_∂equations_∂SS_and_pars = func_exprs
-    # end
-        
     if max_perturbation_order >= 2
     # second order
         derivatives = take_nth_order_derivatives(dyn_equations, 𝔙, 𝔓, SS_mapping, nps, nxs; max_perturbation_order = 2, output_compressed = true)
