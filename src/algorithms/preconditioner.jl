@@ -203,7 +203,7 @@ to_sparse(B::ThreadedSparseArrays.ThreadedSparseMatrixCSC) = B.A
 to_sparse(B::AbstractMatrix) = sparse(B)
 
 """
-    build_ilu_preconditioner(A, B; τ) → LinearOperator
+    build_ilu_preconditioner(A, B; τ) → matrix_free_operator
 
 Build an ILU(τ) right preconditioner for the vectorised Sylvester operator.
 Deduplicates identical diagonal entries of B so only one factorisation per
@@ -249,7 +249,7 @@ function build_ilu_preconditioner(A::DenseMatrix{T},
         y
     end
 
-    LinearOperators.LinearOperator(T, nm, nm, false, false, precond_ldiv!)
+    matrix_free_operator(T, nm, precond_ldiv!)
 end
 
 

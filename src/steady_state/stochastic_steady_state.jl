@@ -89,9 +89,9 @@ function prepare_stochastic_steady_state_base_terms(parameters::Vector{M},
 
     if M === Float64
         ensure_sss_tmp_lu_buffer!(𝓂.workspaces.second_order, tmp, rhs)
-        tmp_sol = 𝒮.solve!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
+        tmp_linear_solved = solve_linear_cache!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
 
-        if linear_solve_failed(tmp_sol)
+        if !tmp_linear_solved
             if opts.verbose println("SSS not found") end
             return (false,
                 all_SS,
@@ -105,7 +105,7 @@ function prepare_stochastic_steady_state_base_terms(parameters::Vector{M},
                 C)
         end
 
-        SSSstates = collect(tmp_sol.u)
+        SSSstates = collect(𝓂.workspaces.second_order.sss_tmp_lu_buffer.u)
     else
         tmp̄ = ℒ.lu(tmp, check = false)
 
@@ -305,12 +305,12 @@ function solve_stochastic_steady_state_newton(::Val{:second_order},
 
         Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return x, false
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         if i > 3 && isapprox(x̂, x, rtol = tol)
             break
@@ -627,12 +627,12 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
 
         Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return x, false
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         # x += Δx
         ℒ.axpy!(-1, Δx, x)

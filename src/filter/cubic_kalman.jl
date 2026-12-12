@@ -1251,8 +1251,8 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
     Fv = Vector{Tv}(undef, n_obs)
     # Defined for every `Tv` (placeholders when not Float64) so the name is always bound.
     linear_cache = (Tv === Float64 ?
-        𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false) :
-        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
+        lu_cache(F, Fv) :
+        lu_cache(zeros(Float64, 0, 0), zeros(Float64, 0)))::dense_lu_cache
     rhs_t = Matrix{Float64}(undef, Tv === Float64 ? n_obs : 0, Tv === Float64 ? nz : 0)
 
     ll = zero(Tv)
@@ -1291,10 +1291,9 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
             copyto!(Fv, v)
             linear_cache.A = F
             linear_cache.b = Fv
-            solution = 𝒮.solve!(linear_cache)
-            successful = linear_solve_succeeded(solution)
+            successful = solve_linear_cache!(linear_cache)
             successful || return on_failure_loglikelihood
-            logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
+            logabsdetF, signF = ℒ.logabsdet(linear_cache.factors)
             signF > 0 && isfinite(logabsdetF) || return on_failure_loglikelihood
             if t > presample_periods
                 ll -= 0.5 * (ℒ.dot(v, linear_cache.u) + logabsdetF + n_obs * log2pi)
@@ -1540,7 +1539,7 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
     Fi = zeros(n_obs, n_obs); K = zeros(nz, n_obs)
     Fseed = zeros(n_obs, n_obs)
     Fv = zeros(n_obs)
-    linear_cache = 𝒮.init(𝒮.LinearProblem(Fseed, Fv), 𝒮.FastLUFactorization(), verbose = false)::𝒮.LinearCache
+    linear_cache = lu_cache(Fseed, Fv)
     rhs_t = Matrix{Float64}(undef, n_obs, nz)
 
     for t in 1:nT
@@ -1573,10 +1572,9 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
         copyto!(Fv, v)
         linear_cache.A = F
         linear_cache.b = Fv
-        solution = 𝒮.solve!(linear_cache)
-        successful = linear_solve_succeeded(solution)
+        successful = solve_linear_cache!(linear_cache)
         successful || return on_failure_loglikelihood, nothing
-        logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
+        logabsdetF, signF = ℒ.logabsdet(linear_cache.factors)
         signF > 0 && isfinite(logabsdetF) || return on_failure_loglikelihood, nothing
         fill!(Fi, 0.0)
         @inbounds for i in 1:n_obs

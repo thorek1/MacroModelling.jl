@@ -182,12 +182,12 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
         Δx = (A * x + B̂ * kron_x_aug_buf / 2 - x)
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return x, false
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         if i > 5 && isapprox(A * x + B̂ * kron_x_aug_buf / 2, x, rtol = tol)
             break
@@ -271,12 +271,12 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
         Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return (x, false), _ -> (NoTangent(), NoTangent(), zero(𝐒₁), zero(𝐒₂), zero(𝐒₃), NoTangent(), NoTangent(), NoTangent())
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
@@ -532,10 +532,7 @@ function rrule(::typeof(get_NSSS_and_parameters),
         end
 
         if size(qme_ws.nsss_sparse_lu_buffer.A, 1) != rhs_n_rows || size(qme_ws.nsss_sparse_lu_buffer.A, 2) != rhs_n_rows
-            sparse_prob = 𝒮.LinearProblem(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
-            qme_ws.nsss_sparse_lu_buffer = 𝒮.init(sparse_prob,
-                                                  𝒮.LUFactorization(),
-                                                  verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+            qme_ws.nsss_sparse_lu_buffer = lu_cache(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
         else
             qme_ws.nsss_sparse_lu_buffer.A = ∂SS_equations_∂SS_and_pars
         end
@@ -543,9 +540,9 @@ function rrule(::typeof(get_NSSS_and_parameters),
         for j in 1:rhs_n_cols
             @views copyto!(qme_ws.nsss_sparse_rhs, ∂SS_equations_∂parameters[:, j])
             qme_ws.nsss_sparse_lu_buffer.b = qme_ws.nsss_sparse_rhs
-            sparse_sol = 𝒮.solve!(qme_ws.nsss_sparse_lu_buffer)
+            sparse_sol = solve_linear_cache!(qme_ws.nsss_sparse_lu_buffer)
 
-            if linear_solve_failed(sparse_sol)
+            if !sparse_sol
                 return (SS_and_pars, (10.0, iters)), x -> (NoTangent(), NoTangent(), NoTangent(), NoTangent())
             end
 
@@ -814,9 +811,9 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
     tmp_for_pullback = copy(tmp)
 
     ensure_sss_tmp_lu_buffer!(𝓂.workspaces.second_order, tmp, rhs)
-    tmp_sol = 𝒮.solve!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
+    tmp_linear_solved = solve_linear_cache!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
 
-    if linear_solve_failed(tmp_sol)
+    if !tmp_linear_solved
         common = (false,
                   all_SS,
                   SS_and_pars,
@@ -833,7 +830,7 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
         return common, pullback
     end
 
-    SSSstates = collect(tmp_sol.u)
+    SSSstates = collect(𝓂.workspaces.second_order.sss_tmp_lu_buffer.u)
     tmp_pb_lu_ws, tmp_pb_lu_dims = ensure_sss_pullback_fast_lu_workspace!(𝓂.workspaces.second_order, tmp_for_pullback)
     tmp_pb_lu_ws, tmp_pb_lu_dims, solved_tmp_pb_lu, tmp_pb_lu = factorize_lu!(Val(:FastLapack), tmp_for_pullback, tmp_pb_lu_ws, tmp_pb_lu_dims)
     𝓂.workspaces.second_order.fast_lu_ws_sss_pullback = tmp_pb_lu_ws

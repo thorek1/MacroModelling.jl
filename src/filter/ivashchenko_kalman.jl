@@ -1380,9 +1380,8 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
     gain = zeros(scalar_type, n_state, n_obs)
     # Defined for every `scalar_type` (placeholder when not Float64) so the name is always bound.
     linear_cache = (scalar_type === Float64 ?
-        𝒮.init(𝒮.LinearProblem(innovation_covariance, innovation_solve),
-               𝒮.FastLUFactorization(), verbose = false) :
-        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
+        lu_cache(innovation_covariance, innovation_solve) :
+        lu_cache(zeros(Float64, 0, 0), zeros(Float64, 0)))::dense_lu_cache
     ll = zero(scalar_type)
     log2pi = log(2π)
     @inbounds for t in 1:nT
@@ -1472,11 +1471,10 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
             copyto!(innovation_solve, innovation)
             linear_cache.A = innovation_covariance
             linear_cache.b = innovation_solve
-            solution = 𝒮.solve!(linear_cache)
-            successful = linear_solve_succeeded(solution)
+            successful = solve_linear_cache!(linear_cache)
             successful || return record ? (convert(scalar_type, on_failure_loglikelihood), nothing) :
                                           convert(scalar_type, on_failure_loglikelihood)
-            logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
+            logabsdetF, signF = ℒ.logabsdet(linear_cache.factors)
         else
             # LU on a SubArray takes a considerably more allocating generic path;
             # retain it for partial observations and non-Float64 element types.

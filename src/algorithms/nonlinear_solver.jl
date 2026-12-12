@@ -182,10 +182,10 @@ function levenberg_marquardt(
         # sol_cache.A = X
         sol_cache.A = ∇̂
         sol_cache.b = guess_update
-        sol = 𝒮.solve!(sol_cache)
+        linear_solved = solve_linear_cache!(sol_cache)
         copy!(guess_update, sol_cache.u)
 
-        if !(linear_solve_succeeded(sol) || isfinite(sum(guess_update)))
+        if !(linear_solved || isfinite(sum(guess_update)))
             largest_relative_step = 1.0
             largest_residual = 1.0
             break
@@ -501,8 +501,8 @@ function newton(
             sol_cache.A = ∇
             # sol_cache.A = sol_cache.alg isa 𝒮.FastLUFactorization ? copy(∇) : ∇
             sol_cache.b = new_residuals
-            sol = 𝒮.solve!(sol_cache)
-            if linear_solve_failed(sol)
+            linear_solved = solve_linear_cache!(sol_cache)
+            if !linear_solved
                 rel_xtol_reached = typemax(T)
                 new_residuals_norm = typemax(T)
                 break
@@ -556,15 +556,15 @@ function newton(
         # sol_cache.A = ∇
 
         # sol_cache.b = new_residuals
-        # 𝒮.solve!(sol_cache)
+        # solve_linear_cache!(sol_cache)
         # copy!(guess_update, sol_cache.u)
 
         # copy!(sol_cache.A, ∇)
         sol_cache.A = ∇
         # sol_cache.A = sol_cache.alg isa 𝒮.FastLUFactorization ? copy(∇) : ∇
         sol_cache.b = new_residuals
-        sol = 𝒮.solve!(sol_cache)
-        if linear_solve_failed(sol)
+        linear_solved = solve_linear_cache!(sol_cache)
+        if !linear_solved
             rel_xtol_reached = typemax(T)
             new_residuals_norm = typemax(T)
             break

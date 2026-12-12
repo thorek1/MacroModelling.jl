@@ -31,7 +31,6 @@ import NLopt
 import SparseArrays
 import SparseArrays: SparseMatrixCSC, SparseVector, AbstractSparseArray, AbstractSparseMatrix, sparse!, spzeros, nnz, issparse, nonzeros #, sparse, droptol!, sparsevec, spdiagm, findnz#, sparse!
 import LinearAlgebra as ℒ
-import LinearSolve as 𝒮
 import FastLapackInterface
 # import LinearAlgebra: mul!
 # import Octavian: matmul!
@@ -41,7 +40,6 @@ import BlockTriangularForm
 import Subscripts: super, sub
 import Krylov
 import Krylov: GmresWorkspace, DqgmresWorkspace, BicgstabWorkspace
-import LinearOperators
 import DataStructures: CircularBuffer, OrderedDict
 import MacroTools: unblock, postwalk, prewalk, @capture, flatten, rmlines
 
@@ -130,6 +128,7 @@ include("./symbolic/expressions.jl")
 include("./symbolic/derivatives.jl")
 include("./symbolic/solve.jl")
 include("./symbolic/codegen.jl")
+include("./algorithms/linear_solve_cache.jl")
 include("structures.jl")
 include("./steady_state/solver_parameters.jl")
 include("options_and_caches.jl")

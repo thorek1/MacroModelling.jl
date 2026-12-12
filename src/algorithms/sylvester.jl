@@ -1344,7 +1344,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     end
 
     # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, sylvester!)
+    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
     
     # unclear if this helps in most cases
     # # ==== Preconditioner Setup ====
@@ -1499,7 +1499,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     end
 
     # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, sylvester!)
+    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
     
     # unclear if this helps in most cases
     # # ==== Preconditioner Setup ====
@@ -1654,7 +1654,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     end
 
     # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, sylvester!)
+    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
     
     # unclear if this helps in most cases
     # # ==== Preconditioner Setup ====

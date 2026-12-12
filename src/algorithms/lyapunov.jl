@@ -564,7 +564,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_bicgstab!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_bicgstab!)
 
         vech!(b_vech, C)
 
@@ -595,7 +595,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_bicgstab!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_bicgstab!)
 
         copyto!(b, vec(C))
         Krylov.bicgstab!(workspace.bicgstab, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)
@@ -638,7 +638,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_gmres!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_gmres!)
 
         vech!(b_vech, C)
 
@@ -669,7 +669,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_gmres!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_gmres!)
 
         copyto!(b, vec(C))
         Krylov.gmres!(workspace.gmres, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)
@@ -712,7 +712,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_dqgmres!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_dqgmres!)
 
         vech!(b_vech, C)
 
@@ -743,7 +743,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_dqgmres!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_dqgmres!)
 
         copyto!(b, vec(C))
         Krylov.dqgmres!(workspace.dqgmres, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)

@@ -442,8 +442,8 @@ mutable struct nonlinear_solver_workspace{T <: Real}
     # Function and Jacobian evaluation buffers
     func_buffer::Vector{T}
     jac_buffer::AbstractMatrix{T}
-    chol_buffer::𝒮.LinearCache
-    lu_buffer::𝒮.LinearCache
+    chol_buffer::Union{dense_cholesky_cache, sparse_cholesky_cache}
+    lu_buffer::Union{dense_lu_cache, sparse_lu_cache}
     
     # Guess vectors
     current_guess::Vector{T}
@@ -581,7 +581,7 @@ mutable struct first_order_workspace{T <: Real, R <: Real}
     # Dedicated FastLapackInterface LU workspace for NSSS implicit derivatives
     fast_lu_ws_nsss::FastLapackInterface.LUWs
     fast_lu_dims_nsss::NTuple{2, Int}
-    nsss_sparse_lu_buffer::𝒮.LinearCache
+    nsss_sparse_lu_buffer::sparse_lu_cache
     nsss_sparse_rhs::Vector{T}
     nsss_jvp_rhs::Matrix{T}
 end
@@ -1314,14 +1314,14 @@ mutable struct higher_order_workspace{F <: Real, G <: AbstractFloat, H <: Real}
     ∂∇₁₊𝐒₁➕∇₁₀_3rd::Matrix{F}
     ∇₂t_∂out2_3rd::Matrix{F}
     mul_tmp_3rd::Matrix{F}
-    # LinearSolve cache (FastLUFactorization backend) for SSS Newton iter ∂x \ Δx
+    # Dense LU cache (FastLapackInterface getrf!) for SSS Newton iter ∂x \ Δx
     # Used by primal, rrule forward loop, and ForwardDiffExt (which strips Duals to Float64 first).
     # Safe to share across calls because the cache is only mutated during forward Newton iteration;
     # rrule pullback does not access this buffer (it builds a fresh LU on a different matrix).
-    dx_lu_buffer::𝒮.LinearCache
-    # LinearSolve cache (FastLUFactorization backend) for the SSS common-block solve
+    dx_lu_buffer::dense_lu_cache
+    # Dense LU cache (FastLapackInterface getrf!) for the SSS common-block solve
     # tmp = (I_nPast - 𝐒₁[past, 1:nPast]); collect(tmp \ vec). Shared by primal and rrule.
-    sss_tmp_lu_buffer::𝒮.LinearCache
+    sss_tmp_lu_buffer::dense_lu_cache
     # Dedicated FastLapackInterface LU workspace for the SSS pullback transpose solve
     fast_lu_ws_sss_pullback::FastLapackInterface.LUWs
     fast_lu_dims_sss_pullback::NTuple{2, Int}

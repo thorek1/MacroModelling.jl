@@ -509,8 +509,8 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
     # below reuses its FastLapack workspace for the matrix gain solve.
     # Defined for every `Tv` (placeholders when not Float64) so the name is always bound.
     linear_cache = (Tv === Float64 ?
-        𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false) :
-        𝒮.init(𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0)), 𝒮.FastLUFactorization(), verbose = false))::𝒮.LinearCache
+        lu_cache(F, Fv) :
+        lu_cache(zeros(Float64, 0, 0), zeros(Float64, 0)))::dense_lu_cache
     rhs_t = Matrix{Float64}(undef, Tv === Float64 ? n_obs : 0, Tv === Float64 ? nz : 0)
 
     ll = zero(Tv); log2pi = log(2π)
@@ -551,10 +551,9 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
             copyto!(Fv, v)
             linear_cache.A = F
             linear_cache.b = Fv
-            solution = 𝒮.solve!(linear_cache)
-            successful = linear_solve_succeeded(solution)
+            successful = solve_linear_cache!(linear_cache)
             successful || return Tv(on_failure_loglikelihood)
-            logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
+            logabsdetF, signF = ℒ.logabsdet(linear_cache.factors)
             signF > 0 && isfinite(logabsdetF) || return Tv(on_failure_loglikelihood)
 
             if t > presample_periods
@@ -613,7 +612,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     past_positions = [findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
     CP = zeros(n_obs, nz); F = zeros(n_obs, n_obs); Fv = zeros(n_obs)
     identity_obs = Matrix{Float64}(ℒ.I(n_obs))
-    linear_cache = 𝒮.init(𝒮.LinearProblem(F, Fv), 𝒮.FastLUFactorization(), verbose = false)::𝒮.LinearCache
+    linear_cache = lu_cache(F, Fv)
     rhs_t = Matrix{Float64}(undef, n_obs, nz)
     ll = 0.0; log2pi = log(2π); failed = false
     for t in 1:nT
@@ -642,10 +641,9 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         copyto!(Fv, vs[t])
         linear_cache.A = F
         linear_cache.b = Fv
-        solution = 𝒮.solve!(linear_cache)
-        successful = linear_solve_succeeded(solution)
+        successful = solve_linear_cache!(linear_cache)
         successful || (failed = true; break)
-        logabsdetF, signF = ℒ.logabsdet(linear_cache.cacheval.factors)
+        logabsdetF, signF = ℒ.logabsdet(linear_cache.factors)
         (signF > 0 && isfinite(logabsdetF)) || (failed = true; break)
         copyto!(Fis[t], identity_obs)
         solve_linear_cache_lu_left!(linear_cache, Fis[t])

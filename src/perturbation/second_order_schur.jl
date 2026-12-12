@@ -318,7 +318,7 @@ function stein_krylov(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float64}
         out .-= vec(M * kron_power_right(Y, H, k))
         return out
     end
-    op = LinearOperators.LinearOperator(Float64, N, N, false, false, stein_operator!)
+    op = matrix_free_operator(Float64, N, stein_operator!)
     b = vec(copy(R))
     rtol = min(tol / 100, 1e-12)
     itmax = min(5000, max(500, round(Int, sqrt(N * 10))))

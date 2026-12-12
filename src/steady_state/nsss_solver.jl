@@ -421,12 +421,9 @@ end
     chol_buff = buffer * buffer'
     chol_buff += ℒ.I
 
-    prob = 𝒮.LinearProblem(chol_buff, ϵ)
-    chol_buffer = 𝒮.init(prob, 𝒮.CholeskyFactorization(), verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    chol_buffer = cholesky_cache(chol_buff, ϵ)
 
-    lu_factorization = issparse(buffer) ? 𝒮.LUFactorization() : 𝒮.FastLUFactorization()
-    prob = 𝒮.LinearProblem(buffer, ϵ)
-    lu_buffer = 𝒮.init(prob, lu_factorization, verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    lu_buffer = lu_cache(buffer, ϵ)
 
 
     func_exprs = build_symbolic_function(derivatives_mat, [𝔊, 𝔓])
@@ -457,12 +454,9 @@ end
     ext_chol_buff = ext_buffer * ext_buffer'
     ext_chol_buff += ℒ.I
 
-    prob = 𝒮.LinearProblem(ext_chol_buff, ϵᵉ)
-    ext_chol_buffer = 𝒮.init(prob, 𝒮.CholeskyFactorization(), verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    ext_chol_buffer = cholesky_cache(ext_chol_buff, ϵᵉ)
 
-    ext_lu_factorization = issparse(ext_buffer) ? 𝒮.LUFactorization() : 𝒮.FastLUFactorization()
-    prob = 𝒮.LinearProblem(ext_buffer, ϵᵉ)
-    ext_lu_buffer = 𝒮.init(prob, ext_lu_factorization, verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    ext_lu_buffer = lu_cache(ext_buffer, ϵᵉ)
 
 
     ext_func_exprs = build_symbolic_function(derivatives_mat_ext, [𝔊, 𝔓])
@@ -1999,9 +1993,9 @@ function block_solver(parameters_and_solved_vars::Vector{T},
             sol_cache.A = ∇
             # copy!(sol_cache.A, ∇)
             sol_cache.b = res
-            sol = 𝒮.solve!(sol_cache)
+            linear_solved = solve_linear_cache!(sol_cache)
 
-            if linear_solve_succeeded(sol)
+            if linear_solved
                 guess_update = sol_cache.u
                 if has_nonfinite(guess_update)
                     rel_sol_minimum = one(T)
