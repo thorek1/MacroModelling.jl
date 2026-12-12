@@ -736,6 +736,11 @@ function second_order_hessian_forcing(∇₂::SparseMatrixCSC{Float64}, M::Abstr
     us = Int[]
     vs = Int[]
     Cr = zeros(q, q)
+    # Row-local Hessian blocks reuse buffers that grow to the largest support
+    # seen; `buffer_matrix` gives contiguous (BLAS-ready) matrices on them.
+    Hbuf = Float64[]
+    Msbuf = Float64[]
+    Tbuf = Float64[]
     @inbounds for r in 1:n
         rng = ∇₂t.colptr[r]:∇₂t.colptr[r + 1] - 1
         isempty(rng) && continue
@@ -753,7 +758,8 @@ function second_order_hessian_forcing(∇₂::SparseMatrixCSC{Float64}, M::Abstr
             end
         end
         s = length(supp)
-        Hr = zeros(s, s)
+        Hr = buffer_matrix(Hbuf, s, s)
+        fill!(Hr, 0.0)
         for (t_, idx) in enumerate(rng)
             a = slot[us[t_]]
             b = slot[vs[t_]]
@@ -761,8 +767,12 @@ function second_order_hessian_forcing(∇₂::SparseMatrixCSC{Float64}, M::Abstr
             Hr[a, b] = v
             Hr[b, a] = v
         end
-        Ms = Md[supp, :]
-        T = Hr * Ms
+        Ms = buffer_matrix(Msbuf, s, q)
+        for c in 1:q, a in 1:s
+            Ms[a, c] = Md[supp[a], c]
+        end
+        T = buffer_matrix(Tbuf, s, q)
+        ℒ.mul!(T, Hr, Ms)
         ℒ.mul!(Cr, transpose(Ms), T)
         col = view(outT, :, r)
         for i in 1:q

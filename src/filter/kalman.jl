@@ -1,6 +1,15 @@
 @stable default_mode = "disable" begin
 
 
+# Number of row swaps recorded in the first `m` LU pivots (sign of the determinant).
+function count_pivot_swaps(ipiv::AbstractVector{<:Integer}, m::Int)
+    c = 0
+    @inbounds for i in 1:m
+        c += ipiv[i] != i
+    end
+    return c
+end
+
 function calculate_loglikelihood(::Val{:kalman},
                                 ::Val,
                                 observables_index::Vector{Int}, 
@@ -424,7 +433,7 @@ function run_kalman_iterations_missing(A::Matrix{S},
         end
 
         logabsdetF = zero(S)
-        signF = isodd(count(i -> luF.ipiv[i] != i, 1:m)) ? -one(S) : one(S)
+        signF = isodd(count_pivot_swaps(luF.ipiv, m)) ? -one(S) : one(S)
         @inbounds for i in 1:m
             di = Fv[i, i]
             if di == 0

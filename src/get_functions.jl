@@ -49,6 +49,7 @@ function build_obs_index(data::AbstractMatrix{<:Real})
     n, T = size(data)
     obs = Vector{Vector{Int}}(undef, T)
     has_missing = false
+    all_obs = collect(1:n)  # shared by fully observed periods (callers only read the indices)
     @inbounds for t in 1:T
         m = 0
         for i in 1:n
@@ -59,7 +60,7 @@ function build_obs_index(data::AbstractMatrix{<:Real})
             end
         end
         if m == n
-            obs[t] = collect(1:n)
+            obs[t] = all_obs
         else
             v = Vector{Int}(undef, m)
             k = 0
@@ -96,6 +97,17 @@ function informative_period_range(data::AbstractMatrix{<:Real})
 end
 
 informative_period_range(data::KeyedArray) = informative_period_range(collect(data))
+
+# Replace the leading entries of the solver state with the user-supplied
+# `initial_state`, converted to `R` (a helper instead of a comprehension so the
+# caller's `state` is not captured, which would box it).
+function merge_initial_state(state::AbstractVector, initial_state::AbstractVector, ::Type{R}) where R
+    merged = Vector{Vector{R}}(undef, length(state))
+    for i in eachindex(state)
+        merged[i] = convert(Vector{R}, i <= length(initial_state) ? initial_state[i] : state[i])
+    end
+    return merged
+end
 
 function adjust_initial_state(initial_state,
                               algorithm::Symbol,
@@ -3731,7 +3743,7 @@ And data, 4×4 Matrix{Float64}:
                     axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
                 end
     
-                standard_dev = sqrt.(convert(Vector{Real},max.(ℒ.diag(covar_dcmp),eps(Float64))))
+                standard_dev = sqrt.(max.(ℒ.diag(covar_dcmp),eps(Float64)))
                 # Analytical: d(sqrt(v))/d(params) = dv/d(params) / (2*sqrt(v))
                 dst_dev = dvariance_full[:, param_idx] ./ (2 .* standard_dev)
 
@@ -3747,7 +3759,7 @@ And data, 4×4 Matrix{Float64}:
                 axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
             end
 
-            standard_dev = sqrt.(convert(Vector{Real},max.(ℒ.diag(covar_dcmp),eps(Float64))))
+            standard_dev = sqrt.(max.(ℒ.diag(covar_dcmp),eps(Float64)))
             # Analytical: d(sqrt(v))/d(params) = dv/d(params) / (2*sqrt(v))
             dst_dev = dvariance_full[:, param_idx] ./ (2 .* standard_dev)
 
@@ -3909,7 +3921,7 @@ And data, 4×4 Matrix{Float64}:
                 @warn "Could not find covariance matrix."
             end
 
-            st_dev = KeyedArray(sqrt.(convert(Vector{Real},max.(ℒ.diag(covar_dcmp),eps(Float64))))[var_idx];  Variables = axis1)
+            st_dev = KeyedArray(sqrt.(max.(ℒ.diag(covar_dcmp),eps(Float64)))[var_idx];  Variables = axis1)
         end
 
         if covariance
@@ -4865,7 +4877,7 @@ function get_loglikelihood(𝓂::ℳ,
     elseif !isempty(initial_state)
         if state isa AbstractVector{<:AbstractVector{<:Real}}
             R_state = promote_type(eltype(eltype(state)), eltype(initial_state[1]))
-            state = [convert(Vector{R_state}, i <= length(initial_state) ? initial_state[i] : state[i]) for i in eachindex(state)]
+            state = merge_initial_state(state, initial_state, R_state)
         else
             R_state = promote_type(eltype(state), eltype(initial_state[1]))
             state = convert(Vector{R_state}, initial_state[1])
@@ -5271,7 +5283,7 @@ function get_loglikelihood(𝓂::ℳ,
     elseif !isempty(initial_state)
         if state isa AbstractVector{<:AbstractVector{<:Real}}
             R_state = promote_type(eltype(eltype(state)), eltype(initial_state[1]))
-            state = [convert(Vector{R_state}, i <= length(initial_state) ? initial_state[i] : state[i]) for i in eachindex(state)]
+            state = merge_initial_state(state, initial_state, R_state)
         else
             R_state = promote_type(eltype(state), eltype(initial_state[1]))
             state = convert(Vector{R_state}, initial_state[1])

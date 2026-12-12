@@ -490,7 +490,7 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
             if size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached) && !(cached isa AbstractSparseMatrix)
                 copyto!(𝐀, cached)
             else
-                𝐀 = Matrix{eltype(𝐀)}(cached)
+                𝐀 = Matrix{T}(cached)::Matrix{T}
                 workspace.𝐀 = 𝐀
                 𝐀² = workspace.𝐀²
             end

@@ -1220,7 +1220,6 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     𝐒₃̂ = sparse(𝐒₃)::SparseMatrixCSC{Float64, Int}
 
     so = 𝓂.constants.second_order
-    nPast = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
     A = 𝐒₁[:,1:nPast]
     n_state_pair = (nPast + 1) * (nPast + 2) ÷ 2
     n_state_triple = (nPast + 1) * (nPast + 2) * (nPast + 3) ÷ 6
@@ -1933,7 +1932,7 @@ function get_loglikelihood_rrule(𝓂::ℳ,
     elseif !isempty(initial_state)
         if state isa AbstractVector{<:AbstractVector{<:Real}}
             R_state = promote_type(eltype(eltype(state)), eltype(initial_state[1]))
-            state_overridden = [convert(Vector{R_state}, i <= length(initial_state) ? initial_state[i] : state[i]) for i in eachindex(state)]
+            state_overridden = merge_initial_state(state, initial_state, R_state)
         else
             R_state = promote_type(eltype(state), eltype(initial_state[1]))
             state_overridden = convert(Vector{R_state}, initial_state[1])
@@ -1998,7 +1997,11 @@ function get_loglikelihood_rrule(𝓂::ℳ,
     llh, llh_pb = llh_rrule
 
     # ── pullback ──
-    pullback = function (∂llh_bar)
+    # `let` rebinds the arrays the pullback captures that are assigned more
+    # than once above, so they are not boxed. `ss_pb` (a closure) stays a
+    # boxed reference: captured concretely it is copied into every pullback.
+    pullback = let SS_and_pars = SS_and_pars, state = state
+    function (∂llh_bar)
         ∂llh = unthunk(∂llh_bar)
 
         # backprop through calculate_loglikelihood
@@ -2078,6 +2081,7 @@ function get_loglikelihood_rrule(𝓂::ℳ,
         ∂parameter_values = ss_grads[3]
 
         return NoTangent(), NoTangent(), NoTangent(), ∂parameter_values, initial_state_pullback_tangent(initial_state, ∂initial_state)
+    end
     end
 
     if !isfinite(llh)
@@ -5965,7 +5969,9 @@ function rrule(::typeof(calculate_first_order_solution),
 
     ∇ₑ = @view ∇₁[:,idx_constants.nabla_e_start:end]
 
-    function first_order_solution_pullback(∂𝐒) 
+    # `let` keeps the twice-assigned `∇₊` from being boxed in the pullback.
+    first_order_solution_pullback = let ∇₊ = ∇₊
+    function first_order_solution_pullback_inner(∂𝐒) 
         # Guard: if the cotangent for the solution matrix is NoTangent
         # (e.g. because a downstream filter failure returned all-NoTangent),
         # return zero gradients immediately.
@@ -6017,13 +6023,13 @@ function rrule(::typeof(calculate_first_order_solution),
         ℒ.mul!(tmp1, Wp, expand_past)
         ℒ.lmul!(-1, tmp1)
 
-        ss, solved = solve_sylvester_equation(tmp2, 𝐒̂ᵗ', tmp1, sylv_ws,
+        ss, solved_ss = solve_sylvester_equation(tmp2, 𝐒̂ᵗ', tmp1, sylv_ws,
                                                 sylvester_algorithm = opts.sylvester_algorithm²,
                                                 preconditioner = opts.sylvester_preconditioner,
                                                 tol = opts.tol.first_order.ad.sylvester,
                                                 verbose = opts.verbose)
 
-        if !solved
+        if !solved_ss
             return NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()
         end
 
@@ -6038,6 +6044,7 @@ function rrule(::typeof(calculate_first_order_solution),
         @views ∂∇₁[:,idx_constants.nabla_minus_cols] .+= ss[:,T.past_not_future_and_mixed_idx]
 
         return NoTangent(), ∂∇₁, NoTangent(), NoTangent(), NoTangent(), NoTangent()
+    end
     end
 
     n_rows = size(𝐒ᵗ, 1)
@@ -6281,7 +6288,10 @@ function rrule(::typeof(calculate_second_order_solution),
         ℂ.∂⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋ = zeros(S, size(⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋))
     end
 
-    function second_order_solution_pullback(∂𝐒₂_solved) 
+    # `let` rebinds the captured variables that are assigned more than once
+    # above, so the pullback does not box them.
+    second_order_solution_pullback = let pow_iters_captured_2nd = pow_iters_captured_2nd, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, Z_schur = Z_schur, schur_used_2nd = schur_used_2nd, s_schur = s_schur, Ā_schur = Ā_schur, spinv = spinv
+    function second_order_solution_pullback_inner(∂𝐒₂_solved) 
         # @timeit_debug timer "Second order solution - pullback" begin
             
         # @timeit_debug timer "Preallocate" begin
@@ -6311,13 +6321,13 @@ function rrule(::typeof(calculate_second_order_solution),
             return (NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent())
         end
         
-        solved = false
+        solved_ad = false
         if schur_used_2nd
-            ∂C, solved = second_order_schur_adjoint(Ā_schur, s_schur, Matrix{Float64}(∂𝐒₂), i₊, n₋, nₑ,
+            ∂C, solved_ad = second_order_schur_adjoint(Ā_schur, s_schur, Matrix{Float64}(∂𝐒₂), i₊, n₋, nₑ,
                                                     tol = opts.tol.second_order.ad.sylvester.acceptance_tol,
                                                     stein_algorithm = opts.sylvester_algorithm²)
         end
-        if !solved && !schur_used_2nd   # B was not formed on the Schur path
+        if !solved_ad && !schur_used_2nd   # B was not formed on the Schur path
             ws = ℂ.sylvester_workspace
             cache_valid = cache_eligible_2nd &&
                           pow_iters_captured_2nd >= 1 &&
@@ -6327,7 +6337,7 @@ function rrule(::typeof(calculate_second_order_solution),
                 ws.pow_iters = pow_iters_captured_2nd
                 ws.pow_capture = false
             end
-            ∂C, solved = solve_sylvester_equation(float64_matrix_if(S, At), Bt, ∂𝐒₂, ws,
+            ∂C, solved_ad = solve_sylvester_equation(float64_matrix_if(S, At), Bt, ∂𝐒₂, ws,
                                                   sylvester_algorithm = sylv_alg_2nd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.second_order.ad.sylvester,
@@ -6336,7 +6346,7 @@ function rrule(::typeof(calculate_second_order_solution),
             ws.pow_iters = 0
         end
 
-        if !solved
+        if !solved_ad
             return (NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent())
         end
         
@@ -6458,6 +6468,7 @@ function rrule(::typeof(calculate_second_order_solution),
         # end # timeit_debug
 
         return NoTangent(), ∂∇₁, ∂∇₂, ∂𝑺₁, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()
+    end
     end
     
 
@@ -8528,7 +8539,10 @@ function rrule(::typeof(calculate_third_order_solution),
     # =========================================================================
     #   PULLBACK
     # =========================================================================
-    function third_order_solution_pullback(∂𝐒₃_solved)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    third_order_solution_pullback = let pow_iters_captured_3rd = pow_iters_captured_3rd, Z_schur3 = Z_schur3, schur_used_3rd = schur_used_3rd, s_schur3 = s_schur3, Ā_schur3 = Ā_schur3, 𝐗₃ = 𝐗₃, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, ∇₁₊ = ∇₁₊, 𝐒₂₊╱𝟎 = 𝐒₂₊╱𝟎, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, spinv = spinv, 𝐒₁₊╱𝟎 = 𝐒₁₊╱𝟎
+    function third_order_solution_pullback_inner(∂𝐒₃_solved)
         ∂𝐒₃ = choose_matrix_format(unthunk(∂𝐒₃_solved[1]))
 
         if ℒ.norm(∂𝐒₃) < opts.tol.third_order.ad.sylvester.acceptance_tol
@@ -8839,6 +8853,7 @@ function rrule(::typeof(calculate_third_order_solution),
         ∂𝐒₂ = ∂𝐒₂ * 𝐔₂t
 
         return (NoTangent(), ∂∇₁, ∂∇₂, ∂∇₃, ∂𝑺₁, ∂𝐒₂, NoTangent(), NoTangent(), NoTangent())
+    end
     end
 
     return (𝐒₃_stable, solved), third_order_solution_pullback
@@ -9367,7 +9382,10 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     ∂v = zeros(n_cols)
     ∂state₀_full = zeros(size(state_initial))
 
-    function inversion_pullback_missing(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    inversion_pullback_missing = let ∂state_t⁻ = ∂state_t⁻, state_seq = state_seq, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_x = warmup_x, warmup_y = warmup_y, warmup_jac = warmup_jac, warmup_idx0 = warmup_idx0
+    function inversion_pullback_missing_inner(∂llh)
         fill!(∂𝐒, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂state_t⁻, 0)
@@ -9530,6 +9548,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         end
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations, NoTangent(), [∂state₀_full], NoTangent()
+    end
     end
 
     return llh, inversion_pullback_missing
@@ -9872,7 +9891,10 @@ function rrule(::typeof(calculate_loglikelihood),
     # pattern.  Replaces an earlier O(Tt²) explicit-unrolling implementation
     # that built powers of M² = 𝐒past' - 𝐒obs' * invjac' * 𝐒past_v' and
     # accumulated ∂𝐒t⁻ in a nested t/tt loop.  See PR #295 review for context.
-    function inversion_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    inversion_pullback = let state = state, G_fat = G_fat, n_pnf = n_pnf, warmup_x = warmup_x, warmup_y = warmup_y, warmup_jac = warmup_jac
+    function inversion_pullback_inner(∂llh)
         # @timeit_debug timer "Inversion filter - pullback" begin
 
         # Reset EVERY closure-captured accumulator on each invocation (the
@@ -9996,6 +10018,7 @@ function rrule(::typeof(calculate_loglikelihood),
         # end # timeit_debug
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒 * ∂llh, ∂data_in_deviations * ∂llh, NoTangent(), [∂state * ∂llh], NoTangent()
+    end
     end
     
     return llh, inversion_pullback
@@ -10263,7 +10286,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     kron_sv             = zeros(n_state_pair)
     ∂kronIstate_local   = zeros(n_exo * (n_past + 1), n_exo)
 
-    function pruned2_missing_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    pruned2_missing_pullback = let ∂kron_sv = ∂kron_sv, ∂state₂_contrib = ∂state₂_contrib, warmup_jac = warmup_jac, x_warmup = x_warmup, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_m = warmup_m, warmup_idx0 = warmup_idx0
+    function pruned2_missing_pullback_inner(∂llh)
+        local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0)
         fill!(∂𝐒¹⁻ᵛ, 0); fill!(∂𝐒¹⁻, 0); fill!(∂𝐒¹ᵉ, 0)
@@ -10574,6 +10601,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         ∂state₀_full_2[Tcc.past_not_future_and_mixed_idx] .= ∂state₂_next .* ∂llh
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), [∂𝐒_1, ∂𝐒_2], ∂data_in_deviations, NoTangent(), [∂state₀_full_1, ∂state₀_full_2], NoTangent()
+    end
     end
 
     return llh, pruned2_missing_pullback
@@ -12386,7 +12414,11 @@ function rrule(::typeof(calculate_loglikelihood),
     ∂xλ_buf    = zeros(T.nExo + size(jacc[1], 1))
     S_buf      = zeros(T.nExo + size(jacc[1], 1))
 
-    function inversion_filter_loglikelihood_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    inversion_filter_loglikelihood_pullback = let ∂𝐒²ᵉ = ∂𝐒²ᵉ, 𝐒⁻² = 𝐒⁻², 𝐒²ᵉ = 𝐒²ᵉ, 𝐒²⁻ᵉ = 𝐒²⁻ᵉ, 𝐒²⁻ᵛ = 𝐒²⁻ᵛ
+    function inversion_filter_loglikelihood_pullback_inner(∂llh)
+        local state¹⁻_vol  # per-period temporaries of the pullback
         # @timeit_debug timer "Inversion filter pruned 2nd - pullback" begin
         # @timeit_debug timer "Preallocation" begin
         
@@ -12700,6 +12732,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations, NoTangent(), ∂state, NoTangent()
     end
+    end
 
     # See: https://pcubaborda.net/documents/CGIZ-final.pdf
     llh = -(2 * logabsdets + shocks² + (length(observables_index) * n_effective_obs + n_hidden_warmup_shock_dims) * log(2π)) / 2
@@ -12936,7 +12969,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     kron_Isv_buf       = zeros(n_exo * (n_past + 1), n_exo)
     ∂kronIstate_local  = zeros(n_exo * (n_past + 1), n_exo)
 
-    function second_missing_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    second_missing_pullback = let warmup_jac = warmup_jac, x_warmup = x_warmup, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_m = warmup_m, warmup_idx0 = warmup_idx0
+    function second_missing_pullback_inner(∂llh)
+        local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0)
         fill!(∂𝐒¹⁻ᵛ, 0); fill!(∂𝐒¹ᵉ, 0)
@@ -13186,6 +13223,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         ∂state₀_full[Tcc.past_not_future_and_mixed_idx] .= ∂st_next .* ∂llh
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), [∂𝐒_1, ∂𝐒_2], ∂data_in_deviations, NoTangent(), ∂state₀_full, NoTangent()
+    end
     end
 
     return llh, second_missing_pullback
@@ -13542,7 +13580,11 @@ function rrule(::typeof(calculate_loglikelihood),
     kron_S1_kxλ = zeros(T.nExo * length(kronxλ[1]))
     kron_xx_S2  = zeros(length(kronxx[1]) * size(jacc[1], 1))
 
-    function inversion_filter_loglikelihood_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    inversion_filter_loglikelihood_pullback = let ∂state = ∂state, warmup_jac_full = warmup_jac_full, warmup_x = warmup_x, 𝐒⁻² = 𝐒⁻², 𝐒²ᵉ = 𝐒²ᵉ, 𝐒²⁻ᵉ = 𝐒²⁻ᵉ, 𝐒²⁻ᵛ = 𝐒²⁻ᵛ
+    function inversion_filter_loglikelihood_pullback_inner(∂llh)
+        local state¹⁻_vol  # per-period temporaries of the pullback
         # @timeit_debug timer "Inversion filter 2nd - pullback" begin
 
         # @timeit_debug timer "Preallocation" begin
@@ -13833,6 +13875,7 @@ function rrule(::typeof(calculate_loglikelihood),
         ∂𝐒[2] *= ∂llh
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations * ∂llh, NoTangent(), ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state * ∂llh, NoTangent()
+    end
     end
 
     # end # timeit_debug
@@ -14221,7 +14264,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     ∂kronaug_for3       = zeros(n_aug_pair)
     ∂jac_v_buf          = zeros(n_cond, n_exo)
 
-    function pruned3_missing_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    pruned3_missing_pullback = let n_exo³ = n_exo³, n_exo² = n_exo², n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_m0 = warmup_m0, warmup_idx0 = warmup_idx0, warmup_state30 = warmup_state30, warmup_state20 = warmup_state20, warmup_state10 = warmup_state10
+    function pruned3_missing_pullback_inner(∂llh)
+        local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0); fill!(∂𝐒_3, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0); fill!(∂𝐒⁻³, 0)
         fill!(∂𝐒¹⁻ᵛ, 0); fill!(∂𝐒¹⁻, 0); fill!(∂𝐒¹ᵉ, 0)
@@ -14684,6 +14731,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), [∂𝐒_1, ∂𝐒_2, ∂𝐒_3], ∂data_in_deviations, NoTangent(), [∂state₀_full_1, ∂state₀_full_2, ∂state₀_full_3], NoTangent()
     end
+    end
 
     return llh, pruned3_missing_pullback
 end
@@ -15116,7 +15164,11 @@ function rrule(::typeof(calculate_loglikelihood),
     ∂state_pair_left = zeros(T.nPast_not_future_and_mixed)
     ∂state_pair_right = zeros(T.nPast_not_future_and_mixed)
 
-    function inversion_filter_loglikelihood_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    inversion_filter_loglikelihood_pullback = let ∂kronstate¹⁻_vol = ∂kronstate¹⁻_vol, ∂state¹⁻_vol = ∂state¹⁻_vol, ∂aug_state₁̂ = ∂aug_state₁̂, ∂𝐒⁻³ = ∂𝐒⁻³, ∂𝐒⁻² = ∂𝐒⁻², ∂𝐒⁻¹ = ∂𝐒⁻¹, ∂𝐒³⁻ᵛ = ∂𝐒³⁻ᵛ, ∂𝐒²⁻ᵛ = ∂𝐒²⁻ᵛ, ∂𝐒¹⁻ᵛ = ∂𝐒¹⁻ᵛ, ∂𝐒³⁻ᵉ² = ∂𝐒³⁻ᵉ², ∂𝐒³⁻ᵉ = ∂𝐒³⁻ᵉ, ∂𝐒²⁻ᵛᵉ = ∂𝐒²⁻ᵛᵉ, ∂𝐒²⁻ᵉ = ∂𝐒²⁻ᵉ, ∂𝐒²⁻ = ∂𝐒²⁻, ∂𝐒¹⁻ = ∂𝐒¹⁻, ∂𝐒¹ᵉ = ∂𝐒¹ᵉ, ∂𝐒²ᵉ = ∂𝐒²ᵉ, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_state30 = warmup_state30, warmup_state20 = warmup_state20, warmup_state10 = warmup_state10, 𝐒ⁱ³ᵉ = 𝐒ⁱ³ᵉ, 𝐒⁻³ = 𝐒⁻³, 𝐒³ᵉ = 𝐒³ᵉ, 𝐒³⁻ᵉ = 𝐒³⁻ᵉ, 𝐒³⁻ᵛ = 𝐒³⁻ᵛ, 𝐒⁻² = 𝐒⁻², 𝐒²ᵉ = 𝐒²ᵉ, 𝐒²⁻ᵛᵉ = 𝐒²⁻ᵛᵉ, 𝐒²⁻ᵉ = 𝐒²⁻ᵉ, 𝐒²⁻ = 𝐒²⁻, 𝐒²⁻ᵛ = 𝐒²⁻ᵛ
+    function inversion_filter_loglikelihood_pullback_inner(∂llh)
+        local state¹⁻_vol, state¹⁻, state²⁻, state³⁻  # per-period temporaries of the pullback
         # @timeit_debug timer "Inversion filter - pullback" begin
         fill!(∂𝐒ⁱ, 0)
         fill!(∂𝐒²ᵉ, 0)
@@ -15545,6 +15597,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations * ∂llh, NoTangent(), ∂state, NoTangent()
     end
+    end
 
     return llh, inversion_filter_loglikelihood_pullback
 end
@@ -15853,7 +15906,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     ∂u_mat             = zeros(n_exo * (n_past + 1), n_exo)
     ∂jac_v_buf         = zeros(length(cond_var_idx), n_exo)
 
-    function third_order_missing_pullback(∂llh)
+    # `let` rebinds captured variables that are assigned more than once
+    # above, so they are not boxed (boxing makes every use dynamic).
+    third_order_missing_pullback = let n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_m0 = warmup_m0, warmup_idx0 = warmup_idx0, warmup_state0 = warmup_state0
+    function third_order_missing_pullback_inner(∂llh)
+        local aug_state, state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0); fill!(∂𝐒_3, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0); fill!(∂𝐒⁻³, 0)
         fill!(∂𝐒¹⁻ᵛ, 0); fill!(∂𝐒¹ᵉ, 0)
@@ -16201,6 +16258,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         ∂state₀_full[Tcc.past_not_future_and_mixed_idx] .= ∂st_next .* ∂llh
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), [∂𝐒_1, ∂𝐒_2, ∂𝐒_3], ∂data_in_deviations, NoTangent(), ∂state₀_full, NoTangent()
+    end
     end
 
     return llh, third_order_missing_pullback
@@ -17815,7 +17873,7 @@ function rrule(::typeof(calculate_loglikelihood),
     loglik = 0.0
 
     for t in 2:Tt
-        if !all(isfinite.(z))
+        if !all(isfinite, z)
             if opts.verbose println("KF not finite at step $t") end
             return on_failure_loglikelihood, x -> (NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent())
         end
@@ -17845,7 +17903,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
         if m == n_obs_full
             # Original dense fast path.
-            v[t] .= data_in_deviations[:, t-1] .- z
+            @views v[t] .= data_in_deviations[:, t-1] .- z
 
             ℒ.mul!(CP[t], C, P̄)
             ℒ.mul!(F, CP[t], C')
@@ -17922,7 +17980,7 @@ function rrule(::typeof(calculate_loglikelihood),
             end
 
             logabsdetF = 0.0
-            signF = isodd(count(i -> luF.ipiv[i] != i, 1:m)) ? -1.0 : 1.0
+            signF = isodd(count_pivot_swaps(luF.ipiv, m)) ? -1.0 : 1.0
             @inbounds for i in 1:m
                 di = Fv[i, i]
                 if di == 0
@@ -18022,7 +18080,7 @@ function rrule(::typeof(calculate_loglikelihood),
                 ℒ.mul!(∂F, invF[1], invF[t]')
                 ℒ.axpby!(1, invF[t]', -1, ∂F)
 
-                copy!(invF[1], invF[t]' .+ invF[t])
+                invF[1] .= invF[t]' .+ invF[t]  # in place (t ≥ 2, no aliasing)
                 ℒ.mul!(∂v, invF[1], v[t])
             else
                 ℒ.rmul!(∂F, 0)
@@ -20030,7 +20088,7 @@ function rrule(::typeof(get_loglikelihood),
     elseif !isempty(initial_state)
         if state isa AbstractVector{<:AbstractVector{<:Real}}
             R_state = promote_type(eltype(eltype(state)), eltype(initial_state[1]))
-            state = [convert(Vector{R_state}, i <= length(initial_state) ? initial_state[i] : state[i]) for i in eachindex(state)]
+            state = merge_initial_state(state, initial_state, R_state)
         else
             R_state = promote_type(eltype(state), eltype(initial_state[1]))
             state = convert(Vector{R_state}, initial_state[1])

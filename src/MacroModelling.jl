@@ -2376,6 +2376,33 @@ function pruned_third_order_state_update(state::AbstractVector{T}, shock::Abstra
     return pruned_third_order_state_update(initialize_pruned_state(state, n_states, Val(3)), shock, past_idx, n_states, 𝐒₁, 𝐒₂, 𝐒₃)
 end
 
+function first_order_state_update_function(S₁::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; shock]
+        return S₁ * aug_state
+    end
+end
+
+function second_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; 1; shock]
+        return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
+    end
+end
+
+function third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, 𝐒₃::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; 1; shock]
+        return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
+    end
+end
+
+pruned_second_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, past_idx, nVars::Int) =
+    (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂)
+
+pruned_third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, 𝐒₃::AbstractMatrix, past_idx, nVars::Int) =
+    (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂, 𝐒₃)
+
 @unstable function parse_algorithm_to_state_update(algorithm::Symbol, 𝓂::ℳ, occasionally_binding_constraints::Bool)::Tuple{Function, Bool}
     state_update::Function = noop_state_update
     pruning::Bool = algorithm ∈ [:pruned_second_order, :pruned_third_order]
@@ -2384,75 +2411,45 @@ end
     nPast = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
     nVars = 𝓂.constants.post_model_macro.nVars
 
+    # The closures are built in small functions (function barrier), so each
+    # one captures the concrete matrix types and nothing is boxed.
     if occasionally_binding_constraints
         Ŝ₁ = 𝓂.caches.first_order_obc_solution_matrix
 
         if algorithm == :first_order
-            state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                aug_state = [state[past_idx]; shock]
-                return Ŝ₁ * aug_state
-            end
-        elseif algorithm ∈ [:second_order, :third_order]
-            𝐒₂ = 𝓂.caches.second_order_solution
+            state_update = first_order_state_update_function(Ŝ₁, past_idx)
+        else
             Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
+            𝐒₂ = 𝓂.caches.second_order_solution
 
             if algorithm == :second_order
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                return Ŝ₁̂ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
-                end
-            else  # :third_order
-                𝐒₃ = 𝓂.caches.third_order_solution
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                    return Ŝ₁̂ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
-                end
+                state_update = second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx)
+            elseif algorithm == :third_order
+                state_update = third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
+            elseif algorithm == :pruned_second_order
+                state_update = pruned_second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx, nVars)
+            elseif algorithm == :pruned_third_order
+                state_update = pruned_third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
             end
-        elseif algorithm == :pruned_second_order
-            𝐒₂ = 𝓂.caches.second_order_solution
-            Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
-            state_update = (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, Ŝ₁̂, 𝐒₂)
-        elseif algorithm == :pruned_third_order
-            𝐒₂ = 𝓂.caches.second_order_solution
-            𝐒₃ = 𝓂.caches.third_order_solution
-            Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
-            state_update = (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, Ŝ₁̂, 𝐒₂, 𝐒₃)
         end
     else
+        S₁ = 𝓂.caches.first_order_solution_matrix
+
         if algorithm == :first_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                aug_state = [state[past_idx]; shock]
-                return S₁ * aug_state
-            end
-        elseif algorithm ∈ [:second_order, :third_order]
-            S₁ = 𝓂.caches.first_order_solution_matrix
+            state_update = first_order_state_update_function(S₁, past_idx)
+        else
             𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
             𝐒₂ = 𝓂.caches.second_order_solution
 
             if algorithm == :second_order
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
-                end
-            else  # :third_order
-                𝐒₃ = 𝓂.caches.third_order_solution
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                    return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
-                end
+                state_update = second_order_state_update_function(𝐒₁, 𝐒₂, past_idx)
+            elseif algorithm == :third_order
+                state_update = third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
+            elseif algorithm == :pruned_second_order
+                state_update = pruned_second_order_state_update_function(𝐒₁, 𝐒₂, past_idx, nVars)
+            elseif algorithm == :pruned_third_order
+                state_update = pruned_third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
             end
-        elseif algorithm == :pruned_second_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-            state_update = (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂)
-        elseif algorithm == :pruned_third_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-            𝐒₃ = 𝓂.caches.third_order_solution
-            state_update = (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂, 𝐒₃)
         end
     end
 

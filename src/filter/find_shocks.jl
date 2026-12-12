@@ -1005,6 +1005,19 @@ function find_square_shocks(initial_guess, pairs, triples, pair_jacobian,
     return x, false
 end
 
+# Dense LU that reuses `work` and the pivot workspace `ws` (FastLapackInterface
+# getrf) instead of allocating a copy and pivots per call. `A` is not changed.
+lu_reuse_workspace(work::Matrix{Float64}) = FastLapackInterface.LUWs(work)
+lu_reuse_workspace(work::AbstractMatrix) = nothing
+
+function lu_reuse!(work::Matrix{Float64}, ws::FastLapackInterface.LUWs, A::Matrix{Float64})
+    copyto!(work, A)
+    factors, ipiv, info = ℒ.LAPACK.getrf!(ws, work)
+    return ℒ.LU{Float64, Matrix{Float64}, Vector{ℒ.BlasInt}}(factors, ipiv, info)
+end
+
+lu_reuse!(work::AbstractMatrix, ::Nothing, A::AbstractMatrix) = ℒ.lu(A, check = false)
+
 """
 Solve for minimum-norm shocks that satisfy linear and quadratic constraints using a
 Lagrange-Newton stepper. For higher-order solutions the global minimum-norm problem is
@@ -1064,6 +1077,10 @@ function find_shocks(::Val{:LagrangeNewton},
     
     fxλp = zeros(R, length(xλ), length(xλ))
 
+    # LU of the KKT matrix reuses one buffer and pivot workspace across iterations
+    fxλp_lu = similar(fxλp)
+    fxλp_lu_ws = lu_reuse_workspace(fxλp_lu)
+
     n_shock = size(𝐒ⁱ, 2)
     tmp = zeros(R, n_shock, n_shock)
     tmp_coeff = zeros(R, length(kron_buffer))
@@ -1107,7 +1124,7 @@ function find_shocks(::Val{:LagrangeNewton},
         #     return x, false
         # end
 
-        f̂xλp = ℒ.lu(fxλp, check = false)
+        f̂xλp = lu_reuse!(fxλp_lu, fxλp_lu_ws, fxλp)
 
         if !ℒ.issuccess(f̂xλp)
             return x, false
@@ -1974,6 +1991,10 @@ function find_shocks(::Val{:LagrangeNewton},
     
     fxλp = zeros(R, length(xλ), length(xλ))
 
+    # LU of the KKT matrix reuses one buffer and pivot workspace across iterations
+    fxλp_lu = similar(fxλp)
+    fxλp_lu_ws = lu_reuse_workspace(fxλp_lu)
+
     n_shock = size(𝐒ⁱ, 2)
     tmp = zeros(R, n_shock, n_shock)
     tmp_coeff = zeros(R, length(kron_buffer))
@@ -2020,7 +2041,7 @@ function find_shocks(::Val{:LagrangeNewton},
         # fXλp = [reshape((2 * 𝐒ⁱ²ᵉ + 6 * 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(length(x)), ℒ.kron(ℒ.I(length(x)),x)))' * λ, size(𝐒ⁱ, 2), size(𝐒ⁱ, 2)) - 2*ℒ.I(size(𝐒ⁱ, 2))  (𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x)), x) + 3 * 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(length(x)), ℒ.kron(x, x)))'
         #         -(𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x)), x) + 3 * 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(length(x)), ℒ.kron(x, x)))  zeros(size(𝐒ⁱ, 1),size(𝐒ⁱ, 1))]
         
-        f̂xλp = ℒ.lu(fxλp, check = false)
+        f̂xλp = lu_reuse!(fxλp_lu, fxλp_lu_ws, fxλp)
 
         if !ℒ.issuccess(f̂xλp)
             return x, false

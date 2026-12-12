@@ -46,7 +46,9 @@ end
 
 const linear_solve_cache = Union{dense_lu_cache, sparse_lu_cache, dense_cholesky_cache, sparse_cholesky_cache}
 
-function Base.setproperty!(cache::linear_solve_cache, name::Symbol, x)
+# Inlined with constant propagation so `cache.A = X` resolves the field type at
+# compile time (otherwise `fieldtype` / `convert` / `setfield!` dispatch at runtime).
+Base.@constprop :aggressive @inline function Base.setproperty!(cache::linear_solve_cache, name::Symbol, x)
     name === :A && setfield!(cache, :isfresh, true)
     return setfield!(cache, name, convert(fieldtype(typeof(cache), name), x))
 end
