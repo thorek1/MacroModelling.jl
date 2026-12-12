@@ -57,7 +57,6 @@ Parameters and variables can be indexed using curly braces: e.g. `c{H}[0]`, `eps
 macro model(𝓂, ex...)
     # parse options
     verbose = false
-    precompile = false
     max_obc_horizon = 40
 
     for exp in ex[1:end-1]
@@ -66,8 +65,6 @@ macro model(𝓂, ex...)
                 x.head == :(=) ?
                     x.args[1] == :verbose && x.args[2] isa Bool ?
                         verbose = x.args[2] :
-                    x.args[1] == :precompile && x.args[2] isa Bool ?
-                        precompile = x.args[2] :
                     x.args[1] == :max_obc_horizon && x.args[2] isa Int ?
                         max_obc_horizon = x.args[2] :
                     begin
@@ -90,7 +87,6 @@ macro model(𝓂, ex...)
         local T_macro, eqs, ℂ_set, 𝓦_set = MacroModelling.process_model_equations(
             $(QuoteNode(model_block)),
             $max_obc_horizon,
-            $precompile,
         )
 
         global $𝓂 = ℳ(
@@ -225,7 +221,6 @@ macro parameters(𝓂, ex...)
     verbose = false
     silent = false
     ss_symbolic_mode = :single_equation
-    precompile = false
     report_missing_parameters = true
     perturbation_order = 1
     guess = Dict{Symbol,Float64}()
@@ -245,8 +240,6 @@ macro parameters(𝓂, ex...)
                         silent = x.args[2] :
                     (x.args[1] == :report_missing_parameters && x.args[2] isa Bool) ?
                         report_missing_parameters = x.args[2] :
-                    (x.args[1] == :precompile && x.args[2] isa Bool) ?
-                        precompile = x.args[2] :
                     (x.args[1] == :perturbation_order && x.args[2] isa Int) ?
                         perturbation_order = x.args[2] :
                     (x.args[1] == :guess && (isa(eval(x.args[2]), Dict{Symbol, <:Real}) || isa(eval(x.args[2]), Dict{String, <:Real}))) ?
@@ -315,7 +308,6 @@ macro parameters(𝓂, ex...)
 
         mod.$𝓂.constants.post_parameters_macro = post_parameters_macro(
             parsed.calib_parameters_no_var,
-            $precompile,
             $(QuoteNode(ss_symbolic_mode)),
             $(QuoteNode(ss_solver_parameters_algorithm)),
             $ss_solver_parameters_maxtime,

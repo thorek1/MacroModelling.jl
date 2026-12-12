@@ -1391,7 +1391,6 @@ end
 
 struct post_parameters_macro
     parameters_as_function_of_parameters::Vector{Symbol}
-    precompile::Bool
     ss_symbolic_mode::Symbol
     ss_solver_parameters_algorithm::Symbol
     ss_solver_parameters_maxtime::Float64

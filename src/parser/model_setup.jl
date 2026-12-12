@@ -76,28 +76,6 @@ function simplify(ex::Expr)::SymbolicExpression
     return simplify_symbolic(convert_to_ss_equation(ex))
 end
 
-"""
-    log_form_of_exp_definition(ex)
-
-Rewrite a steady-state equation `exp(x) - rhs` (or `rhs - exp(x)`) as `x - log(rhs)`
-when `x` is a single symbol that does not appear in `rhs`. Used for models defined
-with `precompile = true`, where the steady state is solved numerically: a definition
-such as `exp(s) = V ^ (1 - γ)` with γ = 40 has a root around `s = 47`, which Newton or
-Levenberg-Marquardt steps on `exp(s)` do not reach from the usual starting values.
-"""
-function log_form_of_exp_definition(ex)
-    (ex isa Expr && ex.head == :call && length(ex.args) == 3 && ex.args[1] == :-) || return ex
-
-    for (lhs, rhs) in ((ex.args[2], ex.args[3]), (ex.args[3], ex.args[2]))
-        if lhs isa Expr && lhs.head == :call && length(lhs.args) == 2 && lhs.args[1] == :exp &&
-           lhs.args[2] isa Symbol && !(lhs.args[2] in get_symbols(rhs))
-            return Expr(:call, :-, lhs.args[2], Expr(:call, :log, rhs))
-        end
-    end
-
-    return ex
-end
-
 function convert_to_ss_equation(eq::Expr)::Expr
     postwalk(x -> 
         x isa Expr ? 
@@ -410,8 +388,7 @@ function write_symbolic_derivatives!(𝓂::ℳ; perturbation_order::Int = 1, sil
 end
 
 
-function steady_state_symbolic_mode_flags(ss_symbolic_mode::Symbol, precompile::Bool = false)
-    precompile && (ss_symbolic_mode = :none)
+function steady_state_symbolic_mode_flags(ss_symbolic_mode::Symbol)
     ss_symbolic_mode == :none && return true, false
     ss_symbolic_mode == :single_equation && return false, false
     ss_symbolic_mode == :full && return false, true
@@ -419,49 +396,31 @@ function steady_state_symbolic_mode_flags(ss_symbolic_mode::Symbol, precompile::
 end
 
 function set_up_steady_state_solver!(𝓂::ℳ; verbose::Bool, silent::Bool, ss_symbolic_mode::Symbol = :single_equation)
-    avoid_solve, symbolic_enabled = steady_state_symbolic_mode_flags(ss_symbolic_mode, 𝓂.constants.post_parameters_macro.precompile)
-    use_symbolics = !𝓂.constants.post_parameters_macro.precompile
+    avoid_solve, symbolic_enabled = steady_state_symbolic_mode_flags(ss_symbolic_mode)
 
-    if use_symbolics
-        start_time = time()
+    start_time = time()
 
-        if !silent print("Remove redundant variables in non-stochastic steady state problem:\t") end
+    if !silent print("Remove redundant variables in non-stochastic steady state problem:\t") end
 
-        symbolics = create_symbols_eqs!(𝓂)
+    symbolics = create_symbols_eqs!(𝓂)
 
-        remove_redundant_SS_vars!(𝓂, symbolics, avoid_solve = avoid_solve)
+    remove_redundant_SS_vars!(𝓂, symbolics, avoid_solve = avoid_solve)
 
-        if !silent println(round(time() - start_time, digits = 3), " seconds") end
+    if !silent println(round(time() - start_time, digits = 3), " seconds") end
 
-        start_time = time()
+    start_time = time()
 
-        if !silent print("Set up non-stochastic steady state problem:\t\t\t\t") end
+    if !silent print("Set up non-stochastic steady state problem:\t\t\t\t") end
 
-        write_ss_check_function!(𝓂)
+    write_ss_check_function!(𝓂)
 
-        write_steady_state_solver_function!(𝓂, symbolic_enabled, symbolics, verbose = verbose, avoid_solve = avoid_solve)
+    write_steady_state_solver_function!(𝓂, symbolic_enabled, symbolics, verbose = verbose, avoid_solve = avoid_solve)
 
-        𝓂.equations.obc_violation = write_obc_violation_equations(𝓂)
+    𝓂.equations.obc_violation = write_obc_violation_equations(𝓂)
 
-        set_up_obc_violation_function!(𝓂)
+    set_up_obc_violation_function!(𝓂)
 
-        if !silent println(round(time() - start_time, digits = 3), " seconds") end
-    else
-        start_time = time()
-
-        if !silent print("Set up non-stochastic steady state problem:\t\t\t\t") end
-
-        write_ss_check_function!(𝓂)
-
-        write_steady_state_solver_function!(𝓂, false, nothing, verbose = verbose, avoid_solve = avoid_solve)
-
-        if !𝓂.constants.post_parameters_macro.precompile
-            𝓂.equations.obc_violation = write_obc_violation_equations(𝓂)
-            set_up_obc_violation_function!(𝓂)
-        end
-
-        if !silent println(round(time() - start_time, digits = 3), " seconds") end
-    end
+    if !silent println(round(time() - start_time, digits = 3), " seconds") end
 
     return nothing
 end

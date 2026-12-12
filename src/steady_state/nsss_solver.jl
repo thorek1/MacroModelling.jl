@@ -713,8 +713,7 @@ end
                                                 vars_to_exclude::Vector{Vector{Symbol}},
                                                 bounds::Dict{Symbol,Tuple{Float64,Float64}},
                                                 ➕_vars::Vector{Symbol},
-                                                unique_➕_eqs;
-                                                precompile::Bool = false)
+                                                unique_➕_eqs)
     ss_and_aux_equations = Expr[]
     ss_and_aux_equations_dep = Expr[]
     ss_and_aux_equations_error = Expr[]
@@ -766,11 +765,7 @@ end
                                     x :
                                 x.args[2].head == :call ?
                                     begin
-                                        if precompile
-                                            replacement = x.args[2]
-                                        else
-                                            replacement = simplify(x.args[2])
-                                        end
+                                        replacement = simplify(x.args[2])
 
                                         if !(replacement isa Int)
                                             if haskey(unique_➕_eqs, x.args[2])
@@ -828,11 +823,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -887,11 +878,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -946,11 +933,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -1005,11 +988,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])

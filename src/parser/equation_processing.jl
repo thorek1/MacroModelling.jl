@@ -12,7 +12,7 @@
 # struct's calibration fields, and `post_complete_parameters`.
 
 """
-    process_model_equations(model_block::Expr, max_obc_horizon::Int, precompile::Bool)
+    process_model_equations(model_block::Expr, max_obc_horizon::Int)
 
 Parse a `@model`-style equation block and return `(T, equations_struct)` where
 `T::post_model_macro` is the parsed model structure and `equations_struct::equations`
@@ -21,7 +21,7 @@ original equations populated. Calibration fields on the returned equations
 struct are left empty and must be populated by
 `process_parameter_definitions` before the model can be solved.
 """
-function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, precompile::Bool)
+function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
     original_equations = []
     calibration_equations = []
     calibration_equations_parameters = []
@@ -266,11 +266,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
                                     x :
                                 x.args[2].head == :call ? # nonnegative expressions
                                     begin
-                                        if precompile
-                                            replacement = x.args[2]
-                                        else
-                                            replacement = simplify(x.args[2])
-                                        end
+                                        replacement = simplify(x.args[2])
 
                                         if !(replacement isa Int) # check if the nonnegative term is just a constant
                                             if haskey(unique_➕_eqs, x.args[2])
@@ -314,11 +310,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
                                 x :
                             x.args[2].head == :call ? # nonnegative expressions
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int) # check if the nonnegative term is just a constant
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -358,11 +350,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
                                 x :
                             x.args[2].head == :call ? # nonnegative expressions
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int) # check if the nonnegative term is just a constant
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -402,11 +390,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
                                 x :
                             x.args[2].head == :call ? # nonnegative expressions
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int) # check if the nonnegative term is just a constant
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -446,11 +430,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
                                 x :
                             x.args[2].head == :call ? # nonnegative expressions
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int) # check if the nonnegative term is just a constant
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -562,20 +542,10 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int, pre
         prs_ex = convert_to_ss_equation(eq)
         
         if idx ∈ ss_equations_with_aux_variables
-            if precompile
-                ss_aux_equation = Expr(:call,:-,unblock(prs_ex).args[2],unblock(prs_ex).args[3]) 
-            else
-                ss_aux_equation = Expr(:call,:-,unblock(prs_ex).args[2],simplify(unblock(prs_ex).args[3])) # simplify RHS if nonnegative auxiliary variable
-            end
+            ss_aux_equation = Expr(:call,:-,unblock(prs_ex).args[2],simplify(unblock(prs_ex).args[3])) # simplify RHS if nonnegative auxiliary variable
         else
-            if precompile
-                ss_aux_equation = unblock(prs_ex)
-            else
-                ss_aux_equation = simplify(unblock(prs_ex))
-            end
+            ss_aux_equation = simplify(unblock(prs_ex))
         end
-        
-        precompile && (ss_aux_equation = log_form_of_exp_definition(ss_aux_equation))
 
         if ss_aux_equation isa Symbol 
             push!(ss_aux_equations, Expr(:call,:-,ss_aux_equation,0))

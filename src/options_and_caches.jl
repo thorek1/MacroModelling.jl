@@ -1504,7 +1504,6 @@ function Constants(model_struct; T::Type = Float64, S::Type = Float64)
     constants( model_struct,
             post_parameters_macro(
                 Symbol[],
-                false,
                 :single_equation,
                 :ESCH,
                 120.0,
@@ -1615,7 +1614,6 @@ arguments replace the corresponding entries on `p`. All other fields are
 preserved. Accepted keyword arguments:
 
 - `parameters_as_function_of_parameters`
-- `precompile`
 - `ss_symbolic_mode`
 - `ss_solver_parameters_algorithm`
 - `ss_solver_parameters_maxtime`
@@ -1627,7 +1625,6 @@ preserved. Accepted keyword arguments:
 function update_post_parameters_macro(p::post_parameters_macro; kwargs...)
     return post_parameters_macro(
         get(kwargs, :parameters_as_function_of_parameters, p.parameters_as_function_of_parameters),
-        get(kwargs, :precompile, p.precompile),
         get(kwargs, :ss_symbolic_mode, p.ss_symbolic_mode),
         get(kwargs, :ss_solver_parameters_algorithm, p.ss_solver_parameters_algorithm),
         get(kwargs, :ss_solver_parameters_maxtime, p.ss_solver_parameters_maxtime),
