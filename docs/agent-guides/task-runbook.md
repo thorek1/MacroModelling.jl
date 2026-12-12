@@ -58,7 +58,6 @@ Read this file only for operational heuristics, orchestration style, or common t
 
 - Plan and execution tracking: `tasks/todo.md`
 - Lessons from corrections: `tasks/lessons.md`
-- Session status handoff: `AGENT_PROGRESS.md`
 
 ## CI/CD Reference
 

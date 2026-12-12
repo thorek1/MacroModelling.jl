@@ -505,58 +505,6 @@ end
             ss_and_aux_equations_error = ss_and_aux_equations_error)
 end
 
-struct PartialSolveResult{T,E}
-    remaining_vars::Vector{T}
-    solved_vars::Vector{T}
-    remaining_eqs::Vector{E}
-    solved_exprs::Vector{E}
-    remaining_var_indices::Vector{Int}
-    solved_var_indices::Vector{Int}
-    remaining_eq_indices::Vector{Int}
-    solved_eq_indices::Vector{Int}
-end
-
-@unstable function partial_solve(eqs_to_solve::Vector{E}, vars_to_solve::Vector{T}, incidence_matrix_subset; avoid_solve::Bool = false)::PartialSolveResult{T,E} where {E, T}
-    for n in length(eqs_to_solve)-1:-1:2
-        for eq_combo in combinations(1:length(eqs_to_solve), n)
-            var_indices_to_select_from = findall([sum(incidence_matrix_subset[:,eq_combo],dims = 2)...] .> 0)
-            var_indices_in_remaining_eqs = findall([sum(incidence_matrix_subset[:,setdiff(1:length(eqs_to_solve),eq_combo)],dims = 2)...] .> 0)
-
-            for var_combo in combinations(var_indices_to_select_from, n)
-                remaining_vars_in_remaining_eqs = setdiff(var_indices_in_remaining_eqs, var_combo)
-                if length(remaining_vars_in_remaining_eqs) == length(eqs_to_solve) - n
-                    if avoid_solve || sum(count_ops, eqs_to_solve[eq_combo]) > 15
-                        soll = nothing
-                    else
-                        soll = solve_symbolically(eqs_to_solve[eq_combo], vars_to_solve[var_combo])
-                    end
-
-                    if !(isnothing(soll) || isempty(soll))
-                        soll_collected = E.(collect(values(soll)))
-                        solved_var_indices = Int[var_combo...]
-                        remaining_var_indices = [i for i in 1:length(eqs_to_solve) if i ∉ solved_var_indices]
-                        solved_eq_indices = Int[eq_combo...]
-                        remaining_eq_indices = [i for i in 1:length(eqs_to_solve) if i ∉ solved_eq_indices]
-
-                        return PartialSolveResult(
-                            vars_to_solve[remaining_var_indices],
-                            vars_to_solve[solved_var_indices],
-                            eqs_to_solve[remaining_eq_indices],
-                            soll_collected,
-                            remaining_var_indices,
-                            solved_var_indices,
-                            remaining_eq_indices,
-                            solved_eq_indices,
-                        )
-                    end
-                end
-            end
-        end
-    end
-
-    return PartialSolveResult(T[], T[], E[], E[], Int[], Int[], Int[], Int[])
-end
-
 """
     eliminate_block_aliases(eqs, vars, eq_indices; excluded_vars, max_solution_ops, max_equation_ops, max_passes)
 
@@ -713,8 +661,7 @@ end
                                                 vars_to_exclude::Vector{Vector{Symbol}},
                                                 bounds::Dict{Symbol,Tuple{Float64,Float64}},
                                                 ➕_vars::Vector{Symbol},
-                                                unique_➕_eqs;
-                                                precompile::Bool = false)
+                                                unique_➕_eqs)
     ss_and_aux_equations = Expr[]
     ss_and_aux_equations_dep = Expr[]
     ss_and_aux_equations_error = Expr[]
@@ -766,11 +713,7 @@ end
                                     x :
                                 x.args[2].head == :call ?
                                     begin
-                                        if precompile
-                                            replacement = x.args[2]
-                                        else
-                                            replacement = simplify(x.args[2])
-                                        end
+                                        replacement = simplify(x.args[2])
 
                                         if !(replacement isa Int)
                                             if haskey(unique_➕_eqs, x.args[2])
@@ -828,11 +771,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -887,11 +826,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -946,11 +881,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -1005,11 +936,7 @@ end
                                 end :
                             x.args[2].head == :call ?
                                 begin
-                                    if precompile
-                                        replacement = x.args[2]
-                                    else
-                                        replacement = simplify(x.args[2])
-                                    end
+                                    replacement = simplify(x.args[2])
 
                                     if !(replacement isa Int)
                                         if haskey(unique_➕_eqs, x.args[2])
@@ -1135,62 +1062,32 @@ end
     )
 end
 
-@unstable function write_steady_state_solver_function!(𝓂::ℳ, symbolic_enabled::Bool = false, symbolics_data::Union{Nothing, symbolics} = nothing;
+@unstable function write_steady_state_solver_function!(𝓂::ℳ, symbolic_enabled::Bool, symbolics_data::symbolics;
                                             verbose::Bool = false,
                                             avoid_solve::Bool = false)
-    symbolic_enabled = symbolic_enabled && (symbolics_data !== nothing)
+    unknowns = union(symbolics_data.calibration_equations_parameters, symbolics_data.vars_in_ss_equations)
 
-    unknowns = if symbolics_data === nothing
-        union(𝓂.constants.post_model_macro.vars_in_ss_equations, 𝓂.equations.calibration_parameters)
-    else
-        union(symbolics_data.calibration_equations_parameters, symbolics_data.vars_in_ss_equations)
-    end
-
-    n_equations_total = if symbolics_data === nothing
-        length(𝓂.equations.steady_state_aux) + length(𝓂.equations.calibration)
-    else
-        length(symbolics_data.ss_equations) + length(symbolics_data.calibration_equations)
-    end
+    n_equations_total = length(symbolics_data.ss_equations) + length(symbolics_data.calibration_equations)
     @assert length(unknowns) <= n_equations_total "Unable to solve steady state. More unknowns than equations."
 
     incidence_matrix = spzeros(Int, length(unknowns), length(unknowns))
 
-    eq_list = if symbolics_data === nothing
-        empty_var_redundant_list = [Symbol[] for _ in eachindex(𝓂.constants.post_model_macro.var_list_aux_SS)]
-        vcat(
-            union.(
-                setdiff.(
-                    union.(
-                        𝓂.constants.post_model_macro.var_list_aux_SS,
-                        𝓂.constants.post_model_macro.ss_list_aux_SS,
-                    ),
-                    empty_var_redundant_list,
+    eq_list = vcat(
+        union.(
+            setdiff.(
+                union.(
+                    symbolics_data.var_list_aux_SS,
+                    symbolics_data.ss_list_aux_SS,
                 ),
-                𝓂.constants.post_model_macro.par_list_aux_SS,
+                symbolics_data.var_redundant_list,
             ),
-            union.(
-                𝓂.constants.post_parameters_macro.ss_calib_list,
-                𝓂.constants.post_parameters_macro.par_calib_list,
-            ),
-        )
-    else
-        vcat(
-            union.(
-                setdiff.(
-                    union.(
-                        symbolics_data.var_list_aux_SS,
-                        symbolics_data.ss_list_aux_SS,
-                    ),
-                    symbolics_data.var_redundant_list,
-                ),
-                symbolics_data.par_list_aux_SS,
-            ),
-            union.(
-                symbolics_data.ss_calib_list,
-                symbolics_data.par_calib_list,
-            ),
-        )
-    end
+            symbolics_data.par_list_aux_SS,
+        ),
+        union.(
+            symbolics_data.ss_calib_list,
+            symbolics_data.par_calib_list,
+        ),
+    )
 
     for (i,u) in enumerate(unknowns)
         for (k,e) in enumerate(eq_list)
@@ -1253,11 +1150,7 @@ end
 
     n = n_blocks
 
-    ss_equations = if symbolics_data === nothing
-        vcat(𝓂.equations.steady_state_aux, 𝓂.equations.calibration)
-    else
-        vcat(symbolics_data.ss_equations, symbolics_data.calibration_equations)
-    end
+    ss_equations = vcat(symbolics_data.ss_equations, symbolics_data.calibration_equations)
 
     output_var_names = unique(Symbol.(replace.(string.(sort(union(
         𝓂.constants.post_model_macro.var,
@@ -1419,7 +1312,7 @@ end
                 minmax_rewritten = true
             end
 
-            if symbolics_data === nothing || avoid_solve || minmax_rewritten || count_ops(parsed_eq_to_solve_for) > 15
+            if avoid_solve || minmax_rewritten || count_ops(parsed_eq_to_solve_for) > 15
                 soll = nothing
             else
                 var_sym = Symbol(var_to_solve_for)
@@ -1684,7 +1577,7 @@ end
                 eq_idx_in_block_to_solve_reduced = eq_idx_in_block_to_solve
                 eliminated_aliases = Tuple{Symbol, SymbolicExpression, Int}[]
 
-                if symbolics_data !== nothing && !avoid_solve && length(vars_to_solve) > 1
+                if !avoid_solve && length(vars_to_solve) > 1
                     alias_excluded_vars = union(Set{Symbol}(keys(𝓂.constants.post_parameters_macro.bounds)),
                                                 Set{Symbol}(𝓂.constants.post_model_macro.➕_vars),
                                                 symbolics_data.positive_symbols)
@@ -1885,10 +1778,6 @@ end
 
 # ============================================================================
 # Block solver helpers (moved from MacroModelling.jl — used only in NSSS pipeline)
-
-@unstable function replace_symbolic(equation::SymbolicExpression, variable::Symbol, replacement::SymbolicExpression)::SymbolicExpression
-    return substitute_symbolic(equation, variable, replacement)
-end
 
 function update_init_buf!(init_buf::AbstractVector{T}, lbs, ubs, n_guess, ssv_val, sv_val, guess, use_ssv::Bool) where {T}
     @inbounds for i in 1:n_guess

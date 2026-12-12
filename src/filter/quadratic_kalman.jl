@@ -985,12 +985,6 @@ function blockdiag_rows(Wq, nr::Int, nz::Int)
     return W
 end
 
-function quadratic_kalman_lift_covariance(sys, Σ̃, Wq)
-    W = blockdiag_rows(primal.(Wq), sys.nr, sys.nz)
-    Σ = W * primal.(Σ̃) * W'
-    return (Σ + Σ') / 2
-end
-
 function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
                                                 data_in_deviations::KeyedArray{Float64};
                                                 initial_covariance = :theoretical,

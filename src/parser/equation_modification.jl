@@ -1052,7 +1052,6 @@ function reprocess_model_equations!(𝓂::ℳ,
     T, equations_struct, ℂ, 𝓦 = process_model_equations(
         updated_block,
         𝓂.constants.post_model_macro.max_obc_horizon,
-        𝓂.constants.post_parameters_macro.precompile,
     )
 
     𝓂.constants = ℂ

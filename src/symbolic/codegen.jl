@@ -200,8 +200,3 @@ end
 
 """Return the placeholder symbols `prefix_1, …, prefix_n` used to address input vectors."""
 symbolic_placeholders(prefix::AbstractString, n::Int) = Symbol[Symbol(prefix, "_", i) for i in 1:n]
-
-"""Convert Julia expressions to symbolic nodes after renaming symbols with `placeholders`."""
-function to_symbolic_with_placeholders(exprs, placeholders::AbstractDict{Symbol})
-    return SymbolicNode[to_symbolic(e isa Number ? e : replace_symbols(e, placeholders)) for e in exprs]
-end

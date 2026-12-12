@@ -7,7 +7,6 @@ import ThreadedSparseArrays
 using PrecompileTools
 import SpecialFunctions: erfcinv, erfc
 import SpecialFunctions
-import Accessors
 # import TimerOutputs
 # import TimerOutputs: TimerOutput, @timeit, @timeit_debug
 # import NaNMath
@@ -38,7 +37,6 @@ import FastLapackInterface
 # import Octavian: matmul!
 # import TriangularSolve as TS
 # import ComponentArrays as 𝒞
-import Combinatorics: combinations
 import BlockTriangularForm
 import Subscripts: super, sub
 import Krylov
@@ -48,7 +46,6 @@ import DataStructures: CircularBuffer, OrderedDict
 import MacroTools: unblock, postwalk, prewalk, @capture, flatten, rmlines
 
 # import SpeedMapping: speedmapping
-import Suppressor: @suppress
 import REPL
 import Unicode
 import MatrixEquations # good overview: https://cscproxy.mpi-magdeburg.mpg.de/mpcsc/benner/talks/Benner-Melbourne2019.pdf
@@ -1356,10 +1353,6 @@ function solve_steady_state!(𝓂::ℳ,
     Returns: (SS_and_pars, solution_error, found_solution)
     """
     start_time = time()
-    
-    if 𝓂.constants.post_parameters_macro.precompile
-        return Float64[], 0.0, false
-    end
     
     if !(𝓂.functions.NSSS_custom isa Function)
         if !silent 
@@ -2712,7 +2705,7 @@ end # dispatch_doctor
 
 #     # Putting some things in `setup` can reduce the size of the
 #     # precompile file and potentially make loading faster.
-#     @model FS2000 precompile = true begin
+#     @model FS2000 begin
 #         dA[0] = exp(gam + z_e_a  *  e_a[x])
 #         log(m[0]) = (1 - rho) * log(mst)  +  rho * log(m[-1]) + z_e_m  *  e_m[x]
 #         - P[0] / (c[1] * P[1] * m[0]) + bet * P[1] * (alp * exp( - alp * (gam + log(e[1]))) * k[0] ^ (alp - 1) * n[1] ^ (1 - alp) + (1 - del) * exp( - (gam + log(e[1])))) / (c[2] * P[2] * m[1])=0
@@ -2731,7 +2724,7 @@ end # dispatch_doctor
 #         log_gp_obs[0] = log(gp_obs[0])
 #     end
 
-#     @parameters FS2000 silent = true precompile = true begin  
+#     @parameters FS2000 silent = true begin
 #         alp     = 0.356
 #         bet     = 0.993
 #         gam     = 0.0085
@@ -2748,13 +2741,13 @@ end # dispatch_doctor
 #     @compile_workload begin
 #         # all calls in this block will be precompiled, regardless of whether
 #         # they belong to your package or not (on Julia 1.8 and higher)
-#         @model RBC precompile = true begin
+#         @model RBC begin
 #             1  /  c[0] = (0.95 /  c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
 #             c[0] + k[0] = (1 - δ) * k[-1] + exp(z[0]) * k[-1]^α
 #             z[0] = 0.2 * z[-1] + 0.01 * eps_z[x]
 #         end
 
-#         @parameters RBC silent = true precompile = true begin
+#         @parameters RBC silent = true begin
 #             δ = 0.02
 #             α = 0.5
 #         end
@@ -2796,13 +2789,13 @@ include("./rrules.jl")
 # `nothing` on a cold precompile.
 @setup_workload begin
     @compile_workload begin
-        @model RBC_for_precompile precompile = true begin
+        @model RBC_for_precompile begin
             1  /  c[0] = (0.95 /  c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
             c[0] + k[0] = (1 - δ) * k[-1] + exp(z[0]) * k[-1]^α
             z[0] = 0.2 * z[-1] + 0.01 * eps_z[x]
         end
 
-        @parameters RBC_for_precompile silent = true precompile = true begin
+        @parameters RBC_for_precompile silent = true begin
             δ = 0.02
             α = 0.5
         end

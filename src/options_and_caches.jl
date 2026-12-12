@@ -1504,7 +1504,6 @@ function Constants(model_struct; T::Type = Float64, S::Type = Float64)
     constants( model_struct,
             post_parameters_macro(
                 Symbol[],
-                false,
                 :single_equation,
                 :ESCH,
                 120.0,
@@ -1615,7 +1614,6 @@ arguments replace the corresponding entries on `p`. All other fields are
 preserved. Accepted keyword arguments:
 
 - `parameters_as_function_of_parameters`
-- `precompile`
 - `ss_symbolic_mode`
 - `ss_solver_parameters_algorithm`
 - `ss_solver_parameters_maxtime`
@@ -1627,7 +1625,6 @@ preserved. Accepted keyword arguments:
 function update_post_parameters_macro(p::post_parameters_macro; kwargs...)
     return post_parameters_macro(
         get(kwargs, :parameters_as_function_of_parameters, p.parameters_as_function_of_parameters),
-        get(kwargs, :precompile, p.precompile),
         get(kwargs, :ss_symbolic_mode, p.ss_symbolic_mode),
         get(kwargs, :ss_solver_parameters_algorithm, p.ss_solver_parameters_algorithm),
         get(kwargs, :ss_solver_parameters_maxtime, p.ss_solver_parameters_maxtime),
@@ -1769,41 +1766,6 @@ function ensure_name_display_constants!(𝓂)
     return nothing
 end
 
-
-function set_up_name_display_cache(T::post_model_macro, calibration_equations_parameters)
-    var_has_curly = any(x -> contains(string(x), "◖"), T.var)
-    if var_has_curly
-        var_decomposed = decompose_name.(T.var)
-        var_axis = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in var_decomposed]
-    else
-        var_axis = T.var
-    end
-
-    if var_has_curly
-        calib_axis = replace.(string.(calibration_equations_parameters), "◖" => "{", "◗" => "}")
-    else
-        calib_axis = calibration_equations_parameters
-    end
-
-    exo_has_curly = any(x -> contains(string(x), "◖"), T.exo)
-    if exo_has_curly
-        exo_decomposed = decompose_name.(T.exo)
-        exo_axis_plain = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in exo_decomposed]
-        exo_axis_with_subscript = map(x -> Symbol(string(x) * "₍ₓ₎"), exo_axis_plain)
-    else
-        exo_axis_plain = T.exo
-        exo_axis_with_subscript = map(x -> Symbol(string(x) * "₍ₓ₎"), T.exo)
-    end
-
-    return (
-        var_axis = var_axis,
-        calib_axis = calib_axis,
-        exo_axis_plain = exo_axis_plain,
-        exo_axis_with_subscript = exo_axis_with_subscript,
-        var_has_curly = var_has_curly,
-        exo_has_curly = exo_has_curly,
-    )
-end
 
 
 function ensure_computational_constants!(constants::constants)
