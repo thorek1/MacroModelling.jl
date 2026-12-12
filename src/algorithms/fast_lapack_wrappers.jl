@@ -162,32 +162,20 @@ end
 
 # `solve_lu_left!` and `solve_lu_right!` above are the backend kernels used by
 # filters that own a FastLapack workspace directly.  The higher-order filters
-# instead own a `LinearSolve.LinearCache`; these two adapters reach the same
-# workspace and LU factors through `cacheval`.  They are intentionally not a
-# second solve implementation, and they are not a reason to replace the
-# generic Kalman path, whose direct workspace is faster on its tested shapes.
-function solve_linear_cache_lu_left!(cache::𝒮.LinearCache,
+# instead own a `dense_lu_cache`; these two adapters reach the same workspace
+# and LU factors.  They are intentionally not a second solve implementation,
+# and they are not a reason to replace the generic Kalman path, whose direct
+# workspace is faster on its tested shapes.
+function solve_linear_cache_lu_left!(cache::dense_lu_cache,
                                      B::AbstractVecOrMat{R}) where {R <: AbstractFloat}
-    cacheval = cache.cacheval
-    return solve_lu_left!(cache.A, B, cacheval.workspace, cacheval.factors)
+    return solve_lu_left!(cache.A, B, cache.workspace, cache.factors)
 end
 
-function solve_linear_cache_lu_right!(cache::𝒮.LinearCache,
+function solve_linear_cache_lu_right!(cache::dense_lu_cache,
                                       B::AbstractMatrix{R},
                                       rhs_t::AbstractMatrix{R}) where {R <: AbstractFloat}
-    cacheval = cache.cacheval
-    return solve_lu_right!(cache.A, B, cacheval.workspace, cacheval.factors, rhs_t)
+    return solve_lu_right!(cache.A, B, cache.workspace, cache.factors, rhs_t)
 end
-
-# Return-code checks for `LinearSolve.solve!` results.  The solution type is not
-# inferred concretely for the cached solvers, so these keep the `retcode`
-# comparisons type-stable (and free of `missing` in boolean position).
-function linear_solve_succeeded(sol)::Bool
-    retcode = sol.retcode
-    return (𝒮.SciMLBase.successful_retcode(retcode) || (retcode == 𝒮.SciMLBase.ReturnCode.Default))::Bool
-end
-
-linear_solve_failed(sol)::Bool = !linear_solve_succeeded(sol)
 
 # ─── Generalized Schur factorization ──────────────────────────────────────────
 

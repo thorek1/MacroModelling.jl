@@ -227,11 +227,12 @@ Create a workspace for nonlinear solvers (Levenberg-Marquardt and Newton).
 # Arguments
 - `func_buffer::Vector{T}`: Pre-allocated buffer for function evaluation
 - `jac_buffer::AbstractMatrix{T}`: Pre-allocated buffer for Jacobian
-- `chol_buffer::LinearCache`: Pre-allocated Cholesky factorization cache
-- `lu_buffer::LinearCache`: Pre-allocated LU factorization cache
+- `chol_buffer`: Pre-allocated Cholesky factorization cache
+- `lu_buffer`: Pre-allocated LU factorization cache
 """
 function Nonlinear_solver_workspace(func_buffer::Vector{T}, jac_buffer::AbstractMatrix{T}, 
-                                    chol_buffer::𝒮.LinearCache, lu_buffer::𝒮.LinearCache) where T <: Real
+                                    chol_buffer::Union{dense_cholesky_cache, sparse_cholesky_cache},
+                                    lu_buffer::Union{dense_lu_cache, sparse_lu_cache}) where T <: Real
     n = length(func_buffer)
     nonlinear_solver_workspace(
         func_buffer,          # func_buffer
@@ -309,10 +310,7 @@ function Find_shocks_workspace(::Type{TT} = Float64) where {TT <: Real}
 end
 
 function Higher_order_workspace(::Type{TT} = Float64, ::Type{SS} = Float64) where {TT <: Real, SS <: AbstractFloat}
-    empty_dx_prob = 𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0))
-    empty_dx_lu_buffer = 𝒮.init(empty_dx_prob,
-                                𝒮.FastLUFactorization(),
-                                verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    empty_dx_lu_buffer = lu_cache(zeros(Float64, 0, 0), zeros(Float64, 0))
     empty_lu_factors = zeros(Float64, 0, 0)
     empty_lu_ws = FastLapackInterface.LUWs(empty_lu_factors)
     higher_order_workspace(spzeros(TT,0,0),
@@ -377,14 +375,10 @@ function Higher_order_workspace(::Type{TT} = Float64, ::Type{SS} = Float64) wher
                         zeros(TT,0,0),  # ∂∇₁₊𝐒₁➕∇₁₀_3rd
                         zeros(TT,0,0),  # ∇₂t_∂out2_3rd
                         zeros(TT,0,0),  # mul_tmp_3rd
-                        # LinearSolve cache (FastLUFactorization) for SSS Newton iter ∂x \ Δx
+                        # Dense LU cache for SSS Newton iter ∂x \ Δx
                         empty_dx_lu_buffer,                              # dx_lu_buffer
-                        # LinearSolve cache (FastLUFactorization) for SSS common-block tmp \ vec
-                        let p = 𝒮.LinearProblem(zeros(Float64, 0, 0), zeros(Float64, 0))
-                            𝒮.init(p,
-                                   𝒮.FastLUFactorization(),
-                                   verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
-                        end,                                             # sss_tmp_lu_buffer
+                        # Dense LU cache for SSS common-block tmp \ vec
+                        lu_cache(zeros(Float64, 0, 0), zeros(Float64, 0)), # sss_tmp_lu_buffer
                         # Dedicated FastLapackInterface LU workspace for SSS pullback transpose solves
                         empty_lu_ws,                                      # fast_lu_ws_sss_pullback
                         (0, 0),                                           # fast_lu_dims_sss_pullback
@@ -429,17 +423,14 @@ end
 """
     ensure_dx_lu_buffer!(ws, ∂x, Δx)
 
-Ensure the LinearSolve cache `ws.dx_lu_buffer` is sized for the SSS Newton iter
+Ensure the dense LU cache `ws.dx_lu_buffer` is sized for the SSS Newton iter
 linear system `∂x * y = Δx`. If dimensions match, reuse the cache and just rebind
-`A` and `b`; otherwise re-`init` the cache (FastLUFactorization backend).
+`A` and `b`; otherwise create a new cache.
 """
 function ensure_dx_lu_buffer!(ws::higher_order_workspace, ∂x::AbstractMatrix{Float64}, Δx::AbstractVector{Float64})
     cache = ws.dx_lu_buffer
     if size(cache.A) != size(∂x) || length(cache.b) != length(Δx)
-        prob = 𝒮.LinearProblem(∂x, Δx)
-        ws.dx_lu_buffer = 𝒮.init(prob,
-                                 𝒮.FastLUFactorization(),
-                                 verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+        ws.dx_lu_buffer = lu_cache(∂x, Δx)
     else
         cache.A = ∂x
         cache.b = Δx
@@ -450,17 +441,14 @@ end
 """
     ensure_sss_tmp_lu_buffer!(ws, tmp, rhs)
 
-Ensure the LinearSolve cache `ws.sss_tmp_lu_buffer` is sized for the SSS common-block
+Ensure the dense LU cache `ws.sss_tmp_lu_buffer` is sized for the SSS common-block
 solve `tmp * y = rhs`. If dimensions match, reuse the cache and just rebind `A` and `b`;
-otherwise re-`init` the cache (FastLUFactorization backend).
+otherwise create a new cache.
 """
 function ensure_sss_tmp_lu_buffer!(ws::higher_order_workspace, tmp::AbstractMatrix{Float64}, rhs::AbstractVector{Float64})
     cache = ws.sss_tmp_lu_buffer
     if size(cache.A) != size(tmp) || length(cache.b) != length(rhs)
-        prob = 𝒮.LinearProblem(tmp, rhs)
-        ws.sss_tmp_lu_buffer = 𝒮.init(prob,
-                                      𝒮.FastLUFactorization(),
-                                      verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+        ws.sss_tmp_lu_buffer = lu_cache(tmp, rhs)
     else
         cache.A = tmp
         cache.b = rhs
@@ -491,10 +479,7 @@ function First_order_workspace(::Type{TT} = Float64, ::Type{SS} = Float64) where
     empty_lu_ws = FastLapackInterface.LUWs(empty_lu_factors)
     empty_sparse = spzeros(TT, 0, 0)
     empty_sparse_rhs = zeros(TT, 0)
-    empty_sparse_prob = 𝒮.LinearProblem(empty_sparse, empty_sparse_rhs)
-    empty_sparse_lu::𝒮.LinearCache = 𝒮.init(empty_sparse_prob,
-                                            𝒮.LUFactorization(),
-                                            verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+    empty_sparse_lu = lu_cache(empty_sparse, empty_sparse_rhs)
 
     first_order_workspace(
                     Sylvester_workspace(TT, SS),  # sylvester

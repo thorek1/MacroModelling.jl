@@ -253,7 +253,8 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if issparse(cached) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
+            # `isa` rather than `issparse`: packages loaded later (e.g. StructArrays via Zygote) add `issparse` methods, which would invalidate this precompiled code.
+            if (cached isa AbstractSparseMatrix) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
                 𝐀 = cached
             else
                 𝐀 = convert(typeof(𝐀), cached)
@@ -398,7 +399,7 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if issparse(cached) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
+            if (cached isa AbstractSparseMatrix) && size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached)
                 𝐀 = cached
             else
                 𝐀 = convert(typeof(𝐀), cached)
@@ -486,7 +487,7 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
-            if size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached) && !issparse(cached)
+            if size(𝐀) == size(cached) && eltype(𝐀) == eltype(cached) && !(cached isa AbstractSparseMatrix)
                 copyto!(𝐀, cached)
             else
                 𝐀 = Matrix{eltype(𝐀)}(cached)
@@ -564,7 +565,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_bicgstab!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_bicgstab!)
 
         vech!(b_vech, C)
 
@@ -595,7 +596,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_bicgstab!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_bicgstab!)
 
         copyto!(b, vec(C))
         Krylov.bicgstab!(workspace.bicgstab, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)
@@ -638,7 +639,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_gmres!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_gmres!)
 
         vech!(b_vech, C)
 
@@ -669,7 +670,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_gmres!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_gmres!)
 
         copyto!(b, vec(C))
         Krylov.gmres!(workspace.gmres, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)
@@ -712,7 +713,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             vech!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, n_vech, n_vech, true, true, lyapunov_vech_dqgmres!)
+        lyapunov_op = matrix_free_operator(Float64, n_vech, lyapunov_vech_dqgmres!)
 
         vech!(b_vech, C)
 
@@ -743,7 +744,7 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
             copyto!(sol, 𝐗)
         end
 
-        lyapunov_op = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, lyapunov_dqgmres!)
+        lyapunov_op = matrix_free_operator(Float64, length(C), lyapunov_dqgmres!)
 
         copyto!(b, vec(C))
         Krylov.dqgmres!(workspace.dqgmres, lyapunov_op, b, rtol = tol.rtol, atol = tol.atol)

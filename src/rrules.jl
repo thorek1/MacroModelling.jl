@@ -182,12 +182,12 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
         Δx = (A * x + B̂ * kron_x_aug_buf / 2 - x)
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return x, false
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         if i > 5 && isapprox(A * x + B̂ * kron_x_aug_buf / 2, x, rtol = tol)
             break
@@ -271,12 +271,12 @@ function rrule(::typeof(solve_stochastic_steady_state_newton),
 
         Δx = x̂ - x
         ensure_dx_lu_buffer!(ℂ, ∂x, Δx)
-        sol = 𝒮.solve!(ℂ.dx_lu_buffer)
+        linear_solved = solve_linear_cache!(ℂ.dx_lu_buffer)
 
-        if linear_solve_failed(sol)
+        if !linear_solved
             return (x, false), _ -> (NoTangent(), NoTangent(), zero(𝐒₁), zero(𝐒₂), zero(𝐒₃), NoTangent(), NoTangent(), NoTangent())
         end
-        copyto!(Δx, sol.u)
+        copyto!(Δx, ℂ.dx_lu_buffer.u)
 
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
@@ -532,10 +532,7 @@ function rrule(::typeof(get_NSSS_and_parameters),
         end
 
         if size(qme_ws.nsss_sparse_lu_buffer.A, 1) != rhs_n_rows || size(qme_ws.nsss_sparse_lu_buffer.A, 2) != rhs_n_rows
-            sparse_prob = 𝒮.LinearProblem(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
-            qme_ws.nsss_sparse_lu_buffer = 𝒮.init(sparse_prob,
-                                                  𝒮.LUFactorization(),
-                                                  verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+            qme_ws.nsss_sparse_lu_buffer = lu_cache(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
         else
             qme_ws.nsss_sparse_lu_buffer.A = ∂SS_equations_∂SS_and_pars
         end
@@ -543,9 +540,9 @@ function rrule(::typeof(get_NSSS_and_parameters),
         for j in 1:rhs_n_cols
             @views copyto!(qme_ws.nsss_sparse_rhs, ∂SS_equations_∂parameters[:, j])
             qme_ws.nsss_sparse_lu_buffer.b = qme_ws.nsss_sparse_rhs
-            sparse_sol = 𝒮.solve!(qme_ws.nsss_sparse_lu_buffer)
+            sparse_sol = solve_linear_cache!(qme_ws.nsss_sparse_lu_buffer)
 
-            if linear_solve_failed(sparse_sol)
+            if !sparse_sol
                 return (SS_and_pars, (10.0, iters)), x -> (NoTangent(), NoTangent(), NoTangent(), NoTangent())
             end
 
@@ -814,9 +811,9 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
     tmp_for_pullback = copy(tmp)
 
     ensure_sss_tmp_lu_buffer!(𝓂.workspaces.second_order, tmp, rhs)
-    tmp_sol = 𝒮.solve!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
+    tmp_linear_solved = solve_linear_cache!(𝓂.workspaces.second_order.sss_tmp_lu_buffer)
 
-    if linear_solve_failed(tmp_sol)
+    if !tmp_linear_solved
         common = (false,
                   all_SS,
                   SS_and_pars,
@@ -833,7 +830,7 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
         return common, pullback
     end
 
-    SSSstates = collect(tmp_sol.u)
+    SSSstates = collect(𝓂.workspaces.second_order.sss_tmp_lu_buffer.u)
     tmp_pb_lu_ws, tmp_pb_lu_dims = ensure_sss_pullback_fast_lu_workspace!(𝓂.workspaces.second_order, tmp_for_pullback)
     tmp_pb_lu_ws, tmp_pb_lu_dims, solved_tmp_pb_lu, tmp_pb_lu = factorize_lu!(Val(:FastLapack), tmp_for_pullback, tmp_pb_lu_ws, tmp_pb_lu_dims)
     𝓂.workspaces.second_order.fast_lu_ws_sss_pullback = tmp_pb_lu_ws
@@ -1815,9 +1812,30 @@ end
 initial_state_pullback_tangent(initial_state::AbstractVector{<:AbstractVector}, tangent) = tangent
 initial_state_pullback_tangent(initial_state, tangent) = tangent
 
+# The data container enters only through the observables and the data matrix,
+# so this wrapper extracts both and calls the matrix-based rule below. The large
+# rule then compiles once per data element type instead of once per `KeyedArray`
+# type (axis key types, views, adjoints).
 function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray,
+                parameter_values::Vector{S},
+                initial_state::Union{Vector{V},Vector{Vector{V}}};
+                kwargs...) where {S <: Real, V <: Real}
+    observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
+
+    dt = if collect(axiskeys(data, 1)) isa Vector{String}
+        collect(rekey(data, 1 => axiskeys(data, 1) .|> Meta.parse .|> replace_indices)(observables))
+    else
+        collect(data(observables))
+    end
+
+    return get_loglikelihood_rrule(𝓂, observables, dt, parameter_values, initial_state; kwargs...)
+end
+
+function get_loglikelihood_rrule(𝓂::ℳ,
+                observables::Vector{Symbol},
+                dt::Matrix,
                 parameter_values::Vector{S},
                 initial_state::Union{Vector{V},Vector{Vector{V}}};
                 steady_state_function::SteadyStateFunctionType = missing,
@@ -1867,8 +1885,6 @@ function rrule(::typeof(get_loglikelihood),
                             sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
                             sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
-
-    observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
 
     solve!(𝓂, opts = opts, steady_state_function = steady_state_function, algorithm = algorithm)
 
@@ -1926,11 +1942,6 @@ function rrule(::typeof(get_loglikelihood),
     level_override_zeroes_third_state = initial_state isa AbstractVector{<:Real} && length(initial_state) == nVars && algorithm == :pruned_third_order
 
     # ── step 2: data_in_deviations = dt .- SS_and_pars[obs_indices] ──
-    dt = if collect(axiskeys(data, 1)) isa Vector{String}
-        collect(rekey(data, 1 => axiskeys(data, 1) .|> Meta.parse .|> replace_indices)(observables))
-    else
-        collect(data(observables))
-    end
 
     # Mirror the public wrapper's boundary trimming so the inner likelihood
     # rrules see the same retained sample as the primal path.
@@ -6316,7 +6327,7 @@ function rrule(::typeof(calculate_second_order_solution),
                 ws.pow_iters = pow_iters_captured_2nd
                 ws.pow_capture = false
             end
-            ∂C, solved = solve_sylvester_equation(At, Bt, ∂𝐒₂, ws,
+            ∂C, solved = solve_sylvester_equation(float64_matrix_if(S, At), Bt, ∂𝐒₂, ws,
                                                   sylvester_algorithm = sylv_alg_2nd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.second_order.ad.sylvester,
@@ -8543,7 +8554,7 @@ function rrule(::typeof(calculate_third_order_solution),
                 ws.pow_iters = pow_iters_captured_3rd
                 ws.pow_capture = false
             end
-            ∂C_adj, slvd = solve_sylvester_equation(At, Bt_adj, ∂𝐒₃, ws,
+            ∂C_adj, slvd = solve_sylvester_equation(float64_matrix_if(S, At), Bt_adj, ∂𝐒₃, ws,
                                                   sylvester_algorithm = sylv_alg_3rd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.third_order.ad.sylvester,
@@ -17720,8 +17731,9 @@ function rrule(::typeof(calculate_loglikelihood),
 
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    lyap_ws = ensure_lyapunov_workspace!(workspaces, T.nVars, :first_order)
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx, observables_index))
+    # sized to the filtered states (the Lyapunov solve is on A), so the workspace is not rebuilt per call
+    lyap_ws = ensure_lyapunov_workspace!(workspaces, length(observables_and_states), :first_order)
     observables_sorted = sort(observables_index)
     I_nVars = idx_constants.diag_nVars
 

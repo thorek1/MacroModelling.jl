@@ -750,7 +750,7 @@ function packed_stein3_krylov(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{
         ℒ.mul!(reshape(out, p, nc), M, packed_kron3_right(Y, H), -1.0, 1.0)
         return out
     end
-    op = LinearOperators.LinearOperator(Float64, N, N, false, false, stein_operator!)
+    op = matrix_free_operator(Float64, N, stein_operator!)
     b = vec(copy(R))
     rtol = min(tol / 100, 1e-12)
     itmax = min(5000, max(500, round(Int, sqrt(N * 10))))

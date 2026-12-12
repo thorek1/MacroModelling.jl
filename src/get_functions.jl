@@ -3672,12 +3672,16 @@ And data, 4×4 Matrix{Float64}:
         # Hoist covariance rrule call for shared use across variance/std_dev/covariance/correlation
         if variance || standard_deviation || covariance || correlation
             if algorithm == :pruned_second_order
-                _cov_result, cov_pb = rrule(calculate_second_order_moments_with_covariance, 𝓂.parameter_values, 𝓂, opts = opts)
+                _cov_result, cov_pb = rrule(calculate_second_order_covariance, 𝓂.parameter_values, 𝓂, opts = opts)
                 covar_dcmp = _cov_result[1]
-                n_cov_tuple = 15
+                n_cov_tuple = 4
             elseif algorithm == :pruned_third_order
-                cov_obs = (covariance || correlation) ? :full_covar : variables
-                _cov_result, cov_pb = rrule(calculate_third_order_moments, 𝓂.parameter_values, cov_obs, 𝓂, opts = opts)
+                if pruned_third_order_closed_form_applies(𝓂)
+                    _cov_result, cov_pb = rrule(calculate_third_order_covariance, 𝓂.parameter_values, 𝓂, opts = opts)
+                else
+                    cov_obs = (covariance || correlation) ? :full_covar : variables
+                    _cov_result, cov_pb = rrule(calculate_third_order_moments, 𝓂.parameter_values, cov_obs, 𝓂, opts = opts)
+                end
                 covar_dcmp = _cov_result[1]
                 n_cov_tuple = 4
             else
@@ -3751,7 +3755,10 @@ And data, 4×4 Matrix{Float64}:
         end
 
 
-        if covariance || correlation
+        # `cov_pb` is set above whenever `covariance || correlation`; the
+        # `!== nothing` check narrows its type so that no call on `nothing`
+        # is inferred (such a call invalidates the precompiled code on load).
+        if (covariance || correlation) && cov_pb !== nothing
             # Compute full covariance Jacobian via VJP from hoisted rrule
             np_cov2 = length(𝓂.parameter_values)
             nv_cov2 = size(covar_dcmp, 1)
@@ -3847,12 +3854,14 @@ And data, 4×4 Matrix{Float64}:
 
         if variance
             if algorithm == :pruned_second_order
-                covar_dcmp, Σᶻ₂, state_μ, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂, ∇₂, solved = calculate_second_order_moments_with_covariance(𝓂.parameter_values, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = calculate_second_order_covariance(𝓂.parameter_values, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
             elseif algorithm == :pruned_third_order
-                covar_dcmp, state_μ, _, solved = calculate_third_order_moments(𝓂.parameter_values, variables, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = pruned_third_order_closed_form_applies(𝓂) ?
+                    calculate_third_order_covariance(𝓂.parameter_values, 𝓂, opts = opts) :
+                    calculate_third_order_moments(𝓂.parameter_values, variables, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
@@ -3877,12 +3886,14 @@ And data, 4×4 Matrix{Float64}:
 
         if standard_deviation
             if algorithm == :pruned_second_order
-                covar_dcmp, Σᶻ₂, state_μ, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂, ∇₂, solved = calculate_second_order_moments_with_covariance(𝓂.parameter_values, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = calculate_second_order_covariance(𝓂.parameter_values, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
             elseif algorithm == :pruned_third_order
-                covar_dcmp, state_μ, _, solved = calculate_third_order_moments(𝓂.parameter_values, variables, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = pruned_third_order_closed_form_applies(𝓂) ?
+                    calculate_third_order_covariance(𝓂.parameter_values, 𝓂, opts = opts) :
+                    calculate_third_order_moments(𝓂.parameter_values, variables, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
@@ -3903,12 +3914,14 @@ And data, 4×4 Matrix{Float64}:
 
         if covariance
             if algorithm == :pruned_second_order
-                covar_dcmp, Σᶻ₂, state_μ, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂, ∇₂, solved = calculate_second_order_moments_with_covariance(𝓂.parameter_values, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = calculate_second_order_covariance(𝓂.parameter_values, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
             elseif algorithm == :pruned_third_order
-                covar_dcmp, state_μ, _, solved = calculate_third_order_moments(𝓂.parameter_values, :full_covar, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = pruned_third_order_closed_form_applies(𝓂) ?
+                    calculate_third_order_covariance(𝓂.parameter_values, 𝓂, opts = opts) :
+                    calculate_third_order_moments(𝓂.parameter_values, :full_covar, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
@@ -3927,12 +3940,15 @@ And data, 4×4 Matrix{Float64}:
 
         if correlation
             if algorithm == :pruned_second_order
-                covar_dcmp, Σᶻ₂, state_μ, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂, ∇₂, solved = calculate_second_order_moments_with_covariance(𝓂.parameter_values, 𝓂, opts = opts)
+                # closed form on the states (falls back to the augmented-state path itself)
+                covar_dcmp, state_μ, _, solved = calculate_second_order_covariance(𝓂.parameter_values, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end
             elseif algorithm == :pruned_third_order
-                covar_dcmp, state_μ, _, solved = calculate_third_order_moments(𝓂.parameter_values, :full_covar, 𝓂, opts = opts)
+                covar_dcmp, state_μ, _, solved = pruned_third_order_closed_form_applies(𝓂) ?
+                    calculate_third_order_covariance(𝓂.parameter_values, 𝓂, opts = opts) :
+                    calculate_third_order_moments(𝓂.parameter_values, :full_covar, 𝓂, opts = opts)
                 if mean
                     var_means = KeyedArray(state_μ[var_idx];  Variables = axis1)
                 end

@@ -31,7 +31,6 @@ import NLopt
 import SparseArrays
 import SparseArrays: SparseMatrixCSC, SparseVector, AbstractSparseArray, AbstractSparseMatrix, sparse!, spzeros, nnz, issparse, nonzeros #, sparse, droptol!, sparsevec, spdiagm, findnz#, sparse!
 import LinearAlgebra as ℒ
-import LinearSolve as 𝒮
 import FastLapackInterface
 # import LinearAlgebra: mul!
 # import Octavian: matmul!
@@ -41,9 +40,16 @@ import BlockTriangularForm
 import Subscripts: super, sub
 import Krylov
 import Krylov: GmresWorkspace, DqgmresWorkspace, BicgstabWorkspace
-import LinearOperators
 import DataStructures: CircularBuffer, OrderedDict
-import MacroTools: unblock, postwalk, prewalk, @capture, flatten, rmlines
+import MacroTools: unblock, @capture, flatten, rmlines
+
+# Own copies of `MacroTools.postwalk`/`prewalk` (same definitions). IRTools, a
+# Zygote dependency, adds `MacroTools.postwalk` methods; with the MacroTools
+# functions, loading Zygote would invalidate the precompiled parser code.
+expression_walk(x, inner, outer) = outer(x)
+expression_walk(x::Expr, inner, outer) = outer(Expr(x.head, map(inner, x.args)...))
+postwalk(f, x) = expression_walk(x, x -> postwalk(f, x), f)
+prewalk(f, x) = expression_walk(f(x), x -> prewalk(f, x), identity)
 
 # import SpeedMapping: speedmapping
 import REPL
@@ -130,6 +136,7 @@ include("./symbolic/expressions.jl")
 include("./symbolic/derivatives.jl")
 include("./symbolic/solve.jl")
 include("./symbolic/codegen.jl")
+include("./algorithms/linear_solve_cache.jl")
 include("structures.jl")
 include("./steady_state/solver_parameters.jl")
 include("options_and_caches.jl")
@@ -2828,6 +2835,27 @@ include("./rrules.jl")
             silent = true,
             verbose = false,
         )
+
+        # Warm the default-option calls of the common workflows: moments with
+        # parameter derivatives, higher-order solutions and moments, and the
+        # log-likelihood with its reverse-mode rule (used by Zygote and other
+        # ChainRules-based AD backends).
+        get_std(RBC_for_precompile)
+        get_irf(RBC_for_precompile, algorithm = :pruned_second_order)
+        get_irf(RBC_for_precompile, algorithm = :third_order)
+        get_std(RBC_for_precompile, algorithm = :pruned_second_order)
+
+        simulated_data = simulate(RBC_for_precompile)([:c], :, :simulate)
+        data = KeyedArray(collect(simulated_data), Variables = [:c], Periods = 1:size(simulated_data, 2))
+        parameter_values = RBC_for_precompile.parameter_values
+
+        for algorithm in (:first_order, :pruned_second_order)
+            get_loglikelihood(RBC_for_precompile, data, parameter_values, algorithm = algorithm)
+            loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values, algorithm = algorithm)
+            pullback(1.0)
+        end
+        loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values)
+        pullback(1.0)
     end
 end
 

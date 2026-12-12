@@ -1118,39 +1118,77 @@ end
 #
 # No m³-sized product and no permutation matrix.
 function add_sym_pair_term!(Xt::AbstractMatrix{T}, ∇₂::SparseMatrixCSC, Z::AbstractMatrix, Wp::AbstractMatrix) where T
+    Zd = Z isa Matrix ? Z : Matrix(Z)
+    Wd = Wp isa Matrix ? Wp : Matrix(Wp)
+    Z_rowused = vec(any(!iszero, Zd, dims = 2))
+    W_rowused = vec(any(!iszero, Wd, dims = 2))
+    eq_rows = sparse_rows(∇₂)
+    # equations in chunks, each chunk reuses its own buffers (no per-equation allocations)
+    nchunks = min(length(eq_rows), 4 * Threads.nthreads())
+    nchunks == 0 && return Xt
+    @sync for chunk in Iterators.partition(eachindex(eq_rows), cld(length(eq_rows), nchunks))
+        Threads.@spawn add_sym_pair_term_chunk!(Xt, eq_rows, chunk, Zd, Wd, Z_rowused, W_rowused)
+    end
+    return Xt
+end
+
+# `a × b` matrix on the first `a * b` entries of `buf` (grown if needed);
+# contiguous, so BLAS takes it directly
+function buffer_matrix(buf::Vector{T}, a::Int, b::Int) where T
+    length(buf) < a * b && resize!(buf, a * b)
+    return reshape(view(buf, 1:(a * b)), a, b)
+end
+
+function add_sym_pair_term_chunk!(Xt::AbstractMatrix{T}, eq_rows, chunk, Z::Matrix, Wp::Matrix,
+                                  Z_rowused::AbstractVector{Bool}, W_rowused::AbstractVector{Bool}) where T
     n_args_W = size(Wp, 1)
     m = size(Z, 2)
-    Z_rowused = vec(any(!iszero, Z, dims = 2))
-    W_rowused = vec(any(!iszero, Wp, dims = 2))
-    eq_rows = sparse_rows(∇₂)
-    Threads.@threads for eq in eachindex(eq_rows)
+    P = size(Wp, 2)
+    rb_list = Int[]; rc_list = Int[]
+    rb_pos = zeros(Int, size(Z, 1)); rc_pos = zeros(Int, n_args_W)
+    H_buf = T[]; Zs_buf = T[]; Y_buf = T[]; Ws_buf = T[]
+    G = Matrix{T}(undef, m, P)
+    for eq in chunk
         entries = eq_rows[eq]
         isempty(entries) && continue
-        rb_list = Int[]; rc_list = Int[]
-        rb_pos = Dict{Int, Int}(); rc_pos = Dict{Int, Int}()
+        empty!(rb_list); empty!(rc_list)
         for (col, _) in entries
             lin = col - 1
             rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
             (Z_rowused[rb] && W_rowused[rc]) || continue
-            haskey(rc_pos, rc) || (push!(rc_list, rc); rc_pos[rc] = length(rc_list))
-            haskey(rb_pos, rb) || (push!(rb_list, rb); rb_pos[rb] = length(rb_list))
+            rc_pos[rc] == 0 && (push!(rc_list, rc); rc_pos[rc] = length(rc_list))
+            rb_pos[rb] == 0 && (push!(rb_list, rb); rb_pos[rb] = length(rb_list))
         end
-        isempty(rc_list) && continue
-        H = zeros(T, length(rb_list), length(rc_list))
-        for (col, v) in entries
-            lin = col - 1
-            rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
-            (Z_rowused[rb] && W_rowused[rc]) || continue
-            H[rb_pos[rb], rc_pos[rc]] += v
+        if !isempty(rc_list)
+            nb = length(rb_list); nc = length(rc_list)
+            H = buffer_matrix(H_buf, nb, nc)
+            fill!(H, zero(T))
+            for (col, v) in entries
+                lin = col - 1
+                rc = lin % n_args_W + 1; rb = lin ÷ n_args_W + 1
+                (Z_rowused[rb] && W_rowused[rc]) || continue
+                H[rb_pos[rb], rc_pos[rc]] += v
+            end
+            Zs = buffer_matrix(Zs_buf, nb, m)               # Z[rb_list, :]
+            @inbounds for j in 1:m, (r, rb) in enumerate(rb_list)
+                Zs[r, j] = Z[rb, j]
+            end
+            Ws = buffer_matrix(Ws_buf, nc, P)               # Wp[rc_list, :]
+            @inbounds for j in 1:P, (r, rc) in enumerate(rc_list)
+                Ws[r, j] = Wp[rc, j]
+            end
+            Y = buffer_matrix(Y_buf, nc, m)
+            ℒ.mul!(Y, H', Zs)                              # Y = Hᵀ Z[rb_list, :]       (|rc| × m)
+            ℒ.mul!(G, Y', Ws)                              # G = Yᵀ Wp[rc_list, :]      (m × m(m+1)/2)
+            x = view(Xt, :, eq)
+            t = 0
+            @inbounds for i in 1:m, k in 1:i, l in 1:k
+                t += 1
+                x[t] += G[i, packed_pair_index(k, l)] + G[k, packed_pair_index(i, l)] + G[l, packed_pair_index(i, k)]
+            end
         end
-        Y = H' * Z[rb_list, :]                    # |rc| × m
-        G = Y' * Wp[rc_list, :]                   # m × m(m+1)/2
-        x = view(Xt, :, eq)
-        t = 0
-        @inbounds for i in 1:m, k in 1:i, l in 1:k
-            t += 1
-            x[t] += G[i, packed_pair_index(k, l)] + G[k, packed_pair_index(i, l)] + G[l, packed_pair_index(i, k)]
-        end
+        for rb in rb_list; rb_pos[rb] = 0; end
+        for rc in rc_list; rc_pos[rc] = 0; end
     end
     return Xt
 end
@@ -1213,46 +1251,66 @@ end
 # as three GEMM contractions of the small symmetric derivative cube of the
 # arguments the equation references (Rust: slices M_a = Σ_bc f_abc Z_b Z_cᵀ).
 function add_kron3_term!(Xt::AbstractMatrix{T}, ∇₃::SparseMatrixCSC, Z::AbstractMatrix) where T
-    m = size(Z, 2)
-    Z_rowused = vec(any(!iszero, Z, dims = 2))
+    Zd = Z isa Matrix ? Z : Matrix(Z)
+    Z_rowused = vec(any(!iszero, Zd, dims = 2))
     eq_rows = sparse_rows(∇₃)
-    pair_index = [packed_pair_index(max(k, l), min(k, l)) for k in 1:m, l in 1:m]
-    Threads.@threads for eq in eachindex(eq_rows)
+    # equations in chunks, each chunk reuses its own buffers (no per-equation allocations)
+    nchunks = min(length(eq_rows), 4 * Threads.nthreads())
+    nchunks == 0 && return Xt
+    @sync for chunk in Iterators.partition(eachindex(eq_rows), cld(length(eq_rows), nchunks))
+        Threads.@spawn add_kron3_term_chunk!(Xt, eq_rows, chunk, Zd, Z_rowused, eltype(∇₃))
+    end
+    return Xt
+end
+
+function add_kron3_term_chunk!(Xt::AbstractMatrix{T}, eq_rows, chunk, Z::Matrix,
+                               Z_rowused::AbstractVector{Bool}, ::Type{V}) where {T, V}
+    m = size(Z, 2)
+    args = Int[]; pos = zeros(Int, size(Z, 1))
+    decoded = Tuple{Int, Int, Int, V}[]
+    F_buf = T[]; Zs_buf = T[]; T1_buf = T[]; T2_buf = T[]
+    G = Matrix{T}(undef, m, m * m)
+    for eq in chunk
         entries = eq_rows[eq]
         isempty(entries) && continue
-        args = Int[]; pos = Dict{Int, Int}()
-        decoded = Tuple{Int, Int, Int, eltype(∇₃)}[]
+        empty!(args); empty!(decoded)
         for (col, v) in entries
             i, j, k = packed_triple_from_index(col)
             (Z_rowused[i] && Z_rowused[j] && Z_rowused[k]) || continue
             for a in (i, j, k)
-                haskey(pos, a) || (push!(args, a); pos[a] = length(args))
+                pos[a] == 0 && (push!(args, a); pos[a] = length(args))
             end
             push!(decoded, (i, j, k, v))
         end
-        isempty(args) && continue
-        q = length(args)
-        F = zeros(T, q, q, q)
-        for (i, j, k, v) in decoded
-            a, b, c = pos[i], pos[j], pos[k]
-            for (x, y, z) in ((a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a))
-                F[x, y, z] = v
+        if !isempty(args)
+            q = length(args)
+            F = buffer_matrix(F_buf, q * q, q)              # symmetric cube, (a,b) × c
+            fill!(F, zero(T))
+            for (i, j, k, v) in decoded
+                a, b, c = pos[i], pos[j], pos[k]
+                for (x, y, z) in ((a, b, c), (a, c, b), (b, a, c), (b, c, a), (c, a, b), (c, b, a))
+                    F[x + (y - 1) * q, z] = v
+                end
+            end
+            Zs = buffer_matrix(Zs_buf, q, m)                # Z[args, :]
+            @inbounds for j in 1:m, (r, a) in enumerate(args)
+                Zs[r, j] = Z[a, j]
+            end
+            T1 = buffer_matrix(T1_buf, q * q, m)
+            ℒ.mul!(T1, F, Zs)                              # T1[(a,b), l] = Σ_c F[a,b,c] Z[c,l]
+            T2 = buffer_matrix(T2_buf, q, m * m)            # a × (k, l)
+            for l in 1:m
+                ℒ.mul!(view(T2, :, ((l - 1) * m + 1):(l * m)), reshape(view(T1_buf, ((l - 1) * q * q + 1):(l * q * q)), q, q), Zs)  # T2[a, k, l] = Σ_b T1[a,b,l] Z[b,k]
+            end
+            ℒ.mul!(G, Zs', T2)                             # G[i, (k,l)] = Σ_a Z[a,i] T2[a,k,l]
+            x = view(Xt, :, eq)
+            t = 0
+            @inbounds for i in 1:m, k in 1:i, l in 1:k
+                t += 1
+                x[t] += G[i, (l - 1) * m + k]
             end
         end
-        Zs = Z[args, :]                                   # q × m
-        T1 = reshape(F, q * q, q) * Zs                    # (a,b) × l
-        T2 = Array{T}(undef, q, m, m)                     # a × k × l
-        T1r = reshape(T1, q, q, m)
-        for l in 1:m
-            T2[:, :, l] = view(T1r, :, :, l) * Zs         # a × k
-        end
-        G = Zs' * reshape(T2, q, m * m)                    # i × (k, l)
-        x = view(Xt, :, eq)
-        t = 0
-        @inbounds for i in 1:m, k in 1:i, l in 1:k
-            t += 1
-            x[t] += G[i, (l - 1) * m + k]
-        end
+        for a in args; pos[a] = 0; end
     end
     return Xt
 end

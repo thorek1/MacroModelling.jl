@@ -33,7 +33,7 @@ import MacroModelling:
     compressed_kron³_power!, compressed_kron², compressed_kron³,
     compressed_kron²_power, compressed_kron³_power,
     compressed_pair_hessian!, compressed_triple_hessian!,
-    ensure_sss_kron_buffers!,
+    ensure_sss_kron_buffers!, lu_cache, solve_linear_cache!,
     # Constants
     DEFAULT_SOLVER_PARAMETERS, DEFAULT_QME_ALGORITHM
 
@@ -41,7 +41,6 @@ import ForwardDiff
 const ℱ = ForwardDiff
 
 import LinearAlgebra as ℒ
-import LinearSolve as 𝒮
 import SparseArrays
 import SparseArrays: SparseMatrixCSC, SparseVector, AbstractSparseMatrix, sparse, sparsevec, spzeros
 
@@ -684,10 +683,7 @@ function MacroModelling.get_NSSS_and_parameters(𝓂::ℳ,
             end
 
             if size(qme_ws.nsss_sparse_lu_buffer.A) != (rhs_n_rows, rhs_n_rows)
-                sparse_prob = 𝒮.LinearProblem(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
-                qme_ws.nsss_sparse_lu_buffer = 𝒮.init(sparse_prob,
-                                                      𝒮.LUFactorization(),
-                                                      verbose = isdefined(𝒮, :LinearVerbosity) ? 𝒮.LinearVerbosity(𝒮.SciMLLogging.Minimal()) : false)
+                qme_ws.nsss_sparse_lu_buffer = lu_cache(∂SS_equations_∂SS_and_pars, qme_ws.nsss_sparse_rhs)
             else
                 qme_ws.nsss_sparse_lu_buffer.A = ∂SS_equations_∂SS_and_pars
             end
@@ -696,9 +692,9 @@ function MacroModelling.get_NSSS_and_parameters(𝓂::ℳ,
             for j in 1:rhs_n_cols
                 @views copyto!(qme_ws.nsss_sparse_rhs, ∂SS_equations_∂parameters[:, j])
                 qme_ws.nsss_sparse_lu_buffer.b = qme_ws.nsss_sparse_rhs
-                sparse_sol = 𝒮.solve!(qme_ws.nsss_sparse_lu_buffer)
+                sparse_sol = solve_linear_cache!(qme_ws.nsss_sparse_lu_buffer)
 
-                if sparse_sol.retcode != 𝒮.SciMLBase.ReturnCode.Default && !𝒮.SciMLBase.successful_retcode(sparse_sol.retcode)
+                if !sparse_sol
                     sparse_solved = false
                     break
                 end
@@ -1284,10 +1280,11 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
                                                 
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    lyap_ws = ensure_lyapunov_workspace!(workspaces, T.nVars, :first_order)
     kalman_ws = workspaces.kalman
 
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx, observables_index))
+    # sized to the filtered states (the Lyapunov solve is on A), so the workspace is not rebuilt per call
+    lyap_ws = ensure_lyapunov_workspace!(workspaces, length(observables_and_states), :first_order)
     observables_sorted = sort(observables_index)
     I_nVars = idx_constants.diag_nVars
 
