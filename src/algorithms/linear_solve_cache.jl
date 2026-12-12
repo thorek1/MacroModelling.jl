@@ -106,9 +106,29 @@ function solve_linear_cache!(cache::dense_cholesky_cache)::Bool
     return true
 end
 
+# true if the UMFPACK factorization `F` (0-based pattern) was built on the
+# sparsity pattern of `A` (1-based)
+function same_sparsity_pattern(F::SparseArrays.UMFPACK.UmfpackLU, A::SparseMatrixCSC)
+    size(F) == size(A) || return false
+    colptr = SparseArrays.getcolptr(A)
+    rowval = SparseArrays.rowvals(A)
+    (length(F.colptr) == length(colptr) && length(F.rowval) == length(rowval)) || return false
+    @inbounds for i in eachindex(colptr)
+        F.colptr[i] == colptr[i] - 1 || return false
+    end
+    @inbounds for i in eachindex(rowval)
+        F.rowval[i] == rowval[i] - 1 || return false
+    end
+    return true
+end
+
 function solve_linear_cache!(cache::sparse_lu_cache)::Bool
     if cache.isfresh
-        factors = ℒ.lu(cache.A, check = false)
+        F = cache.factors
+        # same pattern: numeric refactorization on the stored symbolic analysis
+        factors = F !== nothing && same_sparsity_pattern(F, cache.A) ?
+            ℒ.lu!(F, cache.A, check = false) :
+            ℒ.lu(cache.A, check = false)
         ℒ.issuccess(factors) || return false
         cache.factors = factors
         cache.isfresh = false
