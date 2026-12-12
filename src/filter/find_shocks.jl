@@ -955,7 +955,6 @@ function find_square_shocks(initial_guess, pairs, triples, pair_jacobian,
     trial = similar(x)
     step = similar(x)
     jacobian = similar(linear)
-    traub = TRAUB_SQUARE_SHOCKS[] && eltype(x) === Float64
     scale = shock_polynomial_residual!(residual, part, pairs, triples, x,
                                         linear, quadratic, cubic, target)
     for _ in 1:min(max_iter, 60)
@@ -997,22 +996,6 @@ function find_square_shocks(initial_guess, pairs, triples, pair_jacobian,
                 copyto!(residual, trial_residual)
                 scale = trial_scale
                 accepted = true
-                if traub && alpha == 1
-                    # Traub: second correction at the Newton point with the same
-                    # factorisation (third-order convergence); kept only if it
-                    # lowers the residual further.
-                    ℒ.ldiv!(step, factor, residual)
-                    if all(isfinite, step)
-                        @. trial = x - step
-                        trial_scale = shock_polynomial_residual!(trial_residual, part, pairs,
-                            triples, trial, linear, quadratic, cubic, target)
-                        if ℒ.norm(trial_residual) < trial_norm
-                            copyto!(x, trial)
-                            copyto!(residual, trial_residual)
-                            scale = trial_scale
-                        end
-                    end
-                end
                 break
             end
             alpha /= 2

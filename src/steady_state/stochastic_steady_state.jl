@@ -312,26 +312,12 @@ function solve_stochastic_steady_state_newton(::Val{:second_order},
         end
         copyto!(Δx, sol.u)
 
-        if i > SSS_MIN_NEWTON_ITERS_2ND[] && isapprox(x̂, x, rtol = tol)
+        if i > 3 && isapprox(x̂, x, rtol = tol)
             break
         end
 
         # x += Δx
-        residual = TRAUB_SSS[] ? ℒ.norm(x̂ - x) : zero(R)
         ℒ.axpy!(-1, Δx, x)
-
-        if TRAUB_SSS[] && R === Float64 && B isa SparseMatrixCSC{Float64, Int}
-            # Traub: second correction at the Newton point, same factorisation.
-            copyto!(x_aug, 1, x, 1, nPast)
-            x̂_y = A * x
-            packed_quadratic_value!(x̂_y, B, x_aug)
-            @. x̂_y -= x
-            if all(isfinite, x̂_y) && ℒ.norm(x̂_y) < residual
-                ℂ.dx_lu_buffer.b = x̂_y
-                sol2 = 𝒮.solve!(ℂ.dx_lu_buffer)
-                linear_solve_failed(sol2) || ℒ.axpy!(-1, sol2.u, x)
-            end
-        end
     end
 
     # end # timeit_debug
@@ -557,42 +543,6 @@ function packed_cubic_value_jacobian!(f::AbstractVector{Float64}, J::AbstractMat
 end
 
 
-# Value-only versions of the two packed walks (for the Traub correction, which
-# needs the residual at the Newton point but not its Jacobian).
-function packed_quadratic_value!(f::AbstractVector{Float64}, B::SparseMatrixCSC{Float64}, x::AbstractVector{Float64})
-    rows = SparseArrays.rowvals(B); vals = SparseArrays.nonzeros(B)
-    n = length(x)
-    p = 0
-    @inbounds for i in 1:n, j in 1:i
-        p += 1
-        p > size(B, 2) && return nothing
-        rng = SparseArrays.nzrange(B, p)
-        isempty(rng) && continue
-        val = (i == j ? 0.5 : 1.0) * x[i] * x[j]
-        for q in rng
-            f[rows[q]] += vals[q] * val
-        end
-    end
-    return nothing
-end
-
-function packed_cubic_value!(f::AbstractVector{Float64}, C::SparseMatrixCSC{Float64}, x::AbstractVector{Float64})
-    rows = SparseArrays.rowvals(C); vals = SparseArrays.nonzeros(C)
-    n = length(x)
-    p = 0
-    @inbounds for i in 1:n, j in 1:i, k in 1:j
-        p += 1
-        p > size(C, 2) && return nothing
-        rng = SparseArrays.nzrange(C, p)
-        isempty(rng) && continue
-        val = (i == k ? 1 / 6 : (i == j || j == k) ? 0.5 : 1.0) * x[i] * x[j] * x[k]
-        for q in rng
-            f[rows[q]] += vals[q] * val
-        end
-    end
-    return nothing
-end
-
 # Residual map x̂ = A x + B w²(x)/2 + C w³(x)/6 and its Jacobian minus I,
 # for x = x_aug[1:nPast] (x_aug[end] = 1).
 function third_order_sss_map!(x̂::AbstractVector{Float64}, ∂x::AbstractMatrix{Float64},
@@ -652,7 +602,6 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
     Bs = B isa SparseMatrixCSC ? B : sparse(B)
     Cs = C isa SparseMatrixCSC ? C : sparse(C)
     x̂ = zeros(nPast)
-    x̂_y = zeros(nPast)
     ∂x = zeros(nPast, nPast)
     best_residual = Inf
     stalled = 0
@@ -660,7 +609,7 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
         copyto!(x_aug, 1, x, 1, nPast)
         third_order_sss_map!(x̂, ∂x, A, Bs, Cs, x_aug, nPast)
 
-        if i > SSS_MIN_NEWTON_ITERS_3RD[] && isapprox(x̂, x, rtol = tol)
+        if i > 5 && isapprox(x̂, x, rtol = tol)
             break
         end
 
@@ -687,20 +636,6 @@ function solve_stochastic_steady_state_newton(::Val{:third_order},
 
         # x += Δx
         ℒ.axpy!(-1, Δx, x)
-
-        if TRAUB_SSS[]
-            # Traub: second correction at the Newton point, same factorisation.
-            copyto!(x_aug, 1, x, 1, nPast)
-            ℒ.mul!(x̂_y, A, view(x_aug, 1:nPast))
-            packed_quadratic_value!(x̂_y, Bs, x_aug)
-            packed_cubic_value!(x̂_y, Cs, x_aug)
-            @. x̂_y -= x
-            if all(isfinite, x̂_y) && ℒ.norm(x̂_y) < residual
-                ℂ.dx_lu_buffer.b = x̂_y
-                sol2 = 𝒮.solve!(ℂ.dx_lu_buffer)
-                linear_solve_failed(sol2) || ℒ.axpy!(-1, sol2.u, x)
-            end
-        end
     end
 
     copyto!(x_aug, 1, x, 1, nPast)
