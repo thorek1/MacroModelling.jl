@@ -1,5 +1,47 @@
 @stable default_mode = "disable" begin
 
+# Normalise a `shocks` argument (String names and KeyedArray String keys to Symbols).
+@unstable function normalize_shocks_input(shocks)
+    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
+
+    return shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
+end
+
+# Shock history (nExo x periods) and shock indices for an IRF from a normalised `shocks`
+# argument: a shock matrix, a KeyedArray of shocks (with `keyed_periods` columns), or a
+# shock selection.
+function shock_history_from_input(shocks, constants::constants, periods::Int, keyed_periods::Int)
+    T = constants.post_model_macro
+
+    if shocks isa Matrix{Float64}
+        @assert size(shocks)[1] == T.nExo "Number of rows of provided shock matrix does not correspond to number of shocks. Please provide matrix with as many rows as there are shocks in the model (model has $(T.nExo) shocks)."
+
+        shock_history = zeros(T.nExo, periods)
+
+        shock_history[:,1:size(shocks)[2]] = shocks
+
+        shock_idx = Int[1]
+    elseif shocks isa KeyedArray{Float64}
+        shock_input = map(x->Symbol(replace(string(x),"₍ₓ₎" => "")),axiskeys(shocks)[1])
+
+        @assert length(setdiff(shock_input, T.exo)) == 0 "Provided shocks are not part of the model. Use `get_shocks(𝓂)` to list valid shock names."
+
+        shock_history = zeros(T.nExo, keyed_periods)
+
+        shock_history[indexin(shock_input,T.exo),1:size(shocks)[2]] = shocks
+
+        shock_idx = Int[1]
+    else
+        raw_idx = parse_shocks_input_to_index(shocks,constants)
+        shock_idx = raw_idx isa Integer ? Int[raw_idx] : collect(Int, raw_idx)
+        shock_history = zeros(T.nExo, periods)
+    end
+
+    return shock_history, shock_idx
+end
+
+
+
 
 @unstable function compute_irf_responses(𝓂::ℳ,
                                 state_update::Function,
@@ -86,46 +128,15 @@ function irf(state_update::Function,
 
     pruning = initial_state isa Vector{Vector{Float64}}
 
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
+    shocks = normalize_shocks_input(shocks)
 
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
-
-    if shocks isa Matrix{Float64}
-        @assert size(shocks)[1] == T.nExo "Number of rows of provided shock matrix does not correspond to number of shocks. Please provide matrix with as many rows as there are shocks in the model."
-
-        # periods += size(shocks)[2]
-
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[:,1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks isa KeyedArray{Float64}
-        shock_input = map(x->Symbol(replace(string(x),"₍ₓ₎" => "")),axiskeys(shocks)[1])
-
-        # periods += size(shocks)[2]
-
-        @assert length(setdiff(shock_input, T.exo)) == 0 "Provided shocks are not part of the model. Use `get_shocks(𝓂)` to list valid shock names."
-        
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[indexin(shock_input,T.exo),1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    else
-        raw_idx = parse_shocks_input_to_index(shocks,constants)
-        shock_idx = raw_idx isa Integer ? Int[raw_idx] : collect(Int, raw_idx)
-        shock_history = zeros(T.nExo, periods)
-    end
+    shock_history, shock_idx = shock_history_from_input(shocks, constants, periods, periods)
 
     var_idx = parse_variables_input_to_index(variables, constants) |> sort
 
     axis1 = T.var[var_idx]
         
-    if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-    end
+    axis1 = display_names(axis1)
 
     always_solved = true
 
@@ -201,10 +212,7 @@ function irf(state_update::Function,
 
         axis2 = shocks isa Union{Symbol_input,String_input} ? T.exo[shock_idx] : [:Shock_matrix]
 
-        if any(x -> contains(string(x), "◖"), axis2)
-            axis2_decomposed = decompose_name.(axis2)
-            axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-        end
+        axis2 = display_names(axis2)
     
         return KeyedArray(Y[var_idx,:,:] .+ level[var_idx];  Variables = axis1, Periods = 1:periods, Shocks = axis2)
     end
@@ -226,46 +234,15 @@ end
 
     pruning = initial_state isa Vector{Vector{Float64}}
 
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
+    shocks = normalize_shocks_input(shocks)
 
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
-
-    if shocks isa Matrix{Float64}
-        @assert size(shocks)[1] == T.nExo "Number of rows of provided shock matrix does not correspond to number of shocks. Please provide matrix with as many rows as there are shocks in the model."
-
-        # periods += size(shocks)[2]
-
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[:,1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks isa KeyedArray{Float64}
-        shock_input = map(x->Symbol(replace(string(x),"₍ₓ₎" => "")),axiskeys(shocks)[1])
-
-        # periods += size(shocks)[2]
-
-        @assert length(setdiff(shock_input, T.exo)) == 0 "Provided shocks are not part of the model. Use `get_shocks(𝓂)` to list valid shock names."
-        
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[indexin(shock_input,T.exo),1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    else
-        raw_idx = parse_shocks_input_to_index(shocks,constants)
-        shock_idx = raw_idx isa Integer ? Int[raw_idx] : collect(Int, raw_idx)
-        shock_history = zeros(T.nExo, periods)
-    end
+    shock_history, shock_idx = shock_history_from_input(shocks, constants, periods, periods)
 
     var_idx = parse_variables_input_to_index(variables, constants) |> sort
 
     axis1 = T.var[var_idx]
         
-    if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-    end
+    axis1 = display_names(axis1)
 
     if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
@@ -325,10 +302,7 @@ end
 
         axis2 = shocks isa Union{Symbol_input,String_input} ? T.exo[shock_idx] : [:Shock_matrix]
         
-        if any(x -> contains(string(x), "◖"), axis2)
-            axis2_decomposed = decompose_name.(axis2)
-            axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-        end
+        axis2 = display_names(axis2)
     
         return KeyedArray(Y[var_idx,:,:] .+ level[var_idx];  Variables = axis1, Periods = 1:periods, Shocks = axis2)
     end
@@ -351,40 +325,15 @@ function girf(state_update::Function,
 
     pruning = initial_state isa Vector{Vector{Float64}}
 
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
+    shocks = normalize_shocks_input(shocks)
 
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
-
-    if shocks isa Matrix{Float64}
-        @assert size(shocks)[1] == T.nExo "Number of rows of provided shock matrix does not correspond to number of shocks. Please provide matrix with as many rows as there are shocks in the model (model has $(T.nExo) shocks)."
-
-        # periods += size(shocks)[2]
-
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[:,1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks isa KeyedArray{Float64}
-        shock_input = map(x->Symbol(replace(string(x),"₍ₓ₎" => "")),axiskeys(shocks)[1])
-
-        # periods += size(shocks)[2]
-
-        @assert length(setdiff(shock_input, T.exo)) == 0 "Provided shocks are not part of the model. Use `get_shocks(𝓂)` to list valid shock names."
-
-        shock_history = zeros(T.nExo, periods + 1)
-
-        shock_history[indexin(shock_input,T.exo),1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks == :simulate
+    if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
+
 
         shock_idx = Int[1]
     else
-        raw_idx = parse_shocks_input_to_index(shocks,constants)
-        shock_idx = raw_idx isa Integer ? Int[raw_idx] : collect(Int, raw_idx)
-        shock_history = zeros(T.nExo, periods)
+        shock_history, shock_idx = shock_history_from_input(shocks, constants, periods, periods + 1)
     end
 
     var_idx = parse_variables_input_to_index(variables, constants) |> sort
@@ -502,17 +451,11 @@ function girf(state_update::Function,
     
     axis1 = T.var[var_idx]
         
-    if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-    end
+    axis1 = display_names(axis1)
 
     axis2 = shocks isa Union{Symbol_input,String_input} ? T.exo[shock_idx] : [:Shock_matrix]
 
-    if any(x -> contains(string(x), "◖"), axis2)
-        axis2_decomposed = decompose_name.(axis2)
-        axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-    end
+    axis2 = display_names(axis2)
 
     return KeyedArray(Y[var_idx,2:end,:] .+ level[var_idx];  Variables = axis1, Periods = 1:periods, Shocks = axis2)
 end
@@ -534,42 +477,17 @@ function girf(state_update::Function,
 
     pruning = initial_state isa Vector{Vector{Float64}}
 
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
+    shocks = normalize_shocks_input(shocks)
 
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
-
-    if shocks isa Matrix{Float64}
-        @assert size(shocks)[1] == T.nExo "Number of rows of provided shock matrix does not correspond to number of shocks. Please provide matrix with as many rows as there are shocks in the model."
-
-        # periods += size(shocks)[2]
-
-        shock_history = zeros(T.nExo, periods)
-
-        shock_history[:,1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks isa KeyedArray{Float64}
-        shock_input = map(x->Symbol(replace(string(x),"₍ₓ₎" => "")),axiskeys(shocks)[1])
-
-        # periods += size(shocks)[2]
-
-        @assert length(setdiff(shock_input, T.exo)) == 0 "Provided shocks are not part of the model. Use `get_shocks(𝓂)` to list valid shock names."
-
-        shock_history = zeros(T.nExo, periods + 1)
-
-        shock_history[indexin(shock_input,T.exo),1:size(shocks)[2]] = shocks
-
-        shock_idx = Int[1]
-    elseif shocks == :simulate
+    if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
         
         shock_history[contains.(string.(T.exo),"ᵒᵇᶜ"),:] .= 0
 
+
         shock_idx = Int[1]
     else
-        raw_idx = parse_shocks_input_to_index(shocks,constants)
-        shock_idx = raw_idx isa Integer ? Int[raw_idx] : collect(Int, raw_idx)
-        shock_history = zeros(T.nExo, periods)
+        shock_history, shock_idx = shock_history_from_input(shocks, constants, periods, periods + 1)
     end
 
     var_idx = parse_variables_input_to_index(variables, constants) |> sort
@@ -693,17 +611,11 @@ function girf(state_update::Function,
     
     axis1 = T.var[var_idx]
         
-    if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-    end
+    axis1 = display_names(axis1)
 
     axis2 = shocks isa Union{Symbol_input,String_input} ? T.exo[shock_idx] : [:Shock_matrix]
 
-    if any(x -> contains(string(x), "◖"), axis2)
-        axis2_decomposed = decompose_name.(axis2)
-        axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-    end
+    axis2 = display_names(axis2)
 
     return KeyedArray(Y[var_idx,2:end,:] .+ level[var_idx];  Variables = axis1, Periods = 1:periods, Shocks = axis2)
 end

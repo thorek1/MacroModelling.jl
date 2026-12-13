@@ -2856,7 +2856,6 @@ function compressed_kron²_power(a::AbstractVector)
     return compressed_kron²_power!(out, a)
 end
 
-compressed_kron²_same!(out::AbstractVector, a::AbstractVector) = compressed_kron²_power!(out, a)
 
 function compressed_kron²!(out::AbstractVector, a::AbstractVector, b::AbstractVector)
     a === b && return compressed_kron²_power!(out, a)
@@ -3085,9 +3084,6 @@ function compressed_kron²_power_vjp!(da::AbstractVector, cotangent::AbstractVec
     return da
 end
 
-compressed_kron²_same_vjp!(da::AbstractVector, cotangent::AbstractVector,
-                           a::AbstractVector, scale = one(eltype(da))) =
-    compressed_kron²_power_vjp!(da, cotangent, a, scale)
 
 function compressed_kron³_vjp!(da::AbstractVector, db::AbstractVector,
                                dc::AbstractVector, cotangent::AbstractVector,
@@ -3177,10 +3173,6 @@ function compressed_kron³_power_vjp!(da::AbstractVector, cotangent::AbstractVec
     end
     return da
 end
-
-compressed_kron³_same_vjp!(da::AbstractVector, cotangent::AbstractVector,
-                           a::AbstractVector, scale = one(eltype(da))) =
-    compressed_kron³_power_vjp!(da, cotangent, a, scale)
 
 """Accumulate the VJP of `compressed_kron³(a, a, I)` with respect to `a`."""
 function compressed_kron³_identity_vjp!(da::AbstractVector,

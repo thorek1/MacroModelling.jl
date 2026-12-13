@@ -221,11 +221,6 @@ function build_ivashchenko_kalman_system_from_constants(cons, 𝐒,
             curvature_pair_local, curvature_pair_columns)
 end
 
-build_ivashchenko_kalman_system(𝓂::ℳ, 𝐒, oi::Vector{Int}, order::Symbol;
-                                keep_all_rows::Bool = true) =
-    build_ivashchenko_kalman_system_from_constants(𝓂.constants, 𝐒, oi, order;
-                                                   keep_all_rows = keep_all_rows)
-
 const IVASHCHENKO_PRUNED_THIRD_MAX_BYTES = 768 * 1024^2
 
 @inline function pruned_ivashchenko_effective_index(stage::Int, i::Int,
@@ -448,11 +443,6 @@ function build_pruned_ivashchenko_kalman_system_from_constants(cons, 𝐒,
                         keep_rows, nKeep, state_output_positions, measurement_rows,
                         effective_solution, effective_dv))
 end
-
-build_pruned_ivashchenko_kalman_system(𝓂::ℳ, 𝐒, oi::Vector{Int}, order::Symbol;
-                                       keep_all_rows::Bool = false) =
-    build_pruned_ivashchenko_kalman_system_from_constants(𝓂.constants, 𝐒, oi, order;
-                                                          keep_all_rows = keep_all_rows)
 
 function pruned_ivashchenko_solution_matrix_pullback(sys, effective_bar, solution_matrices)
     original_bar = [zeros(eltype(effective_bar[1]), size(solution_matrices[1])),

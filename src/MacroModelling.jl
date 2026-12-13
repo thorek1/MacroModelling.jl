@@ -445,9 +445,7 @@ end
                                 periods::Int,
                                 𝓂::ℳ; 
                                 maxlog::Int = DEFAULT_MAXLOG)
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
-
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
+    shocks = normalize_shocks_input(shocks)
     
     shocks = 𝓂.constants.post_model_macro.nExo == 0 ? :none : shocks
 

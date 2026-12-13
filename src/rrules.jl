@@ -928,6 +928,29 @@ function rrule(::typeof(prepare_stochastic_steady_state_base_terms),
     return common, pullback
 end
 
+# Result and pullback of a stochastic steady state rrule whose solve failed: the
+# tangents of the steady state outputs flow back through `common_pullback` only.
+empty_sss_terms(::Val{:second}) = (zeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0))
+empty_sss_terms(::Val{:third}) = (zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
+
+function failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_terms::Tuple)
+    result = (all_SS, false, SS_and_pars, solution_error, empty_terms...)
+    pullback = function (Δresult)
+        Δ = unthunk(Δresult)
+        Δsss = zeros(Float64, length(all_SS))
+        ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
+        if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
+            v1 = Δ[1]
+            v3 = Δ[3]
+            Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
+            ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
+        end
+        common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
+        return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
+    end
+    return result, pullback
+end
+
 function rrule(::typeof(calculate_stochastic_steady_state),
                 ::Val{:second_order},
                 parameters::Vector{Float64},
@@ -942,22 +965,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     ok, all_SS, SS_and_pars, solution_error, ∇₁, ∇₂, 𝐒₁, 𝐒₂_raw, SSSstates, _ = common
 
     if !ok
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:second)))
     end
 
     𝐒₂ = sparse(𝐒₂_raw)::SparseMatrixCSC{Float64, Int}
@@ -973,22 +981,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     SSSstates_final, converged::Bool = newton_result
 
     if !converged
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:second)))
     end
 
     state = A * SSSstates_final + B̂ * compressed_kron²(vcat(SSSstates_final,1), vcat(SSSstates_final,1)) / 2
@@ -1072,22 +1065,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     ok, all_SS, SS_and_pars, solution_error, ∇₁, ∇₂, 𝐒₁, 𝐒₂_raw, SSSstates, _ = common
 
     if !ok
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:second)))
     end
 
     𝐒₂ = sparse(𝐒₂_raw)::SparseMatrixCSC{Float64, Int}
@@ -1164,22 +1142,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     ok, all_SS, SS_and_pars, solution_error, ∇₁, ∇₂, 𝐒₁, 𝐒₂_raw, SSSstates, _ = common
 
     if !ok
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:third)))
     end
 
     𝐒₂ = sparse(𝐒₂_raw)::SparseMatrixCSC{Float64, Int}
@@ -1199,22 +1162,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
               parameter_values = parameters)
 
     if !solved3
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:third)))
     end
 
     𝐒₃̂ = sparse(𝐒₃)::SparseMatrixCSC{Float64, Int}
@@ -1231,22 +1179,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     SSSstates_final, converged::Bool = newton_result
 
     if !converged
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:third)))
     end
 
     aug_sss = vcat(SSSstates_final, 1)
@@ -1368,22 +1301,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     ok, all_SS, SS_and_pars, solution_error, ∇₁, ∇₂, 𝐒₁, 𝐒₂_raw, SSSstates, _ = common
 
     if !ok
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:third)))
     end
 
     𝐒₂ = sparse(𝐒₂_raw)::SparseMatrixCSC{Float64, Int}
@@ -1403,22 +1321,7 @@ function rrule(::typeof(calculate_stochastic_steady_state),
               parameter_values = parameters)
 
     if !solved3
-        result = (all_SS, false, SS_and_pars, solution_error,
-                  zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0), zeros(Float64,0,0), spzeros(Float64,0,0), spzeros(Float64,0,0))
-        pullback = function (Δresult)
-            Δ = unthunk(Δresult)
-            Δsss = zeros(Float64, length(all_SS))
-            ΔSS_and_pars = zeros(Float64, length(SS_and_pars))
-            if !(Δ isa Union{NoTangent, AbstractZero}) && hasmethod(getindex, Tuple{typeof(Δ), Int})
-                v1 = Δ[1]
-                v3 = Δ[3]
-                Δsss = v1 isa Union{NoTangent, AbstractZero} ? Δsss : v1
-                ΔSS_and_pars = v3 isa Union{NoTangent, AbstractZero} ? ΔSS_and_pars : v3
-            end
-            common_tangents = common_pullback((NoTangent(), Δsss, ΔSS_and_pars, NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()))
-            return NoTangent(), NoTangent(), common_tangents[2], NoTangent()
-        end
-        return result, pullback
+        return failed_sss_rrule(all_SS, SS_and_pars, solution_error, common_pullback, empty_sss_terms(Val(:third)))
     end
 
     𝐒₃̂ = sparse(𝐒₃)::SparseMatrixCSC{Float64, Int}

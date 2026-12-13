@@ -1,5 +1,28 @@
 @stable default_mode = "disable" begin
 
+# Scale factors tried in turn by the shock rescue step of the LagrangeNewton
+# find_shocks (the third-order variant uses the first 194).
+const SHOCK_RESCUE_SCALES = (
+    10.0, 50.0, 200.0, 400.0, 800.0, 3e3, 1e4, 3e4, 1e5, 3e5, 1e6, 3e6, 1e7, 3e7, 1e8,
+    3e8, 1e9, 3e9, 1e10, 3e10, 1e11, 3e11, 1e12, 3e12, 1e13, 3e13, 1e14, 3e14, 1e15,
+    3e15, 1e16, 3e16, 1e17, 3e17, 1e18, 1e19, 1e20, 1e21, 3e21, 1e22, 3e22, 1e23, 3e23,
+    1e24, 3e24, 1e25, 3e25, 1e26, 3e26, 1e27, 3e27, 1e28, 3e28, 1e29, 3e29, 1e30, 3e30,
+    1e31, 3e31, 1e32, 3e32, 1e33, 3e33, 1e34, 3e34, 1e35, 3e35, 1e36, 3e36, 1e37, 3e37,
+    1e38, 3e38, 1e39, 3e39, 1e40, 3e40, 1e41, 3e41, 1e42, 3e42, 1e43, 3e43, 1e44, 3e44,
+    1e45, 3e45, 1e46, 3e46, 1e47, 3e47, 1e48, 3e48, 1e49, 3e49, 1e50, 3e50, 1e51, 3e51,
+    1e52, 3e52, 1e53, 3e53, 1e54, 3e54, 1e55, 3e55, 1e56, 3e56, 1e57, 3e57, 1e58, 3e58,
+    1e59, 3e59, 1e60, 3e60, 1e61, 3e61, 1e62, 3e62, 1e63, 3e63, 1e64, 3e64, 1e65, 3e65,
+    1e66, 3e66, 1e67, 3e67, 1e68, 3e68, 1e69, 3e69, 1e70, 3e70, 1e71, 3e71, 1e72, 3e72,
+    1e73, 3e73, 1e74, 3e74, 1e75, 3e75, 1e76, 3e76, 1e77, 3e77, 1e78, 3e78, 1e79, 3e79,
+    1e80, 3e80, 1e81, 3e81, 1e82, 3e82, 1e83, 3e83, 1e84, 3e84, 1e85, 3e85, 1e86, 3e86,
+    1e87, 3e87, 1e88, 3e88, 1e89, 3e89, 1e90, 3e90, 1e91, 3e91, 1e92, 3e92, 1e93, 3e93,
+    1e94, 3e94, 1e95, 3e95, 1e96, 3e96, 1e97, 3e97, 1e98, 3e98, 1e99, 3e99, 1e100,
+    3e100, 1e101, 3e101, 1e102, 3e102, 1e103, 3e103, 1e104, 3e104, 1e105, 3e105, 1e106,
+    3e106, 1e107, 3e107, 1e108, 3e108, 1e109, 3e109, 1e110, 3e110, 1e111, 3e111, 1e112,
+    3e112, 1e113, 3e113, 1e114, 3e114, 1e115, 3e115, 1e116, 3e116, 1e117, 3e117, 1e118,
+    3e118, 1e119, 3e119, 1e120)
+
+
 # Algorithms
 # - LagrangeNewton: fast, but no guarantee of convergence to global minimum
 # - COBYLA: best known chances of convergence to global minimum; ok speed for third order; lower tol on optimality conditions (1e-7)
@@ -1416,47 +1439,7 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
         rtol5s = R(1e-12)
         rtol5 = R(1e-10)
         nbrs5 = max(128, 16 * n)
-        scales5 = (R(10), R(50), R(200), R(400), R(800), R(3e3), R(1e4),
-                   R(3e4), R(1e5), R(3e5), R(1e6), R(3e6), R(1e7), R(3e7),
-                   R(1e8), R(3e8), R(1e9), R(3e9), R(1e10), R(3e10), R(1e11),
-                   R(3e11), R(1e12), R(3e12), R(1e13), R(3e13), R(1e14),
-                   R(3e14), R(1e15), R(3e15), R(1e16), R(3e16), R(1e17),
-                   R(3e17), R(1e18), R(1e19), R(1e20), R(1e21), R(3e21),
-                   R(1e22), R(3e22), R(1e23), R(3e23), R(1e24), R(3e24),
-                   R(1e25), R(3e25), R(1e26), R(3e26), R(1e27), R(3e27),
-                   R(1e28), R(3e28), R(1e29), R(3e29), R(1e30), R(3e30),
-                   R(1e31), R(3e31), R(1e32), R(3e32), R(1e33), R(3e33),
-                   R(1e34), R(3e34), R(1e35), R(3e35), R(1e36), R(3e36),
-                   R(1e37), R(3e37), R(1e38), R(3e38), R(1e39), R(3e39),
-                   R(1e40), R(3e40), R(1e41), R(3e41), R(1e42), R(3e42),
-                   R(1e43), R(3e43), R(1e44), R(3e44), R(1e45), R(3e45),
-                   R(1e46), R(3e46), R(1e47), R(3e47), R(1e48), R(3e48),
-                   R(1e49), R(3e49), R(1e50), R(3e50), R(1e51), R(3e51),
-                   R(1e52), R(3e52), R(1e53), R(3e53), R(1e54), R(3e54),
-                   R(1e55), R(3e55), R(1e56), R(3e56), R(1e57), R(3e57),
-                   R(1e58), R(3e58), R(1e59), R(3e59), R(1e60), R(3e60),
-                   R(1e61), R(3e61), R(1e62), R(3e62), R(1e63), R(3e63),
-                   R(1e64), R(3e64), R(1e65), R(3e65), R(1e66), R(3e66),
-                   R(1e67), R(3e67), R(1e68), R(3e68), R(1e69), R(3e69),
-                   R(1e70), R(3e70), R(1e71), R(3e71), R(1e72), R(3e72),
-                   R(1e73), R(3e73), R(1e74), R(3e74), R(1e75), R(3e75),
-                   R(1e76), R(3e76), R(1e77), R(3e77), R(1e78), R(3e78),
-                   R(1e79), R(3e79), R(1e80), R(3e80), R(1e81), R(3e81),
-                   R(1e82), R(3e82), R(1e83), R(3e83), R(1e84), R(3e84),
-                   R(1e85), R(3e85), R(1e86), R(3e86), R(1e87), R(3e87),
-                   R(1e88), R(3e88), R(1e89), R(3e89), R(1e90), R(3e90),
-                   R(1e91), R(3e91), R(1e92), R(3e92), R(1e93), R(3e93),
-                   R(1e94), R(3e94), R(1e95), R(3e95), R(1e96), R(3e96),
-                   R(1e97), R(3e97), R(1e98), R(3e98), R(1e99), R(3e99),
-                   R(1e100), R(3e100), R(1e101), R(3e101), R(1e102),
-                   R(3e102), R(1e103), R(3e103), R(1e104), R(3e104),
-                   R(1e105), R(3e105), R(1e106), R(3e106), R(1e107),
-                   R(3e107), R(1e108), R(3e108), R(1e109), R(3e109),
-                   R(1e110), R(3e110), R(1e111), R(3e111), R(1e112),
-                   R(3e112), R(1e113), R(3e113), R(1e114), R(3e114),
-                   R(1e115), R(3e115), R(1e116), R(3e116), R(1e117),
-                   R(3e117), R(1e118), R(3e118), R(1e119), R(3e119),
-                   R(1e120))
+        scales5 = map(R, SHOCK_RESCUE_SCALES)
         best_cand5 = zeros(R, n)
         best_cand_n5 = R(Inf)
         best_found5 = false
@@ -1783,38 +1766,7 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
         rtol5s = R(1e-12)
         rtol5 = R(1e-10)
         nbrs5 = max(128, 16 * n)
-        scales5_3 = (R(10), R(50), R(200), R(400), R(800), R(3e3), R(1e4),
-                   R(3e4), R(1e5), R(3e5), R(1e6), R(3e6), R(1e7), R(3e7),
-                   R(1e8), R(3e8), R(1e9), R(3e9), R(1e10), R(3e10), R(1e11),
-                   R(3e11), R(1e12), R(3e12), R(1e13), R(3e13), R(1e14),
-                   R(3e14), R(1e15), R(3e15), R(1e16), R(3e16), R(1e17),
-                   R(3e17), R(1e18), R(1e19), R(1e20), R(1e21), R(3e21),
-                   R(1e22), R(3e22), R(1e23), R(3e23), R(1e24), R(3e24),
-                   R(1e25), R(3e25), R(1e26), R(3e26), R(1e27), R(3e27),
-                   R(1e28), R(3e28), R(1e29), R(3e29), R(1e30), R(3e30),
-                   R(1e31), R(3e31), R(1e32), R(3e32), R(1e33), R(3e33),
-                   R(1e34), R(3e34), R(1e35), R(3e35), R(1e36), R(3e36),
-                   R(1e37), R(3e37), R(1e38), R(3e38), R(1e39), R(3e39),
-                   R(1e40), R(3e40), R(1e41), R(3e41), R(1e42), R(3e42),
-                   R(1e43), R(3e43), R(1e44), R(3e44), R(1e45), R(3e45),
-                   R(1e46), R(3e46), R(1e47), R(3e47), R(1e48), R(3e48),
-                   R(1e49), R(3e49), R(1e50), R(3e50), R(1e51), R(3e51),
-                   R(1e52), R(3e52), R(1e53), R(3e53), R(1e54), R(3e54),
-                   R(1e55), R(3e55), R(1e56), R(3e56), R(1e57), R(3e57),
-                   R(1e58), R(3e58), R(1e59), R(3e59), R(1e60), R(3e60),
-                   R(1e61), R(3e61), R(1e62), R(3e62), R(1e63), R(3e63),
-                   R(1e64), R(3e64), R(1e65), R(3e65), R(1e66), R(3e66),
-                   R(1e67), R(3e67), R(1e68), R(3e68), R(1e69), R(3e69),
-                   R(1e70), R(3e70), R(1e71), R(3e71), R(1e72), R(3e72),
-                   R(1e73), R(3e73), R(1e74), R(3e74), R(1e75), R(3e75),
-                   R(1e76), R(3e76), R(1e77), R(3e77), R(1e78), R(3e78),
-                   R(1e79), R(3e79), R(1e80), R(3e80), R(1e81), R(3e81),
-                   R(1e82), R(3e82), R(1e83), R(3e83), R(1e84), R(3e84),
-                   R(1e85), R(3e85), R(1e86), R(3e86), R(1e87), R(3e87),
-                   R(1e88), R(3e88), R(1e89), R(3e89), R(1e90), R(3e90),
-                   R(1e91), R(3e91), R(1e92), R(3e92), R(1e93), R(3e93),
-                   R(1e94), R(3e94), R(1e95), R(3e95), R(1e96), R(3e96),
-                   R(1e97), R(3e97), R(1e98), R(3e98), R(1e99))
+        scales5_3 = ntuple(i -> R(SHOCK_RESCUE_SCALES[i]), 194)
         best_cand5 = zeros(R, n)
         best_cand_n5 = R(Inf)
         best_found5 = false

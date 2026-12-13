@@ -715,6 +715,12 @@ function decompose_name(name::Symbol)
     return result
 end
 
+# Display form of names that carry curly-brace indices (`k◖H◗` is shown as "k{H}").
+display_name_strings(names) = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in decompose_name.(names)]
+
+# `names` as is, or their display strings if any name carries curly-brace indices.
+display_names(names) = any(x -> contains(string(x), "◖"), names) ? display_name_strings(names) : names
+
 function get_possible_indices_for_name(name::Symbol, all_names::Vector{Symbol})
     indices = filter(x -> length(x) < 3 && x[1] == name, decompose_name.(all_names))
 

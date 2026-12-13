@@ -3786,23 +3786,15 @@ function second_order_warmup_observation_and_jacobian(state0::AbstractVector{R},
     return y_pred, jac
 end
 
-function solve_second_order_joint_warmup_shocks_with_jacobian(state0::AbstractVector{R},
-                                                              target::AbstractVector{R},
-                                                              𝐒¹⁻ᵛ::AbstractMatrix{R},
-                                                              𝐒¹ᵉ::AbstractMatrix{R},
-                                                              𝐒²⁻ᵛ::AbstractMatrix{R},
-                                                              𝐒²⁻ᵉ::AbstractMatrix{R},
-                                                              𝐒²ᵉ::AbstractMatrix{R},
-                                                              𝐒⁻¹::AbstractMatrix{R},
-                                                              𝐒⁻²::AbstractMatrix{R},
-                                                              warmup_iterations::Int,
-                                                              ws::inversion_workspace{R},
-                                                              I_aug::AbstractMatrix{<:Real},
-                                                              I_state_vol::AbstractMatrix{<:Real},
-                                                              I_exo::AbstractMatrix{<:Real};
-                                                              max_iter::Int = 60,
-                                                              tol::Real = 1e-10) where R <: Real
-    n_exo = size(𝐒¹ᵉ, 2)
+# Gauss-Newton (minimum-norm) solve for the stacked warmup shocks z with
+# observe(reshape(z, n_exo, warmup_iterations)) == target. `observe` returns the
+# observation and its Jacobian with respect to z. Returns (z, jacobian, matched).
+function solve_joint_warmup_shocks(observe::F,
+                                   target::AbstractVector{R},
+                                   n_exo::Int,
+                                   warmup_iterations::Int;
+                                   max_iter::Int = 60,
+                                   tol::Real = 1e-10) where {F, R <: Real}
     n_obs = length(target)
 
     if warmup_iterations <= 0
@@ -3818,25 +3810,16 @@ function solve_second_order_joint_warmup_shocks_with_jacobian(state0::AbstractVe
 
     for _ in 1:max_iter
         warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = second_order_warmup_observation_and_jacobian(state0,
-                                                                       warmup_shocks,
-                                                                       𝐒¹⁻ᵛ,
-                                                                       𝐒¹ᵉ,
-                                                                       𝐒²⁻ᵛ,
-                                                                       𝐒²⁻ᵉ,
-                                                                       𝐒²ᵉ,
-                                                                       𝐒⁻¹,
-                                                                       𝐒⁻²,
-                                                                       ws,
-                                                                       I_aug,
-                                                                       I_state_vol,
-                                                                       I_exo)
+        y_new, jac_new = observe(warmup_shocks)
         copyto!(y, y_new)
         copyto!(jac, jac_new)
         r .= target .- y
 
         residual = ℒ.norm(r) / max(ℒ.norm(target), ℒ.norm(y), 1.0)
-        residual < tol && (matched = true; break)
+        if residual < tol
+            matched = true
+            break
+        end
 
         JJt = jac * jac'
         JJt_lu = ℒ.lu(JJt, check = false)
@@ -3854,19 +3837,7 @@ function solve_second_order_joint_warmup_shocks_with_jacobian(state0::AbstractVe
 
     if !matched
         warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = second_order_warmup_observation_and_jacobian(state0,
-                                                                       warmup_shocks,
-                                                                       𝐒¹⁻ᵛ,
-                                                                       𝐒¹ᵉ,
-                                                                       𝐒²⁻ᵛ,
-                                                                       𝐒²⁻ᵉ,
-                                                                       𝐒²ᵉ,
-                                                                       𝐒⁻¹,
-                                                                       𝐒⁻²,
-                                                                       ws,
-                                                                       I_aug,
-                                                                       I_state_vol,
-                                                                       I_exo)
+        y_new, jac_new = observe(warmup_shocks)
         copyto!(y, y_new)
         copyto!(jac, jac_new)
         r .= target .- y
@@ -3874,6 +3845,26 @@ function solve_second_order_joint_warmup_shocks_with_jacobian(state0::AbstractVe
     end
 
     return z, jac, matched
+end
+
+function solve_second_order_joint_warmup_shocks_with_jacobian(state0::AbstractVector{R},
+                                                              target::AbstractVector{R},
+                                                              𝐒¹⁻ᵛ::AbstractMatrix{R},
+                                                              𝐒¹ᵉ::AbstractMatrix{R},
+                                                              𝐒²⁻ᵛ::AbstractMatrix{R},
+                                                              𝐒²⁻ᵉ::AbstractMatrix{R},
+                                                              𝐒²ᵉ::AbstractMatrix{R},
+                                                              𝐒⁻¹::AbstractMatrix{R},
+                                                              𝐒⁻²::AbstractMatrix{R},
+                                                              warmup_iterations::Int,
+                                                              ws::inversion_workspace{R},
+                                                              I_aug::AbstractMatrix{<:Real},
+                                                              I_state_vol::AbstractMatrix{<:Real},
+                                                              I_exo::AbstractMatrix{<:Real};
+                                                              max_iter::Int = 60,
+                                                              tol::Real = 1e-10) where R <: Real
+    observe = warmup_shocks -> second_order_warmup_observation_and_jacobian(state0, warmup_shocks, 𝐒¹⁻ᵛ, 𝐒¹ᵉ, 𝐒²⁻ᵛ, 𝐒²⁻ᵉ, 𝐒²ᵉ, 𝐒⁻¹, 𝐒⁻², ws, I_aug, I_state_vol, I_exo)
+    return solve_joint_warmup_shocks(observe, target, size(𝐒¹ᵉ, 2), warmup_iterations; max_iter = max_iter, tol = tol)
 end
 
 # Higher-order warmup callers that do not need the Jacobian ignore the middle
@@ -4015,82 +4006,8 @@ function solve_pruned_second_order_joint_warmup_shocks_with_jacobian(state10::Ab
                                                                      I_exo::AbstractMatrix{<:Real};
                                                                      max_iter::Int = 60,
                                                                      tol::Real = 1e-10) where R <: Real
-    n_exo = size(𝐒¹ᵉ, 2)
-    n_obs = length(target)
-
-    if warmup_iterations <= 0
-        return zeros(R, 0), zeros(R, n_obs, 0), true
-    end
-
-    z = zeros(R, n_exo * warmup_iterations)
-    jac = zeros(R, n_obs, length(z))
-    y = zeros(R, n_obs)
-    r = zeros(R, n_obs)
-
-    matched = false
-
-    for _ in 1:max_iter
-        warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = pruned_second_order_warmup_observation_and_jacobian(state10,
-                                                                              state20,
-                                                                              warmup_shocks,
-                                                                              𝐒¹⁻,
-                                                                              𝐒¹⁻ᵛ,
-                                                                              𝐒¹ᵉ,
-                                                                              𝐒²⁻ᵛ,
-                                                                              𝐒²⁻ᵉ,
-                                                                              𝐒²ᵉ,
-                                                                              𝐒⁻¹,
-                                                                              𝐒⁻²,
-                                                                              ws,
-                                                                              I_aug,
-                                                                              I_state_vol,
-                                                                              I_exo)
-        copyto!(y, y_new)
-        copyto!(jac, jac_new)
-        r .= target .- y
-
-        residual = ℒ.norm(r) / max(ℒ.norm(target), ℒ.norm(y), 1.0)
-        residual < tol && (matched = true; break)
-
-        JJt = jac * jac'
-        JJt_lu = ℒ.lu(JJt, check = false)
-        ℒ.issuccess(JJt_lu) || return z, jac, false
-
-        step = jac' * (JJt_lu \ r)
-        z .+= step
-
-        step_ratio = ℒ.norm(step) / max(ℒ.norm(z), 1.0)
-        if residual < sqrt(tol) && step_ratio < sqrt(tol)
-            matched = true
-            break
-        end
-    end
-
-    if !matched
-        warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = pruned_second_order_warmup_observation_and_jacobian(state10,
-                                                                              state20,
-                                                                              warmup_shocks,
-                                                                              𝐒¹⁻,
-                                                                              𝐒¹⁻ᵛ,
-                                                                              𝐒¹ᵉ,
-                                                                              𝐒²⁻ᵛ,
-                                                                              𝐒²⁻ᵉ,
-                                                                              𝐒²ᵉ,
-                                                                              𝐒⁻¹,
-                                                                              𝐒⁻²,
-                                                                              ws,
-                                                                              I_aug,
-                                                                              I_state_vol,
-                                                                              I_exo)
-        copyto!(y, y_new)
-        copyto!(jac, jac_new)
-        r .= target .- y
-        matched = ℒ.norm(r) / max(ℒ.norm(target), ℒ.norm(y), 1.0) < tol
-    end
-
-    return z, jac, matched
+    observe = warmup_shocks -> pruned_second_order_warmup_observation_and_jacobian(state10, state20, warmup_shocks, 𝐒¹⁻, 𝐒¹⁻ᵛ, 𝐒¹ᵉ, 𝐒²⁻ᵛ, 𝐒²⁻ᵉ, 𝐒²ᵉ, 𝐒⁻¹, 𝐒⁻², ws, I_aug, I_state_vol, I_exo)
+    return solve_joint_warmup_shocks(observe, target, size(𝐒¹ᵉ, 2), warmup_iterations; max_iter = max_iter, tol = tol)
 end
 
 function third_order_warmup_observation_and_jacobian(state0::AbstractVector{R},
@@ -4291,95 +4208,8 @@ function solve_third_order_joint_warmup_shocks_with_jacobian(state0::AbstractVec
                                                              shock_shock_state_rows = nothing,
                                                              max_iter::Int = 80,
                                                              tol::Real = 1e-10) where R <: Real
-    n_exo = size(𝐒¹ᵉ, 2)
-    n_obs = length(target)
-
-    if warmup_iterations <= 0
-        return zeros(R, 0), zeros(R, n_obs, 0), true
-    end
-
-    z = zeros(R, n_exo * warmup_iterations)
-    jac = zeros(R, n_obs, length(z))
-    y = zeros(R, n_obs)
-    r = zeros(R, n_obs)
-
-    matched = false
-
-    for _ in 1:max_iter
-        warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = third_order_warmup_observation_and_jacobian(state0,
-                                                                      warmup_shocks,
-                                                                      𝐒¹⁻ᵛ,
-                                                                      𝐒¹ᵉ,
-                                                                      𝐒²⁻ᵛ,
-                                                                      𝐒²⁻ᵉ,
-                                                                      𝐒²ᵉ,
-                                                                      𝐒³⁻ᵛ,
-                                                                      𝐒³⁻ᵉ²,
-                                                                      𝐒³⁻ᵉ,
-                                                                      𝐒³ᵉ,
-                                                                      𝐒⁻¹,
-                                                                      𝐒⁻²,
-                                                                      𝐒⁻³,
-                                                                      ws,
-                                                                      I_aug,
-                                                                      I_state_vol,
-                                                                      I_exo,
-                                                                      shock_state_state_indices = shock_state_state_indices,
-                                                                      shock_state_state_rows = shock_state_state_rows,
-                                                                      shock_shock_state_indices = shock_shock_state_indices,
-                                                                      shock_shock_state_rows = shock_shock_state_rows)
-        copyto!(y, y_new)
-        copyto!(jac, jac_new)
-        r .= target .- y
-
-        residual = ℒ.norm(r) / max(ℒ.norm(target), ℒ.norm(y), 1.0)
-        if residual < tol
-            matched = true
-            break
-        end
-
-        JJt = jac * jac'
-        JJt_lu = ℒ.lu(JJt, check = false)
-        ℒ.issuccess(JJt_lu) || return z, jac, false
-
-        step = jac' * (JJt_lu \ r)
-        z .+= step
-
-        step_ratio = ℒ.norm(step) / max(ℒ.norm(z), 1.0)
-        if residual < sqrt(tol) && step_ratio < sqrt(tol)
-            matched = true
-            break
-        end
-    end
-
-    if !matched
-        warmup_shocks = reshape(z, n_exo, warmup_iterations)
-        y_new, jac_new = third_order_warmup_observation_and_jacobian(state0,
-                                                                      warmup_shocks,
-                                                                      𝐒¹⁻ᵛ,
-                                                                      𝐒¹ᵉ,
-                                                                      𝐒²⁻ᵛ,
-                                                                      𝐒²⁻ᵉ,
-                                                                      𝐒²ᵉ,
-                                                                      𝐒³⁻ᵛ,
-                                                                      𝐒³⁻ᵉ²,
-                                                                      𝐒³⁻ᵉ,
-                                                                      𝐒³ᵉ,
-                                                                      𝐒⁻¹,
-                                                                      𝐒⁻²,
-                                                                      𝐒⁻³,
-                                                                      ws,
-                                                                      I_aug,
-                                                                      I_state_vol,
-                                                                      I_exo)
-        copyto!(y, y_new)
-        copyto!(jac, jac_new)
-        r .= target .- y
-        matched = ℒ.norm(r) / max(ℒ.norm(target), ℒ.norm(y), 1.0) < tol
-    end
-
-    return z, jac, matched
+    observe = warmup_shocks -> third_order_warmup_observation_and_jacobian(state0, warmup_shocks, 𝐒¹⁻ᵛ, 𝐒¹ᵉ, 𝐒²⁻ᵛ, 𝐒²⁻ᵉ, 𝐒²ᵉ, 𝐒³⁻ᵛ, 𝐒³⁻ᵉ², 𝐒³⁻ᵉ, 𝐒³ᵉ, 𝐒⁻¹, 𝐒⁻², 𝐒⁻³, ws, I_aug, I_state_vol, I_exo, shock_state_state_indices = shock_state_state_indices, shock_state_state_rows = shock_state_state_rows, shock_shock_state_indices = shock_shock_state_indices, shock_shock_state_rows = shock_shock_state_rows)
+    return solve_joint_warmup_shocks(observe, target, size(𝐒¹ᵉ, 2), warmup_iterations; max_iter = max_iter, tol = tol)
 end
 
 function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:first_order},

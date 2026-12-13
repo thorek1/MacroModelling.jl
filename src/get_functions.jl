@@ -1417,8 +1417,7 @@ The same can be achieved with the other input formats:
     axis1 = [𝓂.constants.post_model_macro.var[var_idx]; 𝓂.constants.post_model_macro.exo]
 
     if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
+        axis1 = display_name_strings(axis1)
         axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] = axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] .* "₍ₓ₎"
     else
         axis1 = [𝓂.constants.post_model_macro.var[var_idx]; map(x->Symbol(string(x) * "₍ₓ₎"), 𝓂.constants.post_model_macro.exo)]
@@ -1824,8 +1823,6 @@ And data, 4×40×1 Array{Float64, 3}:
 
     # @timeit_debug timer "Wrangling inputs" begin
 
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
-
     shocks, negative_shock, shock_size, periods, _, _ = process_shocks_input(shocks, negative_shock, shock_size, periods, 𝓂)
     
     ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
@@ -2108,10 +2105,7 @@ And data, 4×6 Matrix{Float64}:
 
     axis2 = vcat(:Steady_state, 𝓂.constants.post_complete_parameters.parameters[param_idx])
 
-    if any(x -> contains(string(x), "◖"), axis2)
-        axis2_decomposed = decompose_name.(axis2)
-        axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-    end
+    axis2 = display_names(axis2)
 
     if derivatives 
         if stochastic
@@ -2337,8 +2331,7 @@ And data, 4×4 adjoint(::Matrix{Float64}) with eltype Float64:
     axis1 = [𝓂.constants.post_model_macro.past_not_future_and_mixed; :Volatility; 𝓂.constants.post_model_macro.exo]
 
     if any(x -> contains(string(x), "◖"), axis1)
-        axis1_decomposed = decompose_name.(axis1)
-        axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
+        axis1 = display_name_strings(axis1)
         axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] = axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] .* "₍ₓ₎"
         axis1[1:length(𝓂.constants.post_model_macro.past_not_future_and_mixed)] = axis1[1:length(𝓂.constants.post_model_macro.past_not_future_and_mixed)] .* "₍₋₁₎"
     else
@@ -2347,10 +2340,7 @@ And data, 4×4 adjoint(::Matrix{Float64}) with eltype Float64:
 
     axis2 = 𝓂.constants.post_model_macro.var
 
-    if any(x -> contains(string(x), "◖"), axis2)
-        axis2_decomposed = decompose_name.(axis2)
-        axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-    end
+    axis2 = display_names(axis2)
 
     if !use_workspaces; 𝓂.workspaces = orig_ws; end
 
@@ -2398,8 +2388,7 @@ And data, 4×4 adjoint(::Matrix{Float64}) with eltype Float64:
         axis1 = [:Steady_state; 𝓂.constants.post_model_macro.past_not_future_and_mixed; 𝓂.constants.post_model_macro.exo]
 
         if any(x -> contains(string(x), "◖"), axis1)
-            axis1_decomposed = decompose_name.(axis1)
-            axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
+            axis1 = display_name_strings(axis1)
             axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] = axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] .* "₍ₓ₎"
             axis1[2:length(𝓂.constants.post_model_macro.past_not_future_and_mixed)+1] = axis1[2:length(𝓂.constants.post_model_macro.past_not_future_and_mixed)+1] .* "₍₋₁₎"
         else
@@ -3642,17 +3631,11 @@ And data, 4×4 Matrix{Float64}:
         if non_stochastic_steady_state
             axis1 = [𝓂.constants.post_model_macro.var[var_idx]...,𝓂.equations.calibration_parameters...]
     
-            if any(x -> contains(string(x), "◖"), axis1)
-                axis1_decomposed = decompose_name.(axis1)
-                axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-            end
+            axis1 = display_names(axis1)
 
             axis2 = vcat(:Steady_state, 𝓂.constants.post_complete_parameters.parameters[param_idx])
         
-            if any(x -> contains(string(x), "◖"), axis2)
-                axis2_decomposed = decompose_name.(axis2)
-                axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-            end
+            axis2 = display_names(axis2)
 
             (nsss_d_result, nsss_d_pb) = rrule(get_NSSS_and_parameters, 𝓂, 𝓂.parameter_values, opts = opts)
             n_ss_full = length(nsss_d_result[1])
@@ -3676,10 +3659,7 @@ And data, 4×4 Matrix{Float64}:
         
         axis1 = 𝓂.constants.post_model_macro.var[var_idx]
 
-        if any(x -> contains(string(x), "◖"), axis1)
-            axis1_decomposed = decompose_name.(axis1)
-            axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-        end
+        axis1 = display_names(axis1)
 
         # Hoist covariance rrule call for shared use across variance/std_dev/covariance/correlation
         if variance || standard_deviation || covariance || correlation
@@ -3724,10 +3704,7 @@ And data, 4×4 Matrix{Float64}:
         if variance
             axis2 = vcat(:Variance, 𝓂.constants.post_complete_parameters.parameters[param_idx])
         
-            if any(x -> contains(string(x), "◖"), axis2)
-                axis2_decomposed = decompose_name.(axis2)
-                axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-            end
+            axis2 = display_names(axis2)
 
             dvariance = dvariance_full[:, param_idx]
 
@@ -3738,10 +3715,7 @@ And data, 4×4 Matrix{Float64}:
             if standard_deviation
                 axis2 = vcat(:Standard_deviation, 𝓂.constants.post_complete_parameters.parameters[param_idx])
             
-                if any(x -> contains(string(x), "◖"), axis2)
-                    axis2_decomposed = decompose_name.(axis2)
-                    axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-                end
+                axis2 = display_names(axis2)
     
                 standard_dev = sqrt.(max.(ℒ.diag(covar_dcmp),eps(Float64)))
                 # Analytical: d(sqrt(v))/d(params) = dv/d(params) / (2*sqrt(v))
@@ -3754,10 +3728,7 @@ And data, 4×4 Matrix{Float64}:
         if standard_deviation
             axis2 = vcat(:Standard_deviation, 𝓂.constants.post_complete_parameters.parameters[param_idx])
         
-            if any(x -> contains(string(x), "◖"), axis2)
-                axis2_decomposed = decompose_name.(axis2)
-                axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-            end
+            axis2 = display_names(axis2)
 
             standard_dev = sqrt.(max.(ℒ.diag(covar_dcmp),eps(Float64)))
             # Analytical: d(sqrt(v))/d(params) = dv/d(params) / (2*sqrt(v))
@@ -3789,19 +3760,13 @@ And data, 4×4 Matrix{Float64}:
         if covariance
             axis3 = vcat(:Covariance, 𝓂.constants.post_complete_parameters.parameters[param_idx])
         
-            if any(x -> contains(string(x), "◖"), axis3)
-                axis3_decomposed = decompose_name.(axis3)
-                axis3 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis3_decomposed]
-            end
+            axis3 = display_names(axis3)
         end
 
         if mean && algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
             axis2 = vcat(:Mean, 𝓂.constants.post_complete_parameters.parameters[param_idx])
         
-            if any(x -> contains(string(x), "◖"), axis2)
-                axis2_decomposed = decompose_name.(axis2)
-                axis2 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis2_decomposed]
-            end
+            axis2 = display_names(axis2)
 
             (mean_result, mean_pb) = rrule(calculate_mean, 𝓂.parameter_values, 𝓂, algorithm = algorithm, opts = opts)
             state_μ = mean_result[1]
@@ -3827,10 +3792,7 @@ And data, 4×4 Matrix{Float64}:
         if non_stochastic_steady_state
             axis1 = [𝓂.constants.post_model_macro.var[var_idx]...,𝓂.equations.calibration_parameters...]
     
-            if any(x -> contains(string(x), "◖"), axis1)
-                axis1_decomposed = decompose_name.(axis1)
-                axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-            end
+            axis1 = display_names(axis1)
 
             if length(𝓂.equations.calibration_parameters) > 0
                 var_idx_ext = vcat(var_idx, 𝓂.constants.post_model_macro.nVars .+ (1:length(𝓂.equations.calibration_parameters)))
@@ -3847,10 +3809,7 @@ And data, 4×4 Matrix{Float64}:
 
         axis1 = 𝓂.constants.post_model_macro.var[var_idx]
 
-        if any(x -> contains(string(x), "◖"), axis1)
-            axis1_decomposed = decompose_name.(axis1)
-            axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-        end
+        axis1 = display_names(axis1)
 
         var_means = KeyedArray(collect(NSSS)[var_idx];  Variables = 𝓂.constants.post_model_macro.var[var_idx])
 
@@ -3999,10 +3958,7 @@ And data, 4×4 Matrix{Float64}:
     if covariance
         axis1 = 𝓂.constants.post_model_macro.var[var_idx]
 
-        if any(x -> contains(string(x), "◖"), axis1)
-            axis1_decomposed = decompose_name.(axis1)
-            axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-        end
+        axis1 = display_names(axis1)
 
         if derivatives
             # Determine dimensions
@@ -4034,10 +3990,7 @@ And data, 4×4 Matrix{Float64}:
             if !@isdefined axis3
                 axis3 = vcat(:Covariance, 𝓂.constants.post_complete_parameters.parameters[param_idx])
 
-                if any(x -> contains(string(x), "◖"), axis3)
-                    axis3_decomposed = decompose_name.(axis3)
-                    axis3 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis3_decomposed]
-                end
+                axis3 = display_names(axis3)
             end
             # ---
 
@@ -4056,10 +4009,7 @@ And data, 4×4 Matrix{Float64}:
     if correlation
         axis1 = 𝓂.constants.post_model_macro.var[var_idx]
 
-        if any(x -> contains(string(x), "◖"), axis1)
-            axis1_decomposed = decompose_name.(axis1)
-            axis1 = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis1_decomposed]
-        end
+        axis1 = display_names(axis1)
 
         corr_full_mat, covar_sym, diag_cov, std_corr = covariance_to_correlation(covar_dcmp)
 
@@ -4089,10 +4039,7 @@ And data, 4×4 Matrix{Float64}:
 
             axis_corr = vcat(:Correlation, 𝓂.constants.post_complete_parameters.parameters[param_idx])
 
-            if any(x -> contains(string(x), "◖"), axis_corr)
-                axis_corr_decomposed = decompose_name.(axis_corr)
-                axis_corr = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in axis_corr_decomposed]
-            end
+            axis_corr = display_names(axis_corr)
 
             ret[:correlation] = KeyedArray(corr_with_derivs;
                 Variables = axis1,
