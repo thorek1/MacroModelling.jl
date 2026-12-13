@@ -822,7 +822,7 @@ function second_order_shock_impact(𝐒₁::AbstractMatrix{R}, 𝐒₂_raw::Abst
                 spzeros(R, n₂ˢ, nᵉ)  L₂ˢ * e_to_s₁_by_e_to_s₁  L₂ˢ * I_plus_s_s * s_to_s₁_by_e_to_s₁]
 
     ê_to_y₂ = [e_to_y₁  e_e_to_y₂ / 2   s_e_to_y₂]
-    return ê_to_ŝ₂, ê_to_y₂
+    return ê_to_ŝ₂::SparseMatrixCSC{R, Int}, ê_to_y₂::SparseMatrixCSC{R, Int}
 end
 
 function calculate_per_shock_variance_second_order(parameters::Vector{R},
@@ -1105,7 +1105,9 @@ function third_order_full_covar_system(parameters::Vector{R}, 𝓂::ℳ, opts::C
     droptol!(Eᴸᶻ, eps())
     droptol!(Γ₃, eps())
 
-    return (ŝ_to_ŝ₃ = ŝ_to_ŝ₃, ê_to_ŝ₃ = ê_to_ŝ₃, ŝ_to_y₃ = ŝ_to_y₃, ê_to_y₃ = ê_to_y₃, Γ₃ = Γ₃, Eᴸᶻ = Eᴸᶻ, nˢ = nˢ)
+    return (ŝ_to_ŝ₃ = ŝ_to_ŝ₃::SparseMatrixCSC{R, Int}, ê_to_ŝ₃ = ê_to_ŝ₃::SparseMatrixCSC{R, Int},
+            ŝ_to_y₃ = ŝ_to_y₃::SparseMatrixCSC{R, Int}, ê_to_y₃ = ê_to_y₃::SparseMatrixCSC{R, Int},
+            Γ₃ = Γ₃::SparseMatrixCSC{R, Int}, Eᴸᶻ = Eᴸᶻ::SparseMatrixCSC{R, Int}, nˢ = nˢ)
 end
 
 function calculate_per_shock_variance_third_order(parameters::Vector{R},
