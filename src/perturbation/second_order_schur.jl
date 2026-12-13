@@ -33,10 +33,10 @@ function kron_right(Y::AbstractMatrix, F::AbstractMatrix, G::AbstractMatrix)
     Y3 = reshape(Yd, p, mG, mF)
     T1 = Array{R}(undef, p, kG, mF)
     @inbounds for c in 1:mF
-        ℒ.mul!(view(T1, :, :, c), view(Y3, :, :, c), G)
+        mul_dense!(view(T1, :, :, c), view(Y3, :, :, c), G)
     end
     out = Matrix{R}(undef, p, kG * kF)
-    ℒ.mul!(reshape(out, p * kG, kF), reshape(T1, p * kG, mF), F)
+    mul_dense!(reshape(out, p * kG, kF), reshape(T1, p * kG, mF), F)
     return out
 end
 
@@ -65,7 +65,7 @@ function kron1_triangular!(Ŷ::AbstractMatrix{ComplexF64}, Tm::Matrix{ComplexF64
     @inbounds for b in 1:m
         y = view(Ŷ, :, b)
         if b > 1
-            ℒ.mul!(w, view(Ŷ, :, 1:b - 1), view(Th, 1:b - 1, b))
+            mul_dense!(w, view(Ŷ, :, 1:b - 1), view(Th, 1:b - 1, b))
             ℒ.lmul!(Tm_up, w)
             y .= view(R̂, :, b) .+ μ .* w
         else
@@ -90,12 +90,12 @@ function kron2_triangular!(Ŷ::Matrix{ComplexF64}, Tm::Matrix{ComplexF64}, Th::M
     @inbounds for a in 1:m
         # P[:, d] = Σ_{c<a} Ŷ(c, d) Th[c, a]
         if a > 1
-            ℒ.mul!(vec(P), view(Ŷmat, :, 1:a - 1), view(Th, 1:a - 1, a))
+            mul_dense!(vec(P), view(Ŷmat, :, 1:a - 1), view(Th, 1:a - 1, a))
         else
             fill!(P, zero(ComplexF64))
         end
-        ℒ.mul!(PT, P, Th)
-        ℒ.mul!(RHS, Tm_up, PT)
+        mul_dense!(PT, P, Th)
+        mul_dense!(RHS, Tm_up, PT)
         RHS .*= μ
         RHS .+= view(R̂, :, (a - 1) * m + 1:a * m)
         kron1_triangular!(view(Ŷ3, :, :, a), Tm, Th, RHS, μ * Th[a, a])
@@ -116,8 +116,8 @@ function kron3_triangular!(Ŷ::Matrix{ComplexF64}, Tm::Matrix{ComplexF64}, Th::M
     Yb = zeros(ComplexF64, p, m2)
     @inbounds for a in 1:m
         if a > 1
-            ℒ.mul!(vec(P), view(Ŷmat, :, 1:a - 1), view(Th, 1:a - 1, a))
-            ℒ.mul!(RHS, Tm_up, kron_right(P, Th, Th))
+            mul_dense!(vec(P), view(Ŷmat, :, 1:a - 1), view(Th, 1:a - 1, a))
+            mul_dense!(RHS, Tm_up, kron_right(P, Th, Th))
             RHS .*= μ
         else
             fill!(RHS, zero(ComplexF64))
@@ -148,7 +148,7 @@ function kron_right3(Y::AbstractMatrix, F::AbstractMatrix, G::AbstractMatrix, H:
         T1[:, :, c] = kron_right(Yd[:, (c - 1) * mG * mH + 1:c * mG * mH], G, H)
     end
     out = Matrix{R}(undef, p, kF * kG * kH)
-    ℒ.mul!(reshape(out, p * kG * kH, kF), reshape(T1, p * kG * kH, mF), F)
+    mul_dense!(reshape(out, p * kG * kH, kF), reshape(T1, p * kG * kH, mF), F)
     return out
 end
 
@@ -260,7 +260,7 @@ function kron_power_right!(B::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Flo
     p = size(Y, 1)
     m = size(H, 1)
     if k == 1
-        ℒ.mul!(B, Y, H)
+        mul_dense!(B, Y, H)
         return B
     end
     # fastest mode: each p × m slice times H
@@ -268,20 +268,20 @@ function kron_power_right!(B::Matrix{Float64}, Y::Matrix{Float64}, H::Matrix{Flo
     Yv = reshape(Y, p, m, nslices)
     Av = reshape(A, p, m, nslices)
     @inbounds for c in 1:nslices
-        ℒ.mul!(view(Av, :, :, c), view(Yv, :, :, c), H)
+        mul_dense!(view(Av, :, :, c), view(Yv, :, :, c), H)
     end
     if k == 2
         # slowest mode
-        ℒ.mul!(reshape(B, p * m, m), reshape(A, p * m, m), H)
+        mul_dense!(reshape(B, p * m, m), reshape(A, p * m, m), H)
         return B
     end
     # k == 3: middle mode, then slowest mode
     Av4 = reshape(A, p * m, m, m)
     Bv4 = reshape(B, p * m, m, m)
     @inbounds for c in 1:m
-        ℒ.mul!(view(Bv4, :, :, c), view(Av4, :, :, c), H)
+        mul_dense!(view(Bv4, :, :, c), view(Av4, :, :, c), H)
     end
-    ℒ.mul!(reshape(A, p * m * m, m), reshape(B, p * m * m, m), H)
+    mul_dense!(reshape(A, p * m * m, m), reshape(B, p * m * m, m), H)
     copyto!(B, A)
     return B
 end
@@ -297,7 +297,7 @@ function stein_doubling(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{Float6
     Hj = copy(H)
     for _ in 1:maxiter
         kron_power_right!(B, Y, Hj, k, A)     # B = Y Hj^{⊗k}
-        ℒ.mul!(A, Mj, B)                      # A = Mj Y Hj^{⊗k}
+        mul_dense!(A, Mj, B)                      # A = Mj Y Hj^{⊗k}
         Y .+= A
         nΔ = ℒ.norm(A)
         (nΔ ≤ eps() * max(ℒ.norm(Y), eps()) || !isfinite(nΔ)) && break
@@ -429,7 +429,8 @@ function stein_inner_solve(F::Matrix{Float64}, K::Matrix{Float64}, R::Matrix{Flo
     elseif algorithm == :doubling
         return stein_doubling(F, K, R, k)
     else
-        return stein_krylov(F, K, R, k, algorithm, tol = tol)
+        # Krylov Stein solves are chosen by the user only: compile them on first use.
+        return Base.inferencebarrier(stein_krylov)(F, K, R, k, algorithm, tol = tol)::Matrix{Float64}
     end
 end
 
@@ -704,13 +705,13 @@ function kron_right_pullback!(∂F::AbstractMatrix, ∂G::AbstractMatrix, L::Abs
     # ∂F[c, a] = Σ_{p,d} Y[p, (c,d)] Σ_b L[p, (a,b)] G[d, b]
     M = Array{R}(undef, p, mG, kF)
     @inbounds for a in 1:kF
-        ℒ.mul!(view(M, :, :, a), view(L3, :, :, a), Gt)
+        mul_dense!(view(M, :, :, a), view(L3, :, :, a), Gt)
     end
-    ℒ.mul!(∂F, transpose(reshape(Yd, p * mG, mF)), reshape(M, p * mG, kF), true, true)
+    mul_dense!(∂F, transpose(reshape(Yd, p * mG, mF)), reshape(M, p * mG, kF), true, true)
     # ∂G[d, b] = Σ_{p,c} Y[p, (c,d)] Σ_a L[p, (a,b)] F[c, a]
     N3 = reshape(reshape(Ld, p * kG, kF) * transpose(F), p, kG, mF)
     @inbounds for c in 1:mF
-        ℒ.mul!(∂G, transpose(view(Y3, :, :, c)), view(N3, :, :, c), true, true)
+        mul_dense!(∂G, transpose(view(Y3, :, :, c)), view(N3, :, :, c), true, true)
     end
     return ∂F, ∂G
 end
@@ -772,8 +773,8 @@ function second_order_hessian_forcing(∇₂::SparseMatrixCSC{Float64}, M::Abstr
             Ms[a, c] = Md[supp[a], c]
         end
         T = buffer_matrix(Tbuf, s, q)
-        ℒ.mul!(T, Hr, Ms)
-        ℒ.mul!(Cr, transpose(Ms), T)
+        mul_dense!(T, Hr, Ms)
+        mul_dense!(Cr, transpose(Ms), T)
         col = view(outT, :, r)
         for i in 1:q
             base = (i * (i - 1)) ÷ 2

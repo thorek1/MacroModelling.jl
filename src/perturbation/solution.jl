@@ -81,13 +81,13 @@ function calculate_first_order_solution(∇₁::Matrix{R},
     # @timeit_debug timer "Sort matrices" begin
 
     Ã₊ = qme_ws.𝐀̃₊
-    ℒ.mul!(Ã₊, @view(A₊[dynIndex,:]), @view(Ir[future_not_past_and_mixed_in_comb,:]))  # Ã₊ = A₊[dynIndex,:] * Ir
+    mul_dense!(Ã₊, @view(A₊[dynIndex,:]), @view(Ir[future_not_past_and_mixed_in_comb,:]))  # Ã₊ = A₊[dynIndex,:] * Ir
 
     Ã₀ = qme_ws.𝐀̃₀
     copyto!(Ã₀, @view(A₀[dynIndex, comb]))
 
     Ã₋ = qme_ws.𝐀̃₋
-    ℒ.mul!(Ã₋, @view(A₋[dynIndex,:]), @view(Ir[past_not_future_and_mixed_in_comb,:]))  # Ã₋ = A₋[dynIndex,:] * Ir
+    mul_dense!(Ã₋, @view(A₋[dynIndex,:]), @view(Ir[past_not_future_and_mixed_in_comb,:]))  # Ã₋ = A₋[dynIndex,:] * Ir
 
     # end # timeit_debug
     # @timeit_debug timer "Quadratic matrix equation solve" begin
@@ -148,10 +148,10 @@ function calculate_first_order_solution(∇₁::Matrix{R},
 
     # Old way (≤v0.1.42): A₋ᵤ = -(Ā₀ᵤ \ (A₊ᵤ * D * L + Ã₀ᵤ * sol + A₋ᵤ))
     if T.nPresent_only > 0
-        ℒ.mul!(A₋ᵤ, Ã₀ᵤ, @view(sol[:,past_not_future_and_mixed_in_comb]), 1, 1)  # A₋ᵤ = A₋ᵤ + Ã₀ᵤ * sol
+        mul_dense!(A₋ᵤ, Ã₀ᵤ, @view(sol[:,past_not_future_and_mixed_in_comb]), 1, 1)  # A₋ᵤ = A₋ᵤ + Ã₀ᵤ * sol
         nₚ₋ = qme_ws.𝐧ₚ₋
-        ℒ.mul!(nₚ₋, A₊ᵤ, 𝐃)                                                    # nₚ₋ = A₊ᵤ * D
-        ℒ.mul!(A₋ᵤ, nₚ₋, L, 1, 1)                                                # A₋ᵤ = A₋ᵤ + nₚ₋ * L
+        mul_dense!(nₚ₋, A₊ᵤ, 𝐃)                                                    # nₚ₋ = A₊ᵤ * D
+        mul_dense!(A₋ᵤ, nₚ₋, L, 1, 1)                                                # A₋ᵤ = A₋ᵤ + nₚ₋ * L
         solve_lu_left!(Ā₀ᵤ, A₋ᵤ, qme_ws.fast_lu_ws_a0u, Ā̂₀ᵤ;                 # A₋ᵤ = Ā₀ᵤ \ A₋ᵤ
                        use_fastlapack_lu = use_fastlapack_lu)
         ℒ.rmul!(A₋ᵤ, -1)                                                       # A₋ᵤ = -A₋ᵤ
@@ -184,9 +184,9 @@ function calculate_first_order_solution(∇₁::Matrix{R},
     # Old way (≤v0.1.42):
     #   M = A[future_idx, :] * expand_past
     #   ∇₀ = ∇₊ * M + ∇₀
-    ℒ.mul!(M, @view(A[T.future_not_past_and_mixed_idx,:]), idx_constants.expand_past)  # M = A[future_idx,:] * expand_past
+    mul_dense!(M, @view(A[T.future_not_past_and_mixed_idx,:]), idx_constants.expand_past)  # M = A[future_idx,:] * expand_past
 
-    ℒ.mul!(∇₀, @view(∇₁[:,1:T.nFuture_not_past_and_mixed]), M, 1, 1)                 # ∇₀ = ∇₊ * M + ∇₀
+    mul_dense!(∇₀, @view(∇₁[:,1:T.nFuture_not_past_and_mixed]), M, 1, 1)                 # ∇₀ = ∇₊ * M + ∇₀
 
     # Old way (≤v0.1.42): C = lu(∇₀)
     qme_ws.fast_lu_ws_nabla0, qme_ws.fast_lu_dims_nabla0, solved_∇₀, C = factorize_lu!((use_fastlapack_lu ? Val(:FastLapack) : Val(:Julia)), ∇₀,
@@ -687,7 +687,7 @@ end
     # kernel as terms (c), (d): 𝐒₂₋╱𝟎 is symmetric in its pair index), then mixed.
     𝐗₃ᵗ₊ = zeros(S, size(M₃.𝐏𝐂₃, 2), n₊)
     add_sym_pair_term!(𝐗₃ᵗ₊, sparse(𝐒₂[i₊, :]), Matrix(𝐒₁₋╱𝟏ₑ), Matrix(𝐒₂₋╱𝟎[:, pair_cols]))
-    ℒ.mul!(𝐗₃ᵗ, 𝐗₃ᵗ₊, transpose(∇₁[:, 1:n₊]), true, true)
+    mul_dense!(𝐗₃ᵗ, 𝐗₃ᵗ₊, transpose(∇₁[:, 1:n₊]), true, true)
     𝐗₃ᵗ₊ = nothing
 
     if length(ℂ.tmpkron0) > 0 && eltype(ℂ.tmpkron0) == S
@@ -1178,8 +1178,8 @@ function add_sym_pair_term_chunk!(Xt::AbstractMatrix{T}, eq_rows, chunk, Z::Matr
                 Ws[r, j] = Wp[rc, j]
             end
             Y = buffer_matrix(Y_buf, nc, m)
-            ℒ.mul!(Y, H', Zs)                              # Y = Hᵀ Z[rb_list, :]       (|rc| × m)
-            ℒ.mul!(G, Y', Ws)                              # G = Yᵀ Wp[rc_list, :]      (m × m(m+1)/2)
+            mul_dense!(Y, H', Zs)                              # Y = Hᵀ Z[rb_list, :]       (|rc| × m)
+            mul_dense!(G, Y', Ws)                              # G = Yᵀ Wp[rc_list, :]      (m × m(m+1)/2)
             x = view(Xt, :, eq)
             t = 0
             @inbounds for i in 1:m, k in 1:i, l in 1:k
@@ -1297,12 +1297,12 @@ function add_kron3_term_chunk!(Xt::AbstractMatrix{T}, eq_rows, chunk, Z::Matrix,
                 Zs[r, j] = Z[a, j]
             end
             T1 = buffer_matrix(T1_buf, q * q, m)
-            ℒ.mul!(T1, F, Zs)                              # T1[(a,b), l] = Σ_c F[a,b,c] Z[c,l]
+            mul_dense!(T1, F, Zs)                              # T1[(a,b), l] = Σ_c F[a,b,c] Z[c,l]
             T2 = buffer_matrix(T2_buf, q, m * m)            # a × (k, l)
             for l in 1:m
-                ℒ.mul!(view(T2, :, ((l - 1) * m + 1):(l * m)), reshape(view(T1_buf, ((l - 1) * q * q + 1):(l * q * q)), q, q), Zs)  # T2[a, k, l] = Σ_b T1[a,b,l] Z[b,k]
+                mul_dense!(view(T2, :, ((l - 1) * m + 1):(l * m)), reshape(view(T1_buf, ((l - 1) * q * q + 1):(l * q * q)), q, q), Zs)  # T2[a, k, l] = Σ_b T1[a,b,l] Z[b,k]
             end
-            ℒ.mul!(G, Zs', T2)                             # G[i, (k,l)] = Σ_a Z[a,i] T2[a,k,l]
+            mul_dense!(G, Zs', T2)                             # G[i, (k,l)] = Σ_a Z[a,i] T2[a,k,l]
             x = view(Xt, :, eq)
             t = 0
             @inbounds for i in 1:m, k in 1:i, l in 1:k
@@ -1444,7 +1444,7 @@ end
         end
         for rb in rb_list; rb_pos[rb] = 0; end
         for rc in rc_list; rc_pos[rc] = 0; end
-        ℒ.mul!(vCĀBD, D', vCĀB)
+        mul_dense!(vCĀBD, D', vCĀB)
 
         if sparse
             for (i,v) in enumerate(vCĀBD)
@@ -1533,15 +1533,15 @@ end
     r = 1
     @inbounds for row in eachrow(A)
         @views copyto!(Ā, row)
-        ℒ.mul!(ĀB, Ā, B)
-        ℒ.mul!(CĀB, C', ĀB)
+        mul_dense!(ĀB, Ā, B)
+        mul_dense!(CĀB, C', ĀB)
         copyto!(vCĀB, CĀB)
-        @views ℒ.mul!(X[r,:], D', vCĀB)
+        @views mul_dense!(X[r,:], D', vCĀB)
         r += 1
     end
 
     return choose_matrix_format(X)
-    #     ℒ.mul!(vCĀBD, D', vCĀB)
+    #     mul_dense!(vCĀBD, D', vCĀB)
 
     #     for (i,v) in enumerate(vCĀBD)
     #         if abs(v) > eps()
@@ -1643,8 +1643,8 @@ end
             Ā[nz_col[p]] = T(A_nzv[p])
             p = row_next[p]
         end
-        ℒ.mul!(ĀB, Ā, B)
-        ℒ.mul!(CĀB, C', ĀB)
+        mul_dense!(ĀB, Ā, B)
+        mul_dense!(CĀB, C', ĀB)
         
         if sparse
             for (i,v) in enumerate(CĀB)
@@ -1728,8 +1728,8 @@ end
     r = 1
     @inbounds for row in eachrow(A)
         @views copyto!(Ā, row)
-        ℒ.mul!(ĀB, Ā, B)
-        ℒ.mul!(CĀB, C', ĀB)
+        mul_dense!(ĀB, Ā, B)
+        mul_dense!(CĀB, C', ĀB)
         
         @views copyto!(X[r,:], CĀB)
         r += 1

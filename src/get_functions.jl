@@ -3147,7 +3147,7 @@ And data, 13×2 Matrix{Float64}:
                                                             tol = opts.tol.first_order.lyapunov)
 
                 if sub_tol > opts.tol.first_order.lyapunov.acceptance_tol
-                    X_ss, _, sub_tol = solve_lyapunov_equation(T_ss, CC_ss, Val(:bicgstab), ws_stable;
+                    X_ss, _, sub_tol = solve_lyapunov_equation(T_ss, CC_ss, fallback_algorithm(Val(:bicgstab)), ws_stable;
                                                                 tol = opts.tol.first_order.lyapunov)
                 end
 

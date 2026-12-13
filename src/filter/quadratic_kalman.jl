@@ -394,8 +394,8 @@ function quadratic_kalman_noise_covariance!(Q, G, QH, Λ, Pz, Pc, PzPc, Pa, LPa 
                                             past_positions = nothing,
                                             LPaAll = nothing)
     if past_positions === nothing
-        ℒ.mul!(PzPc, Pz, Pc)
-        ℒ.mul!(Pa, PzPc, Pz')
+        mul_dense!(PzPc, Pz, Pc)
+        mul_dense!(Pa, PzPc, Pz')
     else
         # Pz is a row selector. Copying its selected rows/entries avoids two
         # selector GEMMs on every period; the dense covariance products below
@@ -408,24 +408,24 @@ function quadratic_kalman_noise_covariance!(Q, G, QH, Λ, Pz, Pc, PzPc, Pa, LPa 
         end
     end
     copyto!(Q, QH)
-    ℒ.mul!(Q, G, G', one(eltype(Q)), one(eltype(Q)))
+    mul_dense!(Q, G, G', one(eltype(Q)), one(eltype(Q)))
     nz, nExo = size(G)
     if LPaAll === nothing
         LPa === nothing && throw(ArgumentError("LPa is required without LPaAll."))
         @inbounds for j in 1:nExo
             rows = (j - 1) * nz + 1:j * nz
             # LPa = Λⱼ * Pa.
-            ℒ.mul!(LPa, view(Λ, rows, :), Pa)
+            mul_dense!(LPa, view(Λ, rows, :), Pa)
             # Q += LPa * Λⱼ'.
-            ℒ.mul!(Q, LPa, view(Λ, rows, :)', one(eltype(Q)), one(eltype(Q)))
+            mul_dense!(Q, LPa, view(Λ, rows, :)', one(eltype(Q)), one(eltype(Q)))
         end
     else
         # LPaAll = Λ * Pa, with all shock blocks as one matrix RHS.
-        ℒ.mul!(LPaAll, Λ, Pa)
+        mul_dense!(LPaAll, Λ, Pa)
         @inbounds for j in 1:nExo
             rows = (j - 1) * nz + 1:j * nz
             # Q += (Λⱼ * Pa) * Λⱼ'.
-            ℒ.mul!(Q, view(LPaAll, rows, :), view(Λ, rows, :)',
+            mul_dense!(Q, view(LPaAll, rows, :), view(Λ, rows, :)',
                    one(eltype(Q)), one(eltype(Q)))
         end
     end
@@ -517,13 +517,13 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
 
     @inbounds for t in 1:nT
         # G(z) = reshape(g₀ + Λ(Pz z))
-        ℒ.mul!(x1p, Pz, z)
-        copyto!(gv, g0); ℒ.mul!(gv, Λ, x1p, one(Tv), one(Tv))
+        mul_dense!(x1p, Pz, z)
+        copyto!(gv, g0); mul_dense!(gv, Λ, x1p, one(Tv), one(Tv))
         G = reshape(gv, nz, nExo)
 
         # Pp = 𝒜 Pc 𝒜' + E[Var(w | z)]
-        ℒ.mul!(Tm, 𝒜, Pc)
-        ℒ.mul!(Pp, Tm, 𝒜')
+        mul_dense!(Tm, 𝒜, Pc)
+        mul_dense!(Pp, Tm, 𝒜')
         quadratic_kalman_noise_covariance!(Q, G, QH, Λ, Pz, Pc, PzPc, Pa;
                                            past_positions = past_positions,
                                            LPaAll = LPaAll)
@@ -532,7 +532,7 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
             m = (Pp[i, j] + Pp[j, i]) / 2; Pp[i, j] = m; Pp[j, i] = m
         end
 
-        ℒ.mul!(zp, 𝒜, z); zp .+= c
+        mul_dense!(zp, 𝒜, z); zp .+= c
 
         for i in 1:n_obs
             v[i] = Y[i, t] - (zp[p1[i]] + zp[p2[i]])
@@ -576,8 +576,8 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
         end
 
         # z = zp + K v ; Pc = Pp − K CP
-        copyto!(z, zp); ℒ.mul!(z, Kg, v, one(Tv), one(Tv))
-        copyto!(Pc, Pp); ℒ.mul!(Pc, Kg, CP, -one(Tv), one(Tv))
+        copyto!(z, zp); mul_dense!(z, Kg, v, one(Tv), one(Tv))
+        copyto!(Pc, Pp); mul_dense!(Pc, Kg, CP, -one(Tv), one(Tv))
         for j in 1:nz, i in 1:j
             m = (Pc[i, j] + Pc[j, i]) / 2; Pc[i, j] = m; Pc[j, i] = m
         end
@@ -617,23 +617,23 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     ll = 0.0; log2pi = log(2π); failed = false
     for t in 1:nT
         copyto!(zs[t], z); copyto!(Ps[t], Pc)
-        ℒ.mul!(x1p, Pz, z)
-        copyto!(gv, g0); ℒ.mul!(gv, Λ, x1p, 1.0, 1.0)
+        mul_dense!(x1p, Pz, z)
+        copyto!(gv, g0); mul_dense!(gv, Λ, x1p, 1.0, 1.0)
         G = reshape(gv, nz, nExo)
         quadratic_kalman_noise_covariance!(Q, G, QH, Λ, Pz, Pc, PzPc, Pa;
                                            past_positions = past_positions,
                                            LPaAll = LPaAll)
         copyto!(Gs[t], G); copyto!(Pas[t], Pa)
-        ℒ.mul!(zp, 𝒜, z); zp .+= c
-        ℒ.mul!(Tm, 𝒜, Pc); ℒ.mul!(Pp, Tm, 𝒜')
+        mul_dense!(zp, 𝒜, z); zp .+= c
+        mul_dense!(Tm, 𝒜, Pc); mul_dense!(Pp, Tm, 𝒜')
         Pp .+= Q
         @inbounds for j in 1:nz, i in 1:j-1
             value = (Pp[i, j] + Pp[j, i]) / 2
             Pp[i, j] = value; Pp[j, i] = value
         end
-        copyto!(vs[t], view(Y, :, t)); ℒ.mul!(vs[t], 𝒞, zp, -1.0, 1.0)
-        ℒ.mul!(CP, 𝒞, Pp); copyto!(CPs[t], CP)
-        ℒ.mul!(F, CP, 𝒞'); F .+= Hm
+        copyto!(vs[t], view(Y, :, t)); mul_dense!(vs[t], 𝒞, zp, -1.0, 1.0)
+        mul_dense!(CP, 𝒞, Pp); copyto!(CPs[t], CP)
+        mul_dense!(F, CP, 𝒞'); F .+= Hm
         @inbounds for j in 1:n_obs, i in 1:j-1
             value = (F[i, j] + F[j, i]) / 2
             F[i, j] = value; F[j, i] = value
@@ -652,8 +652,8 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         end
         copyto!(Ks[t], CP')
         solve_linear_cache_lu_right!(linear_cache, Ks[t], rhs_t)
-        copyto!(z, zp); ℒ.mul!(z, Ks[t], vs[t], 1.0, 1.0)
-        copyto!(Pc, Pp); ℒ.mul!(Pc, Ks[t], CP, -1.0, 1.0)
+        copyto!(z, zp); mul_dense!(z, Ks[t], vs[t], 1.0, 1.0)
+        copyto!(Pc, Pp); mul_dense!(Pc, Ks[t], CP, -1.0, 1.0)
         @inbounds for j in 1:nz, i in 1:j-1
             value = (Pc[i, j] + Pc[j, i]) / 2
             Pc[i, j] = value; Pc[j, i] = value
@@ -716,66 +716,66 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         for t in nT:-1:1
             z_, P_, G, v, CP, Fi, K = zs[t], Ps[t], Gs[t], vs[t], CPs[t], Fis[t], Ks[t]
             copyto!(P̄p, P̄)
-            ℒ.mul!(K̄, P̄, CP')
+            mul_dense!(K̄, P̄, CP')
             K̄ .*= -1
-            ℒ.mul!(C̄P, K', P̄)
+            mul_dense!(C̄P, K', P̄)
             C̄P .*= -1
             copyto!(z̄p, z̄)
             rank_one_add!(K̄, z̄, v, 1)
-            ℒ.mul!(v̄, K', z̄)
-            ℒ.mul!(tmp_obsnz, Fi, K̄')
+            mul_dense!(v̄, K', z̄)
+            mul_dense!(tmp_obsnz, Fi, K̄')
             C̄P .+= tmp_obsnz
-            ℒ.mul!(tmp_obsobs, CP, K̄)
-            ℒ.mul!(F̄, Fi, tmp_obsobs)
-            ℒ.mul!(tmp_obsobs₂, F̄, Fi)
+            mul_dense!(tmp_obsobs, CP, K̄)
+            mul_dense!(F̄, Fi, tmp_obsobs)
+            mul_dense!(tmp_obsobs₂, F̄, Fi)
             F̄ .= -tmp_obsobs₂
             if t > presample_periods
-                ℒ.mul!(Fv, Fi, v)
+                mul_dense!(Fv, Fi, v)
                 v̄ .-= ∂ll .* Fv
                 rank_one_add!(F̄, Fv, Fv, ∂ll / 2)
                 add_scaled!(F̄, Fi, -∂ll / 2)
             end
             symmetrize!(F̄)
-            ℒ.mul!(tmp_obsnz, F̄, 𝒞)
+            mul_dense!(tmp_obsnz, F̄, 𝒞)
             C̄P .+= tmp_obsnz
             H̄m .+= F̄
-            ℒ.mul!(tmp_nzn, 𝒞', C̄P)
+            mul_dense!(tmp_nzn, 𝒞', C̄P)
             P̄p .+= tmp_nzn
-            ℒ.mul!(tmp_nz, 𝒞', v̄)
+            mul_dense!(tmp_nz, 𝒞', v̄)
             z̄p .-= tmp_nz
             @views Ȳ[:, t] .+= v̄
             symmetrize!(P̄p)
-            ℒ.mul!(tmp_nzn, P̄p, 𝒜)
-            ℒ.mul!(tmp_nzn₂, tmp_nzn, P_)
+            mul_dense!(tmp_nzn, P̄p, 𝒜)
+            mul_dense!(tmp_nzn₂, tmp_nzn, P_)
             add_scaled!(𝒜̄, tmp_nzn₂, 2)
-            ℒ.mul!(tmp_nzn, 𝒜', P̄p)
-            ℒ.mul!(P̄, tmp_nzn, 𝒜)
-            ℒ.mul!(Ḡ, P̄p, G, 2, 0)
+            mul_dense!(tmp_nzn, 𝒜', P̄p)
+            mul_dense!(P̄, tmp_nzn, 𝒜)
+            mul_dense!(Ḡ, P̄p, G, 2, 0)
             Q̄H .+= P̄p
             vḠ = vec(Ḡ)
             ḡ0 .+= vḠ
-            ℒ.mul!(Pz_z, Pz, z_)
+            mul_dense!(Pz_z, Pz, z_)
             rank_one_add!(Λ̄, vḠ, Pz_z, 1)
             fill!(P̄a, 0)
             @inbounds for j in 1:nExo
                 rows = (j - 1) * nz + 1:j * nz
                 L = view(Λ, rows, :)
-                ℒ.mul!(tmp_nzpast, P̄p, L)
-                ℒ.mul!(L̄, tmp_nzpast, Pas[t], 2, 0)
+                mul_dense!(tmp_nzpast, P̄p, L)
+                mul_dense!(L̄, tmp_nzpast, Pas[t], 2, 0)
                 Λ̄[rows, :] .+= L̄
-                ℒ.mul!(tmp_pastnz, L', P̄p)
-                ℒ.mul!(tmp_pastpast, tmp_pastnz, L)
+                mul_dense!(tmp_pastnz, L', P̄p)
+                mul_dense!(tmp_pastpast, tmp_pastnz, L)
                 P̄a .+= tmp_pastpast
             end
             symmetrize!(P̄a)
-            ℒ.mul!(tmp_pastnz, P̄a, Pz)
-            ℒ.mul!(tmp_nzn, Pz', tmp_pastnz)
+            mul_dense!(tmp_pastnz, P̄a, Pz)
+            mul_dense!(tmp_nzn, Pz', tmp_pastnz)
             P̄ .+= tmp_nzn
             rank_one_add!(𝒜̄, z̄p, z_, 1)
             c̄  .+= z̄p
-            ℒ.mul!(tmp_past, Λ', vḠ)
-            ℒ.mul!(tmp_nz, Pz', tmp_past)
-            ℒ.mul!(z̄, 𝒜', z̄p)
+            mul_dense!(tmp_past, Λ', vḠ)
+            mul_dense!(tmp_nz, Pz', tmp_past)
+            mul_dense!(z̄, 𝒜', z̄p)
             z̄ .+= tmp_nz
         end
         return (NoTangent(), 𝒜̄, c̄, Q̄H, ḡ0, Λ̄, H̄m, Ȳ, NoTangent(), NoTangent(),
@@ -1073,12 +1073,12 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
     noise_covariances = smooth ? [zeros(Float64, sys.nz, sys.nz) for _ in 1:nT] : Vector{Matrix{Float64}}()
 
     for t in 1:nT
-        ℒ.mul!(x1p, Pz, z)
+        mul_dense!(x1p, Pz, z)
         copyto!(gv, g0)
-        ℒ.mul!(gv, Λ, x1p, 1.0, 1.0)
+        mul_dense!(gv, Λ, x1p, 1.0, 1.0)
         G = reshape(gv, sys.nz, sys.nExo)
-        ℒ.mul!(Tm, sys.𝒜, Pc)
-        ℒ.mul!(Pp, Tm, sys.𝒜')
+        mul_dense!(Tm, sys.𝒜, Pc)
+        mul_dense!(Pp, Tm, sys.𝒜')
         quadratic_kalman_noise_covariance!(Q, G, sys.QH, Λ, sys.P, Pc, PzPc, Pa;
                                            past_positions = sys.past_positions,
                                            LPaAll = LPaAll)
@@ -1088,7 +1088,7 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
             Pp[i, j] = value
             Pp[j, i] = value
         end
-        ℒ.mul!(zp, sys.𝒜, z)
+        mul_dense!(zp, sys.𝒜, z)
         zp .+= sys.c
         if smooth
             copyto!(predicted_means[t], zp)
@@ -1096,8 +1096,8 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
             copyto!(innovation_loadings[t], G)
             copyto!(noise_covariances[t], Q)
         end
-        ℒ.mul!(CP, sys.𝒞, Pp)
-        ℒ.mul!(F, CP, sys.𝒞')
+        mul_dense!(CP, sys.𝒞, Pp)
+        mul_dense!(F, CP, sys.𝒞')
         F .+= Hm
         for j in 1:n_obs, i in 1:j-1
             value = (F[i, j] + F[j, i]) / 2
@@ -1115,9 +1115,9 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
         # of the non-Gaussian innovation onto the current shocks.
         shocks[:, t] .= G' * sys.𝒞' * Fv
         copyto!(z, zp)
-        ℒ.mul!(z, Kg, v, 1.0, 1.0)
+        mul_dense!(z, Kg, v, 1.0, 1.0)
         copyto!(Pc, Pp)
-        ℒ.mul!(Pc, Kg, CP, -1.0, 1.0)
+        mul_dense!(Pc, Kg, CP, -1.0, 1.0)
         for j in 1:sys.nz, i in 1:j
             value = (Pc[i, j] + Pc[j, i]) / 2
             Pc[i, j] = value
@@ -1159,7 +1159,7 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
         transition_residual = zeros(Float64, sys.nz)
         for t in 1:nT
             previous_mean = t == 1 ? smoothed_initial_mean : smoothed_means[t - 1]
-            ℒ.mul!(transition_residual, sys.𝒜, previous_mean)
+            mul_dense!(transition_residual, sys.𝒜, previous_mean)
             transition_residual .= smoothed_means[t] .- transition_residual .- sys.c
             noise_covariance = (noise_covariances[t] + noise_covariances[t]') / 2
             shock_regression = innovation_loadings[t]' * ℒ.pinv(noise_covariance)

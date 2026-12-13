@@ -130,12 +130,19 @@ const SteadyStateFunctionType = Union{Nothing, Function, Missing}
 using DispatchDoctor
 
 # Imports
+# Hides the algorithm of a fallback solver call from inference. The call is then
+# dispatched at run time, so fallback solvers (Krylov, Bartels-Stewart, ...) that
+# only run when the chosen algorithm fails are compiled on first use instead of
+# for every matrix type in the precompile workload (smaller package image).
+fallback_algorithm(v::Val) = Base.inferencebarrier(v)
+
 include("default_options.jl")
 include("common_docstrings.jl")
 include("./symbolic/expressions.jl")
 include("./symbolic/derivatives.jl")
 include("./symbolic/solve.jl")
 include("./symbolic/codegen.jl")
+include("./algorithms/dense_mul.jl")
 include("./algorithms/linear_solve_cache.jl")
 include("structures.jl")
 include("./steady_state/solver_parameters.jl")
@@ -2879,6 +2886,16 @@ for (jac_type, chol_type, lu_type) in ((Matrix{Float64}, dense_cholesky_cache, d
                                        (SparseMatrixCSC{Float64, Int}, sparse_cholesky_cache, sparse_lu_cache))
     precompile(levenberg_marquardt_kernel, (function_and_jacobian{Float64}, jac_type, chol_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, solver_parameters, Tolerances))
     precompile(newton_kernel, (function_and_jacobian{Float64}, jac_type, lu_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, Tolerances))
+end
+
+# The Lyapunov fallback solvers are called behind an inference barrier
+# (`fallback_algorithm`), so only the ones the workload model reaches are
+# compiled. Medium sized models reach the others too (SW07 pruned 2nd-order
+# moments use Bartels-Stewart: 20 s at first call without this, 7 s with
+# it), so compile its dense Float64 variant. It adds about 17 MB to the
+# package image; doubling and bicgstab would add little first-call gain.
+for lyapunov_algorithm in (:bartels_stewart,)
+    precompile(Core.kwcall, (NamedTuple{(:tol,), Tuple{SolverTolerances}}, typeof(solve_lyapunov_equation), Matrix{Float64}, Matrix{Float64}, Val{lyapunov_algorithm}, lyapunov_workspace{Float64, Float64}))
 end
 
 end

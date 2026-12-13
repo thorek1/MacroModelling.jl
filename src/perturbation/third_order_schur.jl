@@ -106,11 +106,11 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
         Uαβ = zeros(n₊ * n₋, nSE)
         tmp = zeros(n₊, nSE)
         @inbounds for α in 1:nSE
-            ℒ.mul!(Vα, Y0r, view(G, :, α))
-            ℒ.mul!(view(Uαβ, :, 1:α), reshape(Vα, n₊ * n₋, n₋), view(G, :, 1:α))
+            mul_dense!(Vα, Y0r, view(G, :, α))
+            mul_dense!(view(Uαβ, :, 1:α), reshape(Vα, n₊ * n₋, n₋), view(G, :, 1:α))
             for β in 1:α
                 Uβ = reshape(view(Uαβ, :, β), n₊, n₋)
-                ℒ.mul!(view(tmp, :, 1:β), Uβ, view(G, :, 1:β))
+                mul_dense!(view(tmp, :, 1:β), Uβ, view(G, :, 1:β))
                 for γ in 1:β
                     copyto!(view(Z, :, tidx(SE[α], SE[β], SE[γ])), view(tmp, :, γ))
                 end
@@ -168,7 +168,7 @@ function third_order_schur_solve_inner(Ā::Matrix{Float64}, s::AbstractMatrix{Fl
     Z[:, j111] .= Y3 .+ 3 .* q1
 
     X = copy(C)
-    ℒ.mul!(X, Ā, Z, true, true)
+    mul_dense!(X, Ā, Z, true, true)
     return X, all(isfinite, X), Z
 end
 
@@ -351,18 +351,18 @@ function third_order_schur_s_pullback!(∂s::AbstractMatrix{Float64}, L::Abstrac
         T1 = Vector{Float64}(undef, p * n₋ * nSE^2)
         lsv = vec(Ls)
         @inbounds for k in 1:nSE^2
-            ℒ.mul!(reshape(view(T1, (k - 1) * p * n₋ + 1:k * p * n₋), p, n₋),
+            mul_dense!(reshape(view(T1, (k - 1) * p * n₋ + 1:k * p * n₋), p, n₋),
                    reshape(view(lsv, (k - 1) * p * nSE + 1:k * p * nSE), p, nSE), Gt)
         end
         Ls = nothing
         # T2[p, d, e, α] = Σ_β T1[p, d, β, α] G[e, β]
         T2 = Vector{Float64}(undef, p * n₋^2 * nSE)
         @inbounds for α in 1:nSE
-            ℒ.mul!(reshape(view(T2, (α - 1) * p * n₋^2 + 1:α * p * n₋^2), p * n₋, n₋),
+            mul_dense!(reshape(view(T2, (α - 1) * p * n₋^2 + 1:α * p * n₋^2), p * n₋, n₋),
                    reshape(view(T1, (α - 1) * p * n₋ * nSE + 1:α * p * n₋ * nSE), p * n₋, nSE), Gt)
         end
         T1 = nothing
-        ℒ.mul!(∂G, transpose(reshape(X0, p * n₋^2, n₋)), reshape(T2, p * n₋^2, nSE), 3.0, 1.0)
+        mul_dense!(∂G, transpose(reshape(X0, p * n₋^2, n₋)), reshape(T2, p * n₋^2, nSE), 3.0, 1.0)
         X0 = nothing; T2 = nothing
 
         # (x,x,1) columns: Z(α,β,1) = X1 (G_α ⊗ G_β)
@@ -385,7 +385,7 @@ function third_order_schur_s_pullback!(∂s::AbstractMatrix{Float64}, L::Abstrac
             end
         end
         L3 = Ld[:, [tidx(SE[α], c0, c0) for α in 1:nSE]]
-        ℒ.mul!(∂G, transpose(XQ), L3, 1.0, 1.0)
+        mul_dense!(∂G, transpose(XQ), L3, 1.0, 1.0)
     end
 
     @views ∂s[1:n₋, SE] .+= ∂G
@@ -547,7 +547,7 @@ function packed_kron3_right(Y::AbstractMatrix{T}, A::AbstractMatrix{T}) where T 
         end
         w = s - c′ + 1
         tv = view(tmp, :, 1:w)
-        ℒ.mul!(tv, reshape(G2, p * m, m), view(Ad, :, c′:s))
+        mul_dense!(tv, reshape(G2, p * m, m), view(Ad, :, c′:s))
         for b′ in c′:s, a in 1:m
             blockcopy!(V, (packed2(b′, c′) - 1 + (a - 1) * P2s) * p, tmp, (a - 1) * p + (b′ - c′) * p * m, p)
         end
@@ -659,7 +659,8 @@ function packed_stein3_inner(F::Matrix{Float64}, K::Matrix{Float64}, R::Matrix{F
     elseif algorithm === :doubling
         return packed_stein3_doubling(F, K, R)
     else
-        return packed_stein3_krylov(F, K, R, algorithm, tol = tol)
+        # Krylov Stein solves are chosen by the user only: compile them on first use.
+        return Base.inferencebarrier(packed_stein3_krylov)(F, K, R, algorithm, tol = tol)::Matrix{Float64}
     end
 end
 
@@ -747,7 +748,7 @@ function packed_stein3_krylov(M::Matrix{Float64}, H::Matrix{Float64}, R::Matrix{
     function stein_operator!(out, v)
         Y = reshape(v, p, nc)
         copyto!(out, v)
-        ℒ.mul!(reshape(out, p, nc), M, packed_kron3_right(Y, H), -1.0, 1.0)
+        mul_dense!(reshape(out, p, nc), M, packed_kron3_right(Y, H), -1.0, 1.0)
         return out
     end
     op = matrix_free_operator(Float64, N, stein_operator!)
@@ -801,7 +802,7 @@ function packed_kron3_triangular(Tm::Matrix{ComplexF64}, Th::Matrix{ComplexF64},
             end
             G0m = reshape(G0, p, d * d)
             RPm = reshape(RP, p, d * d)
-            ℒ.mul!(RPm, Tm, kron_right(G0m, Thl, Thl), true, true)
+            mul_dense!(RPm, Tm, kron_right(G0m, Thl, Thl), true, true)
             Pm = zeros(ComplexF64, p, d * d)
             kron2_triangular!(Pm, Tm, Thl, RPm, θ)
             # v = hᵀP, g = hᵀG⁰ₜ (rows × d)
@@ -812,7 +813,7 @@ function packed_kron3_triangular(Tm::Matrix{ComplexF64}, Th::Matrix{ComplexF64},
             @inbounds for c in 1:d, row in 1:p
                 Rx[row, c] = R̂[row, packed3(t, t, c)]
             end
-            ℒ.mul!(Rx, Tm, (2θ .* v .+ g) * Thl, true, true)
+            mul_dense!(Rx, Tm, (2θ .* v .+ g) * Thl, true, true)
             xm = zeros(ComplexF64, p, d)
             kron1_triangular!(xm, Tm, Thl, Rx, θ^2)
             # corner
@@ -841,7 +842,7 @@ function packed_kron3_triangular(Tm::Matrix{ComplexF64}, Th::Matrix{ComplexF64},
         @inbounds for b in 1:t, c in 1:b, row in 1:p
             Sp[row, packed2(b, c)] = Ŷ[row, packed3(t, b, c)]
         end
-        ℒ.mul!(view(Gr, 1:p * P2(t), t + 1:m), vec(Sp), transpose(view(Th, t, t + 1:m)), true, true)
+        mul_dense!(view(Gr, 1:p * P2(t), t + 1:m), vec(Sp), transpose(view(Th, t, t + 1:m)), true, true)
         if d > 0
             @inbounds for b in 1:t, c in 1:t
                 hi = max(b, c); lo = min(b, c)
@@ -849,7 +850,7 @@ function packed_kron3_triangular(Tm::Matrix{ComplexF64}, Th::Matrix{ComplexF64},
                     S[row, c, b] = Ŷ[row, packed3(t, hi, lo)]
                 end
             end
-            ℒ.mul!(view(Gr, p * P2(d) + 1:p * P2(t), t + 1:m),
+            mul_dense!(view(Gr, p * P2(d) + 1:p * P2(t), t + 1:m),
                     view(reshape(S, p * t, t), :, 1:d), view(Th, 1:d, t + 1:m), true, true)
         end
     end

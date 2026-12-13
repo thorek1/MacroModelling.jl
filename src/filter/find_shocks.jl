@@ -110,8 +110,8 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
             shock_independent = copy(conditions)
-            ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-            ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
 
             if isnothing(𝐒₂)
                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -122,7 +122,7 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_cols]
 
                 compressed_kron²_power!(kron_state_vol, state_vol)
-                ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+                mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
                 ℒ.kron!(kron_I_state, J, state_vol)
                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -136,7 +136,7 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
             shock_independent = copy(conditions)
-            ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
             if isnothing(𝐒₂)
                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -147,7 +147,7 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_cols]
 
                 compressed_kron²_power!(kron_state_vol, state_vol)
-                ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+                mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
                 ℒ.kron!(kron_I_state, J, state_vol)
                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -180,20 +180,20 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
                 𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_cols]
 
             shock_independent = copy(conditions)
-            ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-            ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
-            ℒ.mul!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
 
             compressed_kron²_power!(kron_state_vol, state_vol)
-            ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+            mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
             kron_state₁₂ = ws.kron_state₁₂
             compressed_kron²!(kron_state₁₂, state₁, state₂)
-            ℒ.mul!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
+            mul_dense!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
 
             kron_state_vol3 = ws.kron_state_vol3
             compressed_kron³_power!(kron_state_vol3, state_vol)
-            ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+            mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
             ℒ.kron!(kron_I_state, J, state_vol)
             kron_I_state₂ = ws.kron_I_state₂
@@ -230,14 +230,14 @@ function find_shocks_conditional_forecast(::Val{:LagrangeNewton},
             𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_cols]
 
             shock_independent = copy(conditions)
-            ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+            mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
             compressed_kron²_power!(kron_state_vol, state_vol)
-            ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+            mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
             kron_state_vol3 = ws.kron_state_vol3
             compressed_kron³_power!(kron_state_vol3, state_vol)
-            ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+            mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
             ℒ.kron!(kron_I_state, J, state_vol)
             kron_I_state_state = ws.kron_I_state_state
@@ -446,8 +446,8 @@ end
 #             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
 
 #             if isnothing(𝐒₂)
 #                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -458,7 +458,7 @@ end
 #                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_idxs]
 
 #                 kron_state_vol = ℒ.kron(state_vol, state_vol)
-#                 ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#                 mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #                 kron_I_state = ℒ.kron(J, state_vol)
 #                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -472,7 +472,7 @@ end
 #             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
 #             if isnothing(𝐒₂)
 #                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -483,7 +483,7 @@ end
 #                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_idxs]
 
 #                 kron_state_vol = ℒ.kron(state_vol, state_vol)
-#                 ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#                 mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #                 kron_I_state = ℒ.kron(J, state_vol)
 #                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -518,18 +518,18 @@ end
 #             𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_idxs]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
 
 #             kron_state_vol = ℒ.kron(state_vol, state_vol)
-#             ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #             kron_state₁₂ = ℒ.kron(state₁, state₂)
-#             ℒ.mul!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
 
 #             kron_state_vol3 = ℒ.kron(state_vol, kron_state_vol)
-#             ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+#             mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
 #             kron_I_state = ℒ.kron(J, state_vol)
 #             kron_I_state₂ = ℒ.kron(J, state₂)
@@ -559,13 +559,13 @@ end
 #             𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_idxs]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
 #             kron_state_vol = ℒ.kron(state_vol, state_vol)
-#             ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #             kron_state_vol3 = ℒ.kron(state_vol, kron_state_vol)
-#             ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+#             mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
 #             kron_I_state = ℒ.kron(J, state_vol)
 #             kron_I_state_state = ℒ.kron(J, kron_state_vol)
@@ -743,8 +743,8 @@ end
 #             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
 
 #             if isnothing(𝐒₂)
 #                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -755,7 +755,7 @@ end
 #                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_idxs]
 
 #                 kron_state_vol = ℒ.kron(state_vol, state_vol)
-#                 ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#                 mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #                 kron_I_state = ℒ.kron(J, state_vol)
 #                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -769,7 +769,7 @@ end
 #             𝐒¹ᵉ = @views 𝐒₁[cond_var_idx, end-n_exo+1:end]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
 #             if isnothing(𝐒₂)
 #                 𝐒ⁱ = copy(𝐒¹ᵉ)
@@ -780,7 +780,7 @@ end
 #                 𝐒²ᵉ = @views 𝐒₂[cond_var_idx, shock²_idxs]
 
 #                 kron_state_vol = ℒ.kron(state_vol, state_vol)
-#                 ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#                 mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #                 kron_I_state = ℒ.kron(J, state_vol)
 #                 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * kron_I_state
@@ -815,18 +815,18 @@ end
 #             𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_idxs]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
 
 #             kron_state_vol = ℒ.kron(state_vol, state_vol)
-#             ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #             kron_state₁₂ = ℒ.kron(state₁, state₂)
-#             ℒ.mul!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻, kron_state₁₂, -1, 1)
 
 #             kron_state_vol3 = ℒ.kron(state_vol, kron_state_vol)
-#             ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+#             mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
 #             kron_I_state = ℒ.kron(J, state_vol)
 #             kron_I_state₂ = ℒ.kron(J, state₂)
@@ -856,13 +856,13 @@ end
 #             𝐒³ᵉ = @views 𝐒₃[cond_var_idx, shock³_idxs]
 
 #             shock_independent = copy(conditions)
-#             ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
+#             mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state_vol, -1, 1)
 
 #             kron_state_vol = ℒ.kron(state_vol, state_vol)
-#             ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
+#             mul_dense!(shock_independent, 𝐒²⁻ᵛ, kron_state_vol, -1/2, 1)
 
 #             kron_state_vol3 = ℒ.kron(state_vol, kron_state_vol)
-#             ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
+#             mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_state_vol3, -1/6, 1)
 
 #             kron_I_state = ℒ.kron(J, state_vol)
 #             kron_I_state_state = ℒ.kron(J, kron_state_vol)
@@ -950,14 +950,14 @@ function shock_polynomial_residual!(residual, part, pairs, triples, x,
                                      linear, quadratic, cubic, target)
     compressed_kron²_power!(pairs, x)
     # residual = linear*x + quadratic*k₂(x) + cubic*k₃(x) - target.
-    ℒ.mul!(residual, linear, x)
+    mul_dense!(residual, linear, x)
     scale = max(ℒ.norm(residual), ℒ.norm(target))
-    ℒ.mul!(part, quadratic, pairs)
+    mul_dense!(part, quadratic, pairs)
     scale = max(scale, ℒ.norm(part))
     ℒ.axpy!(1, part, residual)
     if cubic !== nothing
         compressed_kron³_power!(triples, x)
-        ℒ.mul!(part, cubic, triples)
+        mul_dense!(part, cubic, triples)
         scale = max(scale, ℒ.norm(part))
         ℒ.axpy!(1, part, residual)
     end
@@ -984,10 +984,10 @@ function find_square_shocks(initial_guess, pairs, triples, pair_jacobian,
         compressed_kron²!(pair_jacobian, x, identity)
         copyto!(jacobian, linear)
         # J(x) = linear + 2quadratic*D₂(x) + 3cubic*D₃(x).
-        ℒ.mul!(jacobian, quadratic, pair_jacobian, 2, 1)
+        mul_dense!(jacobian, quadratic, pair_jacobian, 2, 1)
         if cubic !== nothing
             compressed_kron³!(triple_jacobian, x, x, identity)
-            ℒ.mul!(jacobian, cubic, triple_jacobian, 3, 1)
+            mul_dense!(jacobian, cubic, triple_jacobian, 3, 1)
         end
         factor = ℒ.lu!(jacobian, check = false)
         ℒ.issuccess(factor) || return x, false
@@ -1115,10 +1115,10 @@ function find_shocks(::Val{:LagrangeNewton},
         iter = i
         compressed_kron²!(kron_buffer2, x, J)
 
-        ℒ.mul!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
+        mul_dense!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
         ℒ.axpby!(1, 𝐒ⁱ, 2, ∂x)
 
-        ℒ.mul!(x̄, ∂x', λ)
+        mul_dense!(x̄, ∂x', λ)
         
         ℒ.axpy!(-2, x, x̄)
 
@@ -1128,7 +1128,7 @@ function find_shocks(::Val{:LagrangeNewton},
         # fXλ = [(𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x)), x))' * λ - 2 * x
                 # shock_independent - (𝐒ⁱ * x + 𝐒ⁱ²ᵉ * ℒ.kron(x,x))]
 
-        ℒ.mul!(tmp_coeff, 𝐒ⁱ²ᵉ', λ)
+        mul_dense!(tmp_coeff, 𝐒ⁱ²ᵉ', λ)
         compressed_pair_hessian!(tmp, tmp_coeff)
         ℒ.axpby!(1, lI, 2, tmp)
 
@@ -1169,9 +1169,9 @@ function find_shocks(::Val{:LagrangeNewton},
         compressed_kron²_power!(kron_buffer, x)
 
         # Part-relative residual: ‖F‖ / max(‖A·x‖, ‖Q·k‖, ‖b‖)
-        ℒ.mul!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
+        mul_dense!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
         norm_q = ℒ.norm(part_buf)
-        ℒ.mul!(x̂, 𝐒ⁱ, x)
+        mul_dense!(x̂, 𝐒ⁱ, x)
         norm_a = ℒ.norm(x̂)
         ℒ.axpy!(1, part_buf, x̂)
         norm_part = max(norm_a, norm_q, norm1)
@@ -1189,9 +1189,9 @@ function find_shocks(::Val{:LagrangeNewton},
     # and max_iter exhaustion; also defines residual if the loop never
     # assigned it).
     compressed_kron²_power!(kron_buffer, x)
-    ℒ.mul!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
+    mul_dense!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
     norm_q = ℒ.norm(part_buf)
-    ℒ.mul!(x̂, 𝐒ⁱ, x)
+    mul_dense!(x̂, 𝐒ⁱ, x)
     norm_a = ℒ.norm(x̂)
     ℒ.axpy!(1, part_buf, x̂)
     norm_part = max(norm_a, norm_q, norm1)
@@ -1253,9 +1253,9 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
     # A·x + Q·ck2p(x) − b = 0 (same measure as the primary find_shocks).
     function res_norm(x, Qm, bv)
         compressed_kron²_power!(buf, x)
-        ℒ.mul!(res_buf, 𝐒ⁱ, x)
+        mul_dense!(res_buf, 𝐒ⁱ, x)
         norm_a = ℒ.norm(res_buf)
-        ℒ.mul!(part_buf, Qm, buf)
+        mul_dense!(part_buf, Qm, buf)
         norm_q = ℒ.norm(part_buf)
         ℒ.axpy!(1, part_buf, res_buf)
         norm_b = ℒ.norm(bv)
@@ -1455,9 +1455,9 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
             for _ in 1:100
                 # r5 = 𝐒ⁱ*x + 𝐒ⁱ²ᵉ*ck2p(x) - shock_independent
                 compressed_kron²_power!(kb5, xc5)
-                ℒ.mul!(r5, 𝐒ⁱ, xc5)
+                mul_dense!(r5, 𝐒ⁱ, xc5)
                 nu5 = ℒ.norm(r5)
-                ℒ.mul!(u5, 𝐒ⁱ²ᵉ, kb5)
+                mul_dense!(u5, 𝐒ⁱ²ᵉ, kb5)
                 nv5 = ℒ.norm(u5)
                 ℒ.axpy!(1, u5, r5)
                 ℒ.axpy!(-1, shock_independent, r5)
@@ -1482,7 +1482,7 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                 # Jf5 = 𝐒ⁱ + 2 𝐒ⁱ²ᵉ * ck2p(x, I)
                 compressed_kron²!(K25, xc5, JmI5)
                 copyto!(Jf5, 𝐒ⁱ)
-                ℒ.mul!(Jf5, 𝐒ⁱ²ᵉ, K25, 2, 1)
+                mul_dense!(Jf5, 𝐒ⁱ²ᵉ, K25, 2, 1)
                 lu5 = ℒ.lu(Jf5, check = false)
                 ℒ.issuccess(lu5) || break
                 ℒ.ldiv!(dx5, lu5, r5)
@@ -1495,8 +1495,8 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                         xt5[i] = xc5[i] + α5 * dx5[i]
                     end
                     compressed_kron²_power!(kb5, xt5)
-                    ℒ.mul!(t5, 𝐒ⁱ, xt5)
-                    ℒ.mul!(t5, 𝐒ⁱ²ᵉ, kb5, 1, 1)
+                    mul_dense!(t5, 𝐒ⁱ, xt5)
+                    mul_dense!(t5, 𝐒ⁱ²ᵉ, kb5, 1, 1)
                     ℒ.axpy!(-1, shock_independent, t5)
                     if ℒ.norm(t5) < nr5
                         copyto!(xc5, xt5)
@@ -1514,9 +1514,9 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                 # strict unless the part-norm ratio moved for other
                 # reasons (take the final point only when it qualifies).
                 compressed_kron²_power!(kb5, xc5)
-                ℒ.mul!(r5, 𝐒ⁱ, xc5)
+                mul_dense!(r5, 𝐒ⁱ, xc5)
                 nu5 = ℒ.norm(r5)
-                ℒ.mul!(u5, 𝐒ⁱ²ᵉ, kb5)
+                mul_dense!(u5, 𝐒ⁱ²ᵉ, kb5)
                 nv5 = ℒ.norm(u5)
                 ℒ.axpy!(1, u5, r5)
                 ℒ.axpy!(-1, shock_independent, r5)
@@ -1599,12 +1599,12 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
     function res_norm3(x, Q2m, Q3m, bv)
         compressed_kron²_power!(buf2, x)
         compressed_kron³_power!(buf3, x)
-        ℒ.mul!(res_buf, 𝐒ⁱ, x)
+        mul_dense!(res_buf, 𝐒ⁱ, x)
         norm_a = ℒ.norm(res_buf)
-        ℒ.mul!(part_buf, Q2m, buf2)
+        mul_dense!(part_buf, Q2m, buf2)
         norm_q2 = ℒ.norm(part_buf)
         ℒ.axpy!(1, part_buf, res_buf)
-        ℒ.mul!(part_buf, Q3m, buf3)
+        mul_dense!(part_buf, Q3m, buf3)
         norm_q3 = ℒ.norm(part_buf)
         ℒ.axpy!(1, part_buf, res_buf)
         norm_b = ℒ.norm(bv)
@@ -1785,12 +1785,12 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                 compressed_kron²_power!(kb2, xc5)
                 compressed_kron³_power!(kb3, xc5)
                 (all(isfinite, kb2) && all(isfinite, kb3)) || break
-                ℒ.mul!(r5, 𝐒ⁱ, xc5)
+                mul_dense!(r5, 𝐒ⁱ, xc5)
                 nu5 = ℒ.norm(r5)
-                ℒ.mul!(u5, 𝐒ⁱ²ᵉ, kb2)
+                mul_dense!(u5, 𝐒ⁱ²ᵉ, kb2)
                 nq25 = ℒ.norm(u5)
                 ℒ.axpy!(1, u5, r5)
-                ℒ.mul!(w5, 𝐒ⁱ³ᵉ, kb3)
+                mul_dense!(w5, 𝐒ⁱ³ᵉ, kb3)
                 nq35 = ℒ.norm(w5)
                 ℒ.axpy!(1, w5, r5)
                 ℒ.axpy!(-1, shock_independent, r5)
@@ -1809,8 +1809,8 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                 compressed_kron²!(K25, xc5, JmI5)
                 compressed_kron³!(K35, xc5, xc5, JmI5)
                 copyto!(Jf5, 𝐒ⁱ)
-                ℒ.mul!(Jf5, 𝐒ⁱ²ᵉ, K25, 2, 1)
-                ℒ.mul!(Jf5, 𝐒ⁱ³ᵉ, K35, 3, 1)
+                mul_dense!(Jf5, 𝐒ⁱ²ᵉ, K25, 2, 1)
+                mul_dense!(Jf5, 𝐒ⁱ³ᵉ, K35, 3, 1)
                 lu5 = ℒ.lu(Jf5, check = false)
                 ℒ.issuccess(lu5) || break
                 ℒ.ldiv!(dx5, lu5, r5)
@@ -1825,9 +1825,9 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
                     all(isfinite, xt5) || (α5 /= 2; continue)
                     compressed_kron²_power!(kb2, xt5)
                     compressed_kron³_power!(kb3, xt5)
-                    ℒ.mul!(t5, 𝐒ⁱ, xt5)
-                    ℒ.mul!(t5, 𝐒ⁱ²ᵉ, kb2, 1, 1)
-                    ℒ.mul!(t5, 𝐒ⁱ³ᵉ, kb3, 1, 1)
+                    mul_dense!(t5, 𝐒ⁱ, xt5)
+                    mul_dense!(t5, 𝐒ⁱ²ᵉ, kb2, 1, 1)
+                    mul_dense!(t5, 𝐒ⁱ³ᵉ, kb3, 1, 1)
                     ℒ.axpy!(-1, shock_independent, t5)
                     nt5 = ℒ.norm(t5)
                     if isfinite(nt5) && nt5 < nr5
@@ -1842,12 +1842,12 @@ function find_shocks_with_restarts(::Val{:LagrangeNewton},
             if hit_strict5
                 compressed_kron²_power!(kb2, xc5)
                 compressed_kron³_power!(kb3, xc5)
-                ℒ.mul!(r5, 𝐒ⁱ, xc5)
+                mul_dense!(r5, 𝐒ⁱ, xc5)
                 nu5 = ℒ.norm(r5)
-                ℒ.mul!(u5, 𝐒ⁱ²ᵉ, kb2)
+                mul_dense!(u5, 𝐒ⁱ²ᵉ, kb2)
                 nq25 = ℒ.norm(u5)
                 ℒ.axpy!(1, u5, r5)
-                ℒ.mul!(w5, 𝐒ⁱ³ᵉ, kb3)
+                mul_dense!(w5, 𝐒ⁱ³ᵉ, kb3)
                 nq35 = ℒ.norm(w5)
                 ℒ.axpy!(1, w5, r5)
                 ℒ.axpy!(-1, shock_independent, r5)
@@ -1963,11 +1963,11 @@ function find_shocks(::Val{:LagrangeNewton},
         compressed_kron³!(kron_buffer3, x, x, J)
 
         copy!(∂x, 𝐒ⁱ)
-        ℒ.mul!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2, 2, 1)
+        mul_dense!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2, 2, 1)
 
-        ℒ.mul!(∂x, 𝐒ⁱ³ᵉ, kron_buffer3, 3, 1)
+        mul_dense!(∂x, 𝐒ⁱ³ᵉ, kron_buffer3, 3, 1)
 
-        ℒ.mul!(x̄, ∂x', λ)
+        mul_dense!(x̄, ∂x', λ)
         
         ℒ.axpy!(-2, x, x̄)
 
@@ -1978,9 +1978,9 @@ function find_shocks(::Val{:LagrangeNewton},
         
         # ∇²[coeff'·compressed_kron²_power(x)] is 2·compressed_pair_hessian!(coeff),
         # so the pair coefficients carry the factor 2 (as in the 2nd-order method).
-        ℒ.mul!(tmp_coeff, 𝐒ⁱ²ᵉ', λ, 2, 0)
+        mul_dense!(tmp_coeff, 𝐒ⁱ²ᵉ', λ, 2, 0)
         compressed_pair_hessian!(tmp, tmp_coeff)
-        ℒ.mul!(tmp3_coeff, 𝐒ⁱ³ᵉ', λ, 6, 0)
+        mul_dense!(tmp3_coeff, 𝐒ⁱ³ᵉ', λ, 6, 0)
         compressed_triple_hessian!(tmp, tmp3_coeff, x)
         ℒ.axpy!(1, lI, tmp)
 
@@ -2017,12 +2017,12 @@ function find_shocks(::Val{:LagrangeNewton},
         compressed_kron³_power!(kron_buffer², x)
 
         # Part-relative residual: ‖F‖ / max(‖A·x‖, ‖Q·k₂‖, ‖Q₃·k₃‖, ‖b‖)
-        ℒ.mul!(x̂, 𝐒ⁱ, x)
+        mul_dense!(x̂, 𝐒ⁱ, x)
         norm_a = ℒ.norm(x̂)
-        ℒ.mul!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
+        mul_dense!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
         norm_q2 = ℒ.norm(part_buf)
         ℒ.axpy!(1, part_buf, x̂)
-        ℒ.mul!(part_buf, 𝐒ⁱ³ᵉ, kron_buffer²)
+        mul_dense!(part_buf, 𝐒ⁱ³ᵉ, kron_buffer²)
         norm_q3 = ℒ.norm(part_buf)
         ℒ.axpy!(1, part_buf, x̂)
         norm_part = max(norm_a, norm_q2, norm_q3, norm1)
@@ -2039,12 +2039,12 @@ function find_shocks(::Val{:LagrangeNewton},
     # Final part-relative residual at the returned x.
     compressed_kron²_power!(kron_buffer, x)
     compressed_kron³_power!(kron_buffer², x)
-    ℒ.mul!(x̂, 𝐒ⁱ, x)
+    mul_dense!(x̂, 𝐒ⁱ, x)
     norm_a = ℒ.norm(x̂)
-    ℒ.mul!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
+    mul_dense!(part_buf, 𝐒ⁱ²ᵉ, kron_buffer)
     norm_q2 = ℒ.norm(part_buf)
     ℒ.axpy!(1, part_buf, x̂)
-    ℒ.mul!(part_buf, 𝐒ⁱ³ᵉ, kron_buffer²)
+    mul_dense!(part_buf, 𝐒ⁱ³ᵉ, kron_buffer²)
     norm_q3 = ℒ.norm(part_buf)
     ℒ.axpy!(1, part_buf, x̂)
     norm_part = max(norm_a, norm_q2, norm_q3, norm1)
@@ -2093,15 +2093,15 @@ end
 
 #             copy!(jac', 𝐒ⁱ)
 
-#             ℒ.mul!(jac', 𝐒ⁱ²ᵉ, kron_buffer2, -2, -1)
+#             mul_dense!(jac', 𝐒ⁱ²ᵉ, kron_buffer2, -2, -1)
 #             # jac .= -(𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x)), x))'
 #         end
 
 #         ℒ.kron!(kron_buffer, x, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ, x)
+#         mul_dense!(res, 𝐒ⁱ, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
+#         mul_dense!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
 
 #         ℒ.axpby!(1, shock_independent, -1, res)
 #         # res .= shock_independent - 𝐒ⁱ * X - 𝐒ⁱ²ᵉ * ℒ.kron(X,X)
@@ -2185,17 +2185,17 @@ end
 
 #             copy!(jac', 𝐒ⁱ)
 
-#             ℒ.mul!(jac', 𝐒ⁱ²ᵉ, kron_buffer2, 2, 1)
+#             mul_dense!(jac', 𝐒ⁱ²ᵉ, kron_buffer2, 2, 1)
 
-#             ℒ.mul!(jac', 𝐒ⁱ³ᵉ, kron_buffer3, -3, -1)
+#             mul_dense!(jac', 𝐒ⁱ³ᵉ, kron_buffer3, -3, -1)
 #             # jac .= -(𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(J, x) + 3 * 𝐒ⁱ³ᵉ * ℒ.kron(J, ℒ.kron(x,x)))'
 #         end
 
-#         ℒ.mul!(res, 𝐒ⁱ, x)
+#         mul_dense!(res, 𝐒ⁱ, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
+#         mul_dense!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
 
-#         ℒ.mul!(res, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
+#         mul_dense!(res, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
 
 #         ℒ.axpby!(1, shock_independent, -1, res)
 #         # res .= shock_independent - 𝐒ⁱ * x - 𝐒ⁱ²ᵉ * ℒ.kron!(kron_buffer, x, x) - 𝐒ⁱ³ᵉ * ℒ.kron!(kron_buffer², x, kron_buffer)
@@ -2268,9 +2268,9 @@ end
 #     function constraint_optim(res::Vector{S}, x::Vector{S}, jac::Matrix{S}) where S <: Float64
 #         ℒ.kron!(kron_buffer, x, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ, x)
+#         mul_dense!(res, 𝐒ⁱ, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
+#         mul_dense!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
 
 #         ℒ.axpby!(1, shock_independent, -1, res)
 #         # res .= shock_independent - 𝐒ⁱ * X - 𝐒ⁱ²ᵉ * ℒ.kron(X,X)
@@ -2340,11 +2340,11 @@ end
 
 #         ℒ.kron!(kron_buffer², x, kron_buffer)
 
-#         ℒ.mul!(res, 𝐒ⁱ, x)
+#         mul_dense!(res, 𝐒ⁱ, x)
 
-#         ℒ.mul!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
+#         mul_dense!(res, 𝐒ⁱ²ᵉ, kron_buffer, 1, 1)
 
-#         ℒ.mul!(res, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
+#         mul_dense!(res, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
 
 #         ℒ.axpby!(1, shock_independent, -1, res)
 #         # res .= shock_independent - 𝐒ⁱ * X - 𝐒ⁱ²ᵉ * ℒ.kron(X,X) - 𝐒ⁱ³ᵉ * ℒ.kron(X, ℒ.kron(X,X))
@@ -2529,7 +2529,7 @@ end
 #         ℒ.kron!(kron_buffer, x, x)
 #         ℒ.kron!(kron_buffer2, Ĵ, x)
         
-#         ℒ.mul!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
+#         mul_dense!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
 #         ℒ.axpy!(1, 𝐒ⁱ, ∂x)
 #         # ∂x = (𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(nExo), x))
 
@@ -2539,8 +2539,8 @@ end
 #             return x, false
 #         end 
 
-#         ℒ.mul!(x̂, 𝐒ⁱ²ᵉ, kron_buffer)
-#         ℒ.mul!(x̄, 𝐒ⁱ, x)
+#         mul_dense!(x̂, 𝐒ⁱ²ᵉ, kron_buffer)
+#         mul_dense!(x̄, 𝐒ⁱ, x)
 #         ℒ.axpy!(1, x̄, x̂)
 # 				norm1 = ℒ.norm(x̂)
 #         ℒ.axpby!(1, shock_independent, -1, x̂)
@@ -2609,8 +2609,8 @@ end
 #         ℒ.kron!(kron_buffer2, Ĵ, x)
 #         ℒ.kron!(kron_buffer3, Ĵ, kron_buffer)
         
-#         ℒ.mul!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
-#         ℒ.mul!(∂x, 𝐒ⁱ³ᵉ, kron_buffer3, 1 ,1)
+#         mul_dense!(∂x, 𝐒ⁱ²ᵉ, kron_buffer2)
+#         mul_dense!(∂x, 𝐒ⁱ³ᵉ, kron_buffer3, 1 ,1)
 #         ℒ.axpy!(1, 𝐒ⁱ, ∂x)
 #         # ∂x = (𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(nExo), x) + 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(nExo), ℒ.kron(x,x)))
 
@@ -2620,9 +2620,9 @@ end
 #             return x, false
 #         end 
 							
-#         ℒ.mul!(x̂, 𝐒ⁱ²ᵉ, kron_buffer)
-#         ℒ.mul!(x̂, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
-#         ℒ.mul!(x̄, 𝐒ⁱ, x)
+#         mul_dense!(x̂, 𝐒ⁱ²ᵉ, kron_buffer)
+#         mul_dense!(x̂, 𝐒ⁱ³ᵉ, kron_buffer², 1, 1)
+#         mul_dense!(x̄, 𝐒ⁱ, x)
 #         ℒ.axpy!(1, x̄, x̂)
 # 				norm1 = ℒ.norm(x̂)
 #         ℒ.axpby!(1, shock_independent, -1, x̂)

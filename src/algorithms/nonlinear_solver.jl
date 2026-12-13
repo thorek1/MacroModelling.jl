@@ -149,7 +149,7 @@ function levenberg_marquardt_kernel(
             #         end
             #     end
             # else
-            #     # ℒ.mul!(∇̄, ∇, factor')
+            #     # mul_dense!(∇̄, ∇, factor')
             #     @. ∇̄ = ∇ * factor'
             #     # ∇ .*= factor'
             # end
@@ -163,7 +163,7 @@ function levenberg_marquardt_kernel(
         if ∇̂ isa SparseMatrixCSC
             ∇̂ = ∇' * ∇
         else
-            ℒ.mul!(∇̂, ∇', ∇)
+            mul_dense!(∇̂, ∇', ∇)
         end
 
         fnj.func(ws.func_buffer::Vector{T}, current_guess_untransformed::Vector{T}, parameters_and_solved_vars::Vector{T})
@@ -191,7 +191,7 @@ function levenberg_marquardt_kernel(
 
         # fnj.func(fnj.func_buffer, current_guess_untransformed, parameters_and_solved_vars)
 
-        ℒ.mul!(guess_update, ∇', factor)
+        mul_dense!(guess_update, ∇', factor)
 
         # X = ℒ.Symmetric(∇̂, :U)
         # sol_cache.A = X

@@ -55,7 +55,7 @@ function calculate_loglikelihood(::Val{:kalman},
     # fresh `𝐁` and use the generic Lyapunov path instead.
     if S === Float64
         𝐁 = kalman_ws.𝐁
-        ℒ.mul!(𝐁, B, B')
+        mul_dense!(𝐁, B, B')
 
         P = initial_covariance isa AbstractMatrix ?
             convert(Matrix{S}, initial_covariance) :
@@ -119,7 +119,7 @@ function calculate_loglikelihood_with_missing(::Val{:kalman},
     kalman_ws = ensure_kalman_workspaces!(workspaces, size(C, 1), size(C, 2))
 
     𝐁 = kalman_ws.𝐁
-    ℒ.mul!(𝐁, B, B')
+    mul_dense!(𝐁, B, B')
 
     P = initial_covariance isa AbstractMatrix ?
         convert(Matrix{S}, initial_covariance) :
@@ -220,7 +220,7 @@ function run_kalman_iterations(A::Matrix{S},
         Pwork = collect(T, P)
     end
 
-    ℒ.mul!(z, C, u)                          # z = C * u
+    mul_dense!(z, C, u)                          # z = C * u
 
     loglik = zero(T)
 
@@ -232,8 +232,8 @@ function run_kalman_iterations(A::Matrix{S},
 
         ℒ.axpby!(one(T), @view(data_in_deviations[:, t]), -one(T), z)   # z = data[:,t] - z  (innovation v)
 
-        ℒ.mul!(Ctmp, C, Pwork)                                  # Ctmp = C * P
-        ℒ.mul!(F, Ctmp, C')                                     # F = C * P * C'
+        mul_dense!(Ctmp, C, Pwork)                                  # Ctmp = C * P
+        mul_dense!(F, Ctmp, C')                                     # F = C * P * C'
 
         # Add the measurement-error covariance H: F = C P C' + H. `H` may be a
         # vector of per-observable variances (diagonal H, the common case) or a
@@ -283,7 +283,7 @@ function run_kalman_iterations(A::Matrix{S},
             end
 
             # K = P * C' / F
-            ℒ.mul!(K, Pwork, C')
+            mul_dense!(K, Pwork, C')
             solve_lu_right!(F, K, ws.fast_lu_ws_f, luF, ws.fast_lu_rhs_t_k)
         else
             Flu = ℒ.lu(F, check = false)
@@ -305,25 +305,25 @@ function run_kalman_iterations(A::Matrix{S},
             end
 
             # K = P * C' / F
-            ℒ.mul!(K, Pwork, C')
+            mul_dense!(K, Pwork, C')
             ℒ.rdiv!(K, Flu)                                  # K = K / F
         end
 
         # P = A * (P - K * C * P) * A' + 𝐁
-        ℒ.mul!(tmp, K, C)                                       # tmp = K * C
-        ℒ.mul!(Ptmp, tmp, Pwork)                                # Ptmp = K * C * P
+        mul_dense!(tmp, K, C)                                       # tmp = K * C
+        mul_dense!(Ptmp, tmp, Pwork)                                # Ptmp = K * C * P
         ℒ.axpy!(-one(T), Ptmp, Pwork)                           # P = P - K * C * P
 
-        ℒ.mul!(Ptmp, A, Pwork)                                  # Ptmp = A * P
-        ℒ.mul!(Pwork, Ptmp, A')                                 # P = A * P * A'
+        mul_dense!(Ptmp, A, Pwork)                                  # Ptmp = A * P
+        mul_dense!(Pwork, Ptmp, A')                                 # P = A * P * A'
         ℒ.axpy!(one(T), 𝐁, Pwork)                              # P = P + 𝐁
 
         # u = A * (u + K * v)
-        ℒ.mul!(u, K, z, one(T), one(T))                         # u = u + K * v
-        ℒ.mul!(utmp, A, u)                                      # utmp = A * u
+        mul_dense!(u, K, z, one(T), one(T))                         # u = u + K * v
+        mul_dense!(utmp, A, u)                                      # utmp = A * u
         u .= utmp                                               # u = A * (u + K * v)
 
-        ℒ.mul!(z, C, u)                                         # z = C * u
+        mul_dense!(z, C, u)                                         # z = C * u
     end
 
     return -(loglik + ((size(data_in_deviations, 2) - presample_periods) * size(data_in_deviations, 1)) * log(2π)) / 2
@@ -381,11 +381,11 @@ function run_kalman_iterations_missing(A::Matrix{S},
 
         if m == 0
             # Pure predict step.
-            ℒ.mul!(utmp, A, u)
+            mul_dense!(utmp, A, u)
             u .= utmp
 
-            ℒ.mul!(Ptmp, A, P)
-            ℒ.mul!(P, Ptmp, A')
+            mul_dense!(Ptmp, A, P)
+            mul_dense!(P, Ptmp, A')
             ℒ.axpy!(1, 𝐁, P)
 
             continue
@@ -401,13 +401,13 @@ function run_kalman_iterations_missing(A::Matrix{S},
         rhs_t_kv = view(ws.fast_lu_rhs_t_k, 1:m, :)  # m × n_state
 
         # innovation v = data[idx, t] - C[idx,:] * u   (stored into zv)
-        ℒ.mul!(zv, Cv, u)
+        mul_dense!(zv, Cv, u)
         @inbounds for i in 1:m
             zv[i] = dv[i] - zv[i]
         end
 
-        ℒ.mul!(Ctv, Cv, P)        # Ctv = C[idx,:] * P
-        ℒ.mul!(Fv, Ctv, Cv')      # Fv = C[idx,:] * P * C[idx,:]'
+        mul_dense!(Ctv, Cv, P)        # Ctv = C[idx,:] * P
+        mul_dense!(Fv, Ctv, Cv')      # Fv = C[idx,:] * P * C[idx,:]'
 
         # Add the measurement-error covariance restricted to the observed rows
         # (the conditional block H[idx, idx] of a full covariance matrix).
@@ -456,21 +456,21 @@ function run_kalman_iterations_missing(A::Matrix{S},
             n_obs_total += m
         end
 
-        ℒ.mul!(Kv, P, Cv')                   # K = P * C[idx,:]'
+        mul_dense!(Kv, P, Cv')                   # K = P * C[idx,:]'
         solve_lu_right!(Fv, Kv, ws.fast_lu_ws_f, luF, rhs_t_kv; use_fastlapack_lu = false)  # K = K / F
 
         # P = A * (P - K * C[idx,:] * P) * A' + 𝐁
-        ℒ.mul!(tmp, Kv, Cv)                  # tmp = K * C[idx,:]
-        ℒ.mul!(Ptmp, tmp, P)                 # Ptmp = K * C[idx,:] * P
+        mul_dense!(tmp, Kv, Cv)                  # tmp = K * C[idx,:]
+        mul_dense!(Ptmp, tmp, P)                 # Ptmp = K * C[idx,:] * P
         ℒ.axpy!(-1, Ptmp, P)                 # P -= Ptmp
 
-        ℒ.mul!(Ptmp, A, P)
-        ℒ.mul!(P, Ptmp, A')
+        mul_dense!(Ptmp, A, P)
+        mul_dense!(P, Ptmp, A')
         ℒ.axpy!(1, 𝐁, P)
 
         # u = A * (u + K * v)
-        ℒ.mul!(u, Kv, zv, 1, 1)
-        ℒ.mul!(utmp, A, u)
+        mul_dense!(u, Kv, zv, 1, 1)
+        mul_dense!(utmp, A, u)
         u .= utmp
     end
 

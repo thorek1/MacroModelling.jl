@@ -755,7 +755,7 @@ function propagate_block!(::Val{:first_order}, tr::ParticleTransition, scr,
     o1 = view(Xn[1], :, cols)
 
     fill_aug_block!(a1, X[1], tr.past_idx, E, cols, 1.0, true)
-    ℒ.mul!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
+    mul_dense!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
     return Xn
 end
 
@@ -769,8 +769,8 @@ function propagate_block!(::Val{:second_order}, tr::ParticleTransition, scr,
 
     fill_aug_block!(a1, X[1], tr.past_idx, E, cols, 1.0, true)
     compressed_kron²_power_columns!(kk, a1)
-    ℒ.mul!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
-    ℒ.mul!(o1, tr.𝐒₂, kk, 0.5, 1.0)                 # x⁺ += ½ 𝐒₂·(aug⊗aug)
+    mul_dense!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
+    mul_dense!(o1, tr.𝐒₂, kk, 0.5, 1.0)                 # x⁺ += ½ 𝐒₂·(aug⊗aug)
     return Xn
 end
 
@@ -786,9 +786,9 @@ function propagate_block!(::Val{:third_order}, tr::ParticleTransition, scr,
     fill_aug_block!(a1, X[1], tr.past_idx, E, cols, 1.0, true)
     compressed_kron²_power_columns!(kk, a1)
     compressed_kron³_power_columns!(kkk, a1)
-    ℒ.mul!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
-    ℒ.mul!(o1, tr.𝐒₂, kk, 0.5, 1.0)                 # x⁺ += ½ 𝐒₂·(aug⊗aug)
-    ℒ.mul!(o1, tr.𝐒₃, kkk, 1 / 6, 1.0)              # x⁺ += ⅙ 𝐒₃·(aug⊗aug⊗aug)
+    mul_dense!(o1, tr.𝐒₁, a1)                           # x⁺ = 𝐒₁·aug
+    mul_dense!(o1, tr.𝐒₂, kk, 0.5, 1.0)                 # x⁺ += ½ 𝐒₂·(aug⊗aug)
+    mul_dense!(o1, tr.𝐒₃, kkk, 1 / 6, 1.0)              # x⁺ += ⅙ 𝐒₃·(aug⊗aug⊗aug)
     return Xn
 end
 
@@ -806,9 +806,9 @@ function propagate_block!(::Val{:pruned_second_order}, tr::ParticleTransition, s
     fill_aug_block!(a1, X[1], past_idx, E, cols, 1.0, true)
     fill_aug_block!(a2, X[2], past_idx, E, cols, 0.0, false)
     compressed_kron²_power_columns!(kk, a1)
-    ℒ.mul!(o1, tr.𝐒₁, a1)                           # x¹⁺ = 𝐒₁·aug¹
-    ℒ.mul!(o2, tr.𝐒₁, a2)                           # x²⁺ = 𝐒₁·aug²
-    ℒ.mul!(o2, tr.𝐒₂, kk, 0.5, 1.0)                 # x²⁺ += ½ 𝐒₂·(aug¹⊗aug¹)
+    mul_dense!(o1, tr.𝐒₁, a1)                           # x¹⁺ = 𝐒₁·aug¹
+    mul_dense!(o2, tr.𝐒₁, a2)                           # x²⁺ = 𝐒₁·aug²
+    mul_dense!(o2, tr.𝐒₂, kk, 0.5, 1.0)                 # x²⁺ += ½ 𝐒₂·(aug¹⊗aug¹)
     return Xn
 end
 
@@ -835,12 +835,12 @@ function propagate_block!(::Val{:pruned_third_order}, tr::ParticleTransition, sc
     compressed_kron²_power_columns!(kk, a1)
     compressed_kron²_columns!(kk2, aĥ, a2)
     compressed_kron³_power_columns!(kkk, a1)
-    ℒ.mul!(o1, tr.𝐒₁, a1)                           # x¹⁺ = 𝐒₁·aug¹
-    ℒ.mul!(o2, tr.𝐒₁, a2)                           # x²⁺ = 𝐒₁·aug²
-    ℒ.mul!(o2, tr.𝐒₂, kk, 0.5, 1.0)                 # x²⁺ += ½ 𝐒₂·(aug¹⊗aug¹)
-    ℒ.mul!(o3, tr.𝐒₁, a3)                           # x³⁺ = 𝐒₁·aug³
-    ℒ.mul!(o3, tr.𝐒₂, kk2, 1.0, 1.0)                # x³⁺ += 𝐒₂·(aug¹̂⊗aug²)
-    ℒ.mul!(o3, tr.𝐒₃, kkk, 1 / 6, 1.0)              # x³⁺ += ⅙ 𝐒₃·(aug¹⊗aug¹⊗aug¹)
+    mul_dense!(o1, tr.𝐒₁, a1)                           # x¹⁺ = 𝐒₁·aug¹
+    mul_dense!(o2, tr.𝐒₁, a2)                           # x²⁺ = 𝐒₁·aug²
+    mul_dense!(o2, tr.𝐒₂, kk, 0.5, 1.0)                 # x²⁺ += ½ 𝐒₂·(aug¹⊗aug¹)
+    mul_dense!(o3, tr.𝐒₁, a3)                           # x³⁺ = 𝐒₁·aug³
+    mul_dense!(o3, tr.𝐒₂, kk2, 1.0, 1.0)                # x³⁺ += 𝐒₂·(aug¹̂⊗aug²)
+    mul_dense!(o3, tr.𝐒₃, kkk, 1 / 6, 1.0)              # x³⁺ += ⅙ 𝐒₃·(aug¹⊗aug¹⊗aug¹)
     return Xn
 end
 
@@ -1012,7 +1012,7 @@ function init_cloud!(X::NTuple{K,Matrix{Float64}}, rng::Random.AbstractRNG, stat
                      L::Matrix{Float64}, Z::Matrix{Float64}) where {K}
     fill_cloud_from_state!(X, state)
     Random.randn!(rng, Z)
-    ℒ.mul!(X[1], L, Z, 1.0, 1.0)                    # x¹ = mean + L·z
+    mul_dense!(X[1], L, Z, 1.0, 1.0)                    # x¹ = mean + L·z
     return X
 end
 
@@ -1550,7 +1550,7 @@ function rebuild_guided_proposal!(gp::GuidedProposal, S₁::AbstractMatrix,
     logdetH = guided_hinv_loading!(HinvBo, Bo, me_var, rows)
 
     copyto!(gp.M, ℒ.I)
-    ℒ.mul!(gp.M, Bo', HinvBo, 1.0, 1.0)                # M = I + BₒᵀH⁻¹Bₒ
+    mul_dense!(gp.M, Bo', HinvBo, 1.0, 1.0)                # M = I + BₒᵀH⁻¹Bₒ
     F = ℒ.cholesky!(ℒ.Symmetric(gp.M))                 # overwrites gp.M with its factor
 
     copyto!(gp.U, F.U)
@@ -1558,7 +1558,7 @@ function rebuild_guided_proposal!(gp::GuidedProposal, S₁::AbstractMatrix,
 
     copyto!(gp.Uinv, ℒ.I)
     ℒ.ldiv!(ℒ.UpperTriangular(gp.U), gp.Uinv)          # U⁻¹, so Uinv·Uinvᵀ = M⁻¹
-    ℒ.mul!(gp.Minv, gp.Uinv, gp.Uinv')
+    mul_dense!(gp.Minv, gp.Uinv, gp.Uinv')
 
     K = view(gp.K, :, 1:d)
     ℒ.transpose!(K, HinvBo)
@@ -1642,7 +1642,7 @@ function guided_anneal_mutate!(::Val{algo}, tr, scr, gp, St::NTuple{K,Matrix{Flo
     nExo = size(E, 1)
 
     Random.randn!(rng, Z)
-    ℒ.mul!(Eprop, gp.Uinv, Z, c, 0.0)                 # ε' - ε = c·U⁻¹z
+    mul_dense!(Eprop, gp.Uinv, Z, c, 0.0)                 # ε' - ε = c·U⁻¹z
     @inbounds for i in eachindex(Eprop)
         Eprop[i] += E[i]
     end
@@ -1740,8 +1740,8 @@ end
 # more.
 function guided_newton_step!(Mu::Matrix{Float64}, R::Matrix{Float64}, Tmp::Matrix{Float64},
                              gp::GuidedProposal)
-    ℒ.mul!(Tmp, proposal_K(gp), view(R, 1:gp.d, :))   # M⁻¹BₒᵀH⁻¹r(μ)
-    ℒ.mul!(Tmp, gp.Minv, Mu, -1.0, 1.0)         # ... - M⁻¹μ
+    mul_dense!(Tmp, proposal_K(gp), view(R, 1:gp.d, :))   # M⁻¹BₒᵀH⁻¹r(μ)
+    mul_dense!(Tmp, gp.Minv, Mu, -1.0, 1.0)         # ... - M⁻¹μ
     @inbounds for i in eachindex(Mu)
         Mu[i] += Tmp[i]
     end
@@ -1891,7 +1891,7 @@ function guided_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scra
         fill!(E, 0.0)
         propagate_cloud!(Val(algo), tr, scr, X_scratch, X, E)
         residual_cloud!(R, full_states!(Fbuf, X_scratch), data_col, observables_index, rows)
-        ℒ.mul!(Mu, proposal_K(gp), view(R, 1:length(rows), :))
+        mul_dense!(Mu, proposal_K(gp), view(R, 1:length(rows), :))
         for _ in 1:DEFAULT_GUIDED_NEWTON_STEPS
             propagate_cloud!(Val(algo), tr, scr, X_scratch, X, Mu)
             residual_cloud!(R, full_states!(Fbuf, X_scratch), data_col, observables_index, rows)
@@ -1900,7 +1900,7 @@ function guided_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scra
 
         # Draw from the conditional, εⱼ = μⱼ + U⁻¹zⱼ, and weight.
         Random.randn!(rng, Z)
-        ℒ.mul!(E, gp.Uinv, Z, DEFAULT_GUIDED_PROPOSAL_SCALE, 0.0)
+        mul_dense!(E, gp.Uinv, Z, DEFAULT_GUIDED_PROPOSAL_SCALE, 0.0)
         @inbounds for i in eachindex(E)
             E[i] += Mu[i]
         end
@@ -2164,7 +2164,7 @@ function tempered_mutate!(::Val{algo}, tr, scr, St::NTuple{K,Matrix{Float64}},
     nExo = size(E, 1)
 
     Random.randn!(rng, Z)
-    ℒ.mul!(Eprop, Lφ, Z, c, 0.0)                   # ε' - ε = c·L_φ·z
+    mul_dense!(Eprop, Lφ, Z, c, 0.0)                   # ε' - ε = c·L_φ·z
     @inbounds for i in eachindex(Eprop)
         Eprop[i] += E[i]
     end
@@ -2821,7 +2821,7 @@ function guided_estimates_loop!(::Val{algo}, tr, scr, parts::NTuple{K,Matrix{Flo
         fill!(E, 0.0)
         propagate_cloud!(Val(algo), tr, scr, parts_scratch, parts, E)
         residual_cloud!(R, full_states!(Fbuf, parts_scratch), data_col, observables_index, rows)
-        ℒ.mul!(Mu, proposal_K(gp), view(R, 1:length(rows), :))
+        mul_dense!(Mu, proposal_K(gp), view(R, 1:length(rows), :))
         for _ in 1:DEFAULT_GUIDED_NEWTON_STEPS
             propagate_cloud!(Val(algo), tr, scr, parts_scratch, parts, Mu)
             residual_cloud!(R, full_states!(Fbuf, parts_scratch), data_col, observables_index, rows)
@@ -2833,7 +2833,7 @@ function guided_estimates_loop!(::Val{algo}, tr, scr, parts::NTuple{K,Matrix{Flo
         copy_cloud!(anc, parts)
 
         Random.randn!(rng, Z)
-        ℒ.mul!(E, gp.Uinv, Z, DEFAULT_GUIDED_PROPOSAL_SCALE, 0.0)
+        mul_dense!(E, gp.Uinv, Z, DEFAULT_GUIDED_PROPOSAL_SCALE, 0.0)
         @inbounds for i in eachindex(E)
             E[i] += Mu[i]
         end

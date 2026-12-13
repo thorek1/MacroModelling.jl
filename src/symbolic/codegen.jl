@@ -200,3 +200,254 @@ end
 
 """Return the placeholder symbols `prefix_1, …, prefix_n` used to address input vectors."""
 symbolic_placeholders(prefix::AbstractString, n::Int) = Symbol[Symbol(prefix, "_", i) for i in 1:n]
+
+# ── Interpreted sparse functions ───────────────────────────────────────────
+#
+# The parameter sensitivities of the 2nd- and 3rd-order derivatives are very
+# long straight-line functions (several thousand statements for medium sized
+# models) that take 5-20 s to compile and run only once per gradient. They are
+# evaluated by a small interpreter instead. The interpreter runs the same
+# floating point operations in the same order as the compiled function
+# (n-ary sums and products fold left, integer powers follow `literal_pow`),
+# so the results are identical.
+
+const TAPE_ADD = 0x01
+const TAPE_SUB = 0x02
+const TAPE_MUL = 0x03
+const TAPE_DIV = 0x04
+const TAPE_NEG = 0x05
+const TAPE_POWI = 0x06
+const TAPE_POW = 0x07
+const TAPE_EXP = 0x08
+const TAPE_LOG = 0x09
+const TAPE_SQRT = 0x0a
+const TAPE_CALL1 = 0x0b
+const TAPE_CALL2 = 0x0c
+
+struct SymbolicTape <: Function
+    op::Vector{UInt8}
+    a::Vector{Int32}
+    b::Vector{Int32}
+    dst::Vector{Int32}
+    n_registers::Int
+    constant_registers::Vector{Int32}
+    constant_values::Vector{Float64}
+    load_registers::Vector{Int32}
+    load_arguments::Vector{Int32}
+    load_indices::Vector{Int32}
+    output_positions::Vector{Int32}
+    output_registers::Vector{Int32}
+    functions::Vector{Function}
+end
+
+mutable struct SymbolicTapeBuilder
+    op::Vector{UInt8}
+    a::Vector{Int32}
+    b::Vector{Int32}
+    n_registers::Int
+    constants::Dict{Float64, Int32}
+    constant_registers::Vector{Int32}
+    constant_values::Vector{Float64}
+    names::Dict{Symbol, Int32}
+    functions::Vector{Function}
+    dst::Vector{Int32}
+end
+
+function tape_register!(t::SymbolicTapeBuilder)
+    t.n_registers += 1
+    return Int32(t.n_registers)
+end
+
+function tape_emit!(t::SymbolicTapeBuilder, op::UInt8, a::Integer, b::Integer)
+    push!(t.op, op); push!(t.a, Int32(a)); push!(t.b, Int32(b))
+    r = tape_register!(t)
+    push!(t.dst, r)
+    return r
+end
+
+function tape_constant!(t::SymbolicTapeBuilder, x::Real)
+    v = Float64(x)
+    return get!(t.constants, v) do
+        r = tape_register!(t)
+        push!(t.constant_registers, r); push!(t.constant_values, v)
+        r
+    end
+end
+
+function tape_function!(t::SymbolicTapeBuilder, f::Function)
+    i = findfirst(g -> g === f, t.functions)
+    i === nothing || return i
+    push!(t.functions, f)
+    return length(t.functions)
+end
+
+# Returns `nothing` for expressions the interpreter does not cover.
+function tape_expression!(t::SymbolicTapeBuilder, e)
+    e isa Symbol && return get(t.names, e, nothing)
+    e isa Real && return tape_constant!(t, e)
+    (e isa Expr && e.head == :call) || return nothing
+    fn = e.args[1]
+    args = e.args[2:end]
+    if fn == :+ || fn == :*
+        r = tape_expression!(t, args[1])
+        r === nothing && return nothing
+        for x in args[2:end]
+            rx = tape_expression!(t, x)
+            rx === nothing && return nothing
+            r = tape_emit!(t, fn == :+ ? TAPE_ADD : TAPE_MUL, r, rx)
+        end
+        return r
+    elseif fn == :- && length(args) == 1
+        r = tape_expression!(t, args[1])
+        return r === nothing ? nothing : tape_emit!(t, TAPE_NEG, r, 0)
+    elseif (fn == :- || fn == :/) && length(args) == 2
+        r1 = tape_expression!(t, args[1]); r1 === nothing && return nothing
+        r2 = tape_expression!(t, args[2]); r2 === nothing && return nothing
+        return tape_emit!(t, fn == :- ? TAPE_SUB : TAPE_DIV, r1, r2)
+    elseif fn == :^ && length(args) == 2 && args[2] isa Int
+        r = tape_expression!(t, args[1])
+        return r === nothing ? nothing : tape_emit!(t, TAPE_POWI, r, args[2])
+    elseif fn == :nan_safe_pow && length(args) == 2
+        r1 = tape_expression!(t, args[1]); r1 === nothing && return nothing
+        r2 = tape_expression!(t, args[2]); r2 === nothing && return nothing
+        return tape_emit!(t, TAPE_POW, r1, r2)
+    elseif fn isa Symbol && isdefined(@__MODULE__, fn) && getfield(@__MODULE__, fn) isa Function
+        f = getfield(@__MODULE__, fn)
+        if length(args) == 1
+            r = tape_expression!(t, args[1]); r === nothing && return nothing
+            f === exp && return tape_emit!(t, TAPE_EXP, r, 0)
+            f === nan_safe_log && return tape_emit!(t, TAPE_LOG, r, 0)
+            f === nan_safe_sqrt && return tape_emit!(t, TAPE_SQRT, r, 0)
+            return tape_emit!(t, TAPE_CALL1, r, tape_function!(t, f))
+        elseif length(args) == 2
+            r1 = tape_expression!(t, args[1]); r1 === nothing && return nothing
+            r2 = tape_expression!(t, args[2]); r2 === nothing && return nothing
+            # the second operand register is stored after the call
+            r = tape_emit!(t, TAPE_CALL2, r1, tape_function!(t, f))
+            push!(t.op, 0x00); push!(t.a, r2); push!(t.b, Int32(0)); push!(t.dst, Int32(0))
+            return r
+        end
+    end
+    return nothing
+end
+
+"""
+    build_symbolic_tape(outputs, arguments)
+
+Interpreted version of `build_symbolic_function` for a sparse matrix output.
+Returns `nothing` if an expression is not covered (the caller then compiles).
+"""
+function build_symbolic_tape(outputs::SparseMatrixCSC{SymbolicNode}, arguments::Vector{Vector{Symbol}})
+    values = nonzeros(outputs)
+    w = symbolic_code_writer(values, arguments)
+    output_exprs = Any[code_expression(w, o) for o in values]
+    t = SymbolicTapeBuilder(UInt8[], Int32[], Int32[], 0, Dict{Float64, Int32}(), Int32[], Float64[],
+                            Dict{Symbol, Int32}(), Function[], Int32[])
+    load_registers = Int32[]; load_arguments = Int32[]; load_indices = Int32[]
+    for s in w.statements
+        (s isa Expr && s.head == :(=)) || return nothing
+        lhs, rhs = s.args
+        if rhs isa Expr && rhs.head == :ref
+            r = tape_register!(t)
+            push!(load_registers, r)
+            push!(load_arguments, parse(Int32, string(rhs.args[1])[7:end]))
+            push!(load_indices, Int32(rhs.args[2]))
+            t.names[lhs] = r
+        else
+            r = tape_expression!(t, rhs)
+            r === nothing && return nothing
+            t.names[lhs] = r
+        end
+    end
+    output_positions = Int32[]; output_registers = Int32[]
+    for (k, e) in enumerate(output_exprs)
+        r = tape_expression!(t, e)
+        r === nothing && return nothing
+        push!(output_positions, Int32(k)); push!(output_registers, r)
+    end
+    return SymbolicTape(t.op, t.a, t.b, t.dst, t.n_registers, t.constant_registers, t.constant_values,
+                        load_registers, load_arguments, load_indices, output_positions, output_registers,
+                        t.functions)
+end
+
+@inline function tape_literal_pow(x, n::Int32)
+    n == 2 && return x * x
+    n == 3 && return x * x * x
+    n == 1 && return x
+    n == 0 && return one(x)
+    n == -1 && return inv(x)
+    n == -2 && return (i = inv(x); i * i)
+    return x ^ Int(n)
+end
+
+function (tape::SymbolicTape)(out::SparseMatrixCSC, input_1::AbstractVector, input_2::AbstractVector)
+    T = promote_type(eltype(out), eltype(input_1), eltype(input_2))
+    regs = Vector{T}(undef, tape.n_registers)
+    run_symbolic_tape!(regs, tape, input_1, input_2)
+    stored_values = nonzeros(out)
+    @inbounds for k in eachindex(tape.output_positions)
+        stored_values[tape.output_positions[k]] = regs[tape.output_registers[k]]
+    end
+    return nothing
+end
+
+function run_symbolic_tape!(regs::Vector{T}, tape::SymbolicTape, input_1::AbstractVector, input_2::AbstractVector) where T
+    @inbounds begin
+        for k in eachindex(tape.constant_registers)
+            regs[tape.constant_registers[k]] = tape.constant_values[k]
+        end
+        for k in eachindex(tape.load_registers)
+            regs[tape.load_registers[k]] = tape.load_arguments[k] == 1 ? input_1[tape.load_indices[k]] : input_2[tape.load_indices[k]]
+        end
+        op = tape.op; a = tape.a; b = tape.b; d = tape.dst
+        for j in eachindex(op)
+            o = op[j]
+            if o == TAPE_MUL
+                regs[d[j]] = regs[a[j]] * regs[b[j]]
+            elseif o == TAPE_ADD
+                regs[d[j]] = regs[a[j]] + regs[b[j]]
+            elseif o == TAPE_SUB
+                regs[d[j]] = regs[a[j]] - regs[b[j]]
+            elseif o == TAPE_DIV
+                regs[d[j]] = regs[a[j]] / regs[b[j]]
+            elseif o == TAPE_NEG
+                regs[d[j]] = -regs[a[j]]
+            elseif o == TAPE_POWI
+                regs[d[j]] = tape_literal_pow(regs[a[j]], b[j])
+            elseif o == TAPE_POW
+                regs[d[j]] = nan_safe_pow(regs[a[j]], regs[b[j]])
+            elseif o == TAPE_EXP
+                regs[d[j]] = exp(regs[a[j]])
+            elseif o == TAPE_LOG
+                regs[d[j]] = nan_safe_log(regs[a[j]])
+            elseif o == TAPE_SQRT
+                regs[d[j]] = nan_safe_sqrt(regs[a[j]])
+            elseif o == TAPE_CALL1 || o == TAPE_CALL2
+                tape_call!(regs, tape, j)
+            end # 0x00: second operand of the preceding TAPE_CALL2
+        end
+    end
+    return regs
+end
+
+# Other functions (rare): called through the function table.
+@noinline function tape_call!(regs::Vector{T}, tape::SymbolicTape, j::Int) where T
+    f = tape.functions[tape.b[j]]
+    x = regs[tape.a[j]]
+    regs[tape.dst[j]] = tape.op[j] == TAPE_CALL1 ? convert(T, f(x)) : convert(T, f(x, regs[tape.a[j + 1]]))
+    return nothing
+end
+
+"""
+    build_interpreted_symbolic_function(outputs, arguments)
+
+The tape interpreter for a sparse output when it covers all expressions,
+otherwise the compiled function of `build_symbolic_function`.
+"""
+function build_interpreted_symbolic_function(outputs, arguments::Vector{Vector{Symbol}})
+    if outputs isa SparseMatrixCSC{SymbolicNode}
+        tape = build_symbolic_tape(outputs, arguments)
+        tape === nothing || return tape
+    end
+    return build_symbolic_function(outputs, arguments)
+end

@@ -105,8 +105,8 @@ end
             ensure_lyapunov_doubling_buffers!(workspace)
             tmp_buf = workspace.𝐂A
             res_buf = workspace.𝐂¹
-            ℒ.mul!(tmp_buf, guess, A')
-            ℒ.mul!(res_buf, A, tmp_buf)
+            mul_dense!(tmp_buf, guess, A')
+            mul_dense!(res_buf, A, tmp_buf)
             ℒ.axpy!(1, C, res_buf)
             ℒ.axpy!(-1, guess, res_buf)
 
@@ -149,7 +149,7 @@ end
     if reached_tol > acceptance_tol && lyapunov_algorithm ≠ :doubling
         C = collect(C)
 
-        X, i, reached_tol = solve_lyapunov_equation(A, C, Val(:doubling), workspace; tol = tol) # timer = timer)
+        X, i, reached_tol = solve_lyapunov_equation(A, C, fallback_algorithm(Val(:doubling)), workspace; tol = tol) # timer = timer)
 
         if verbose
             println("Lyapunov equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: doubling")
@@ -159,7 +159,7 @@ end
     if reached_tol > acceptance_tol && lyapunov_algorithm ≠ :bicgstab
         C = collect(C)
 
-        X, i, reached_tol = solve_lyapunov_equation(A, C, Val(:bicgstab), workspace; tol = tol) # timer = timer)
+        X, i, reached_tol = solve_lyapunov_equation(A, C, fallback_algorithm(Val(:bicgstab)), workspace; tol = tol) # timer = timer)
 
         if verbose
             println("Lyapunov equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: bicgstab")
@@ -171,7 +171,7 @@ end
 
         C = collect(C)
 
-        X, i, reached_tol = solve_lyapunov_equation(A, C, Val(:bartels_stewart), workspace; tol = tol) # timer = timer)
+        X, i, reached_tol = solve_lyapunov_equation(A, C, fallback_algorithm(Val(:bartels_stewart)), workspace; tol = tol) # timer = timer)
 
         if verbose
             println("Lyapunov equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: bartels_stewart")
@@ -218,8 +218,8 @@ function solve_lyapunov_equation(A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMatrix
     𝐂A_tmp = workspace.𝐂A
     𝐂¹_tmp = workspace.𝐂¹
     # 𝐂¹_tmp = A * 𝐂 * A' + C - 𝐂
-    ℒ.mul!(𝐂A_tmp, 𝐂, A')
-    ℒ.mul!(𝐂¹_tmp, A, 𝐂A_tmp)
+    mul_dense!(𝐂A_tmp, 𝐂, A')
+    mul_dense!(𝐂¹_tmp, A, 𝐂A_tmp)
     ℒ.axpy!(1, C, 𝐂¹_tmp)
     ℒ.axpy!(-1, 𝐂, 𝐂¹_tmp)
 
@@ -331,7 +331,7 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
                 copyto!(𝐀, convert(typeof(𝐀), cached))
             end
         else
-            ℒ.mul!(𝐀², 𝐀, 𝐀)
+            mul_dense!(𝐀², 𝐀, 𝐀)
             copyto!(𝐀, 𝐀²)
 
             # droptol!(𝐀, eps())
@@ -394,8 +394,8 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
 
     for i in 1:max_iter
         # Sparse A: standard matmul is efficient; Symmetric wrapper lacks optimised sparse dispatch
-        ℒ.mul!(𝐂A, 𝐂, 𝐀')
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂A, 1, 1)
+        mul_dense!(𝐂A, 𝐂, 𝐀')
+        mul_dense!(𝐂¹, 𝐀, 𝐂A, 1, 1)
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
@@ -436,8 +436,8 @@ function solve_lyapunov_equation(   A::AbstractSparseMatrix{T},
         # 𝐂 = 𝐂¹
     end
 
-    ℒ.mul!(𝐂A, 𝐂, A')
-    ℒ.mul!(𝐂¹, A, 𝐂A)
+    mul_dense!(𝐂A, 𝐂, A')
+    mul_dense!(𝐂¹, A, 𝐂A)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
 
@@ -482,8 +482,8 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
     for i in 1:max_iter
         # Always use dgemm — dsymm is slower at typical DSGE sizes (n ≤ 400)
-        ℒ.mul!(𝐂A, 𝐂, 𝐀')
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂A, 1, 1)
+        mul_dense!(𝐂A, 𝐂, 𝐀')
+        mul_dense!(𝐂¹, 𝐀, 𝐂A, 1, 1)
 
         if workspace.pow_iters >= i + 1
             cached = workspace.𝐀_pow[i + 1]
@@ -495,7 +495,7 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
                 𝐀² = workspace.𝐀²
             end
         else
-            ℒ.mul!(𝐀², 𝐀, 𝐀)
+            mul_dense!(𝐀², 𝐀, 𝐀)
             copyto!(𝐀, 𝐀²)
             # Capture power for AD reuse: 𝐀_pow[i+1] = A^(2^i)
             if workspace.pow_capture
@@ -520,8 +520,8 @@ function solve_lyapunov_equation(   A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
         copyto!(𝐂, 𝐂¹)
     end
 
-    ℒ.mul!(𝐂A, 𝐂, A')
-    ℒ.mul!(𝐂¹, A, 𝐂A)
+    mul_dense!(𝐂A, 𝐂, A')
+    mul_dense!(𝐂¹, A, 𝐂A)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
     
@@ -560,8 +560,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_vech_bicgstab!(sol, 𝐱)
             fill_symmetric_from_vech!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             vech!(sol, 𝐗)
         end
 
@@ -575,8 +575,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual: reuse tmp̄ for intermediate, 𝐗 is the solution
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -591,8 +591,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_bicgstab!(sol,𝐱)
             copyto!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             copyto!(sol, 𝐗)
         end
 
@@ -604,8 +604,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -634,8 +634,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_vech_gmres!(sol, 𝐱)
             fill_symmetric_from_vech!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             vech!(sol, 𝐗)
         end
 
@@ -649,8 +649,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -665,8 +665,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_gmres!(sol,𝐱)
             copyto!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             copyto!(sol, 𝐗)
         end
 
@@ -678,8 +678,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -708,8 +708,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_vech_dqgmres!(sol, 𝐱)
             fill_symmetric_from_vech!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             vech!(sol, 𝐗)
         end
 
@@ -723,8 +723,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -739,8 +739,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         function lyapunov_dqgmres!(sol,𝐱)
             copyto!(𝐗, 𝐱)
-            ℒ.mul!(tmp̄, 𝐗, A')
-            ℒ.mul!(𝐗, A, tmp̄, -1, 1)
+            mul_dense!(tmp̄, 𝐗, A')
+            mul_dense!(𝐗, A, tmp̄, -1, 1)
             copyto!(sol, 𝐗)
         end
 
@@ -752,8 +752,8 @@ function solve_lyapunov_equation(A::AbstractMatrix{T},
 
         # Allocation-free residual
         ensure_lyapunov_doubling_buffers!(workspace)
-        ℒ.mul!(tmp̄, 𝐗, A')
-        ℒ.mul!(workspace.𝐂¹, A, tmp̄)
+        mul_dense!(tmp̄, 𝐗, A')
+        mul_dense!(workspace.𝐂¹, A, tmp̄)
         ℒ.axpy!(1, C, workspace.𝐂¹)
         ℒ.axpy!(-1, 𝐗, workspace.𝐂¹)
         reached_tol = ℒ.norm(workspace.𝐂¹) / ℒ.norm(𝐗)
@@ -777,8 +777,8 @@ end
 #     iters = max_iter
 
 #     for i in 1:max_iter
-#         ℒ.mul!(𝐂A, 𝐂, A')
-#         ℒ.mul!(𝐂¹, A, 𝐂A)
+#         mul_dense!(𝐂A, 𝐂, A')
+#         mul_dense!(𝐂¹, A, 𝐂A)
 #         ℒ.axpy!(1, C, 𝐂¹)
     
 #         if i % 10 == 0
@@ -793,8 +793,8 @@ end
 #         copyto!(𝐂, 𝐂¹)
 #     end
 
-#     # ℒ.mul!(𝐂A, 𝐂, A')
-#     # ℒ.mul!(𝐂¹, A, 𝐂A)
+#     # mul_dense!(𝐂A, 𝐂, A')
+#     # mul_dense!(𝐂¹, A, 𝐂A)
 #     # ℒ.axpy!(1, C, 𝐂¹)
 
 #     # denom = max(ℒ.norm(𝐂), ℒ.norm(𝐂¹))
@@ -822,8 +822,8 @@ end
 
 #     soll = speedmapping(C; 
 #             m! = (X, x) -> begin
-#                 ℒ.mul!(𝐂A, x, A')
-#                 ℒ.mul!(X, A, 𝐂A)
+#                 mul_dense!(𝐂A, x, A')
+#                 mul_dense!(X, A, 𝐂A)
 #                 ℒ.axpy!(1, C, X)
 #             end, stabilize = false, maps_limit = 1000, tol = tol)
     
@@ -906,14 +906,14 @@ function solve_lyapunov_schur_deflation(A::DenseMatrix{T},
     # This converges because all eigenvalues of T_ss are strictly inside the unit circle.
     # Try multiple algorithms directly (not via dispatch, to avoid recursion into Schur deflation).
     ws_stable = Lyapunov_workspace(n_stable)
-    X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, Val(:doubling), ws_stable; tol = tol)
+    X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, fallback_algorithm(Val(:doubling)), ws_stable; tol = tol)
 
     if sub_tol > tol.acceptance_tol
-        X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, Val(:bicgstab), ws_stable; tol = tol)
+        X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, fallback_algorithm(Val(:bicgstab)), ws_stable; tol = tol)
     end
 
     if sub_tol > tol.acceptance_tol && length(C_ss) < 5e7
-        X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, Val(:bartels_stewart), ws_stable; tol = tol)
+        X_ss_result, sub_iters, sub_tol = solve_lyapunov_equation(T_ss, C_ss, fallback_algorithm(Val(:bartels_stewart)), ws_stable; tol = tol)
     end
 
     if sub_tol > tol.acceptance_tol

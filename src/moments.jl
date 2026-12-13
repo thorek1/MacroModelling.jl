@@ -874,8 +874,8 @@ function calculate_per_shock_variance_second_order(parameters::Vector{R},
         end
 
         # Cᵢ = ê_to_ŝ₂ * Γᵢ * ê_to_ŝ₂' (in-place via tmp_ŝ)
-        ℒ.mul!(tmp_ŝ, ê_to_ŝ₂_dense, Γᵢ_buf)
-        ℒ.mul!(Cᵢ_buf, tmp_ŝ, ê_to_ŝ₂_dense')
+        mul_dense!(tmp_ŝ, ê_to_ŝ₂_dense, Γᵢ_buf)
+        mul_dense!(Cᵢ_buf, tmp_ŝ, ê_to_ŝ₂_dense')
 
         Σᶻᵢ, info = solve_lyapunov_equation(ŝ_to_ŝ₂, Cᵢ_buf, lyap_ws,
                                             lyapunov_algorithm = opts.lyapunov_algorithm,
@@ -890,8 +890,8 @@ function calculate_per_shock_variance_second_order(parameters::Vector{R},
         end
 
         # Σʸᵢ = ŝ_to_y₂ * Σᶻᵢ * ŝ_to_y₂' + ê_to_y₂ * Γᵢ * ê_to_y₂'
-        ℒ.mul!(tmp_y, ê_to_y₂_dense, Γᵢ_buf)
-        ℒ.mul!(Σʸᵢ_buf, tmp_y, ê_to_y₂_dense')
+        mul_dense!(tmp_y, ê_to_y₂_dense, Γᵢ_buf)
+        mul_dense!(Σʸᵢ_buf, tmp_y, ê_to_y₂_dense')
         Σʸᵢ_buf .+= ŝ_to_y₂ * Σᶻᵢ * ŝ_to_y₂'
         @inbounds for j in 1:nVars
             per_shock_var[j, i] = Σʸᵢ_buf[j, j]
@@ -1591,7 +1591,7 @@ function apply_kron_power_right(W::Matrix{Float64}, S::Matrix{Float64}, n::Int, 
             rng = ((r - 1) * blk + 1):(r * blk)
             src = reshape(view(x, rng), left, n)
             dst = reshape(view(y, rng), left, n)
-            ℒ.mul!(dst, src, St)
+            mul_dense!(dst, src, St)
         end
         X, Y = Y, X
         x, y = y, x
@@ -1614,7 +1614,7 @@ function apply_kron_modes_right(W::Matrix{Float64}, mats::Vector{Matrix{Float64}
         blk = left * n
         for r in 1:right
             rng = ((r - 1) * blk + 1):(r * blk)
-            ℒ.mul!(reshape(view(y, rng), left, n), reshape(view(x, rng), left, n), Mt)
+            mul_dense!(reshape(view(y, rng), left, n), reshape(view(x, rng), left, n), Mt)
         end
         X, Y = Y, X
         x, y = y, x

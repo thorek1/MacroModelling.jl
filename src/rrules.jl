@@ -340,6 +340,46 @@ function rrule(::typeof(calculate_jacobian),
 end
 
 
+# Flattened cotangent for the hessian / third-order derivative pullbacks.
+# `buf` stays all zero between calls, so a sparse cotangent only writes its
+# stored entries (the dense buffer has one entry per derivative, ~20M on
+# SW07 3rd order, and filling it was most of the SSS pullback time). A dense
+# `Matrix` cotangent is used as is, without a copy.
+function flat_cotangent!(buf::Vector{T}, ∂) where T
+    length(∂) <= length(buf) || throw(DimensionMismatch("cotangent has more entries than the buffer"))
+    if ∂ isa Matrix{T} && length(∂) == length(buf)
+        return vec(∂)
+    elseif ∂ isa SparseMatrixCSC
+        m = size(∂, 1)
+        rv = SparseArrays.rowvals(∂)
+        nz = SparseArrays.nonzeros(∂)
+        @inbounds for j in axes(∂, 2), k in SparseArrays.nzrange(∂, j)
+            buf[(j - 1) * m + rv[k]] = nz[k]
+        end
+        return buf
+    else
+        copyto!(buf, ∂)
+        return buf
+    end
+end
+
+# Sets `buf` back to all zero after `flat_cotangent!(buf, ∂)`.
+function clear_flat_cotangent!(buf::Vector{T}, ∂) where T
+    if ∂ isa Matrix{T} && length(∂) == length(buf)
+        return buf
+    elseif ∂ isa SparseMatrixCSC
+        m = size(∂, 1)
+        rv = SparseArrays.rowvals(∂)
+        @inbounds for j in axes(∂, 2), k in SparseArrays.nzrange(∂, j)
+            buf[(j - 1) * m + rv[k]] = zero(T)
+        end
+        return buf
+    else
+        return fill!(buf, zero(T))
+    end
+end
+
+
 function rrule(::typeof(calculate_hessian), 
                 parameters, 
                 SS_and_pars, 
@@ -355,13 +395,17 @@ function rrule(::typeof(calculate_hessian),
         end
 
         ∂∇₂u = unthunk(∂∇₂)
-        copyto!(∂∇₂_vec, ∂∇₂u)
+        ∂∇₂_flat = flat_cotangent!(∂∇₂_vec, ∂∇₂u)
 
-        hessian_funcs.f_parameters(caches_obj.hessian_parameters, parameters, SS_and_pars)
-        hessian_funcs.f_SS_and_pars(caches_obj.hessian_SS_and_pars, parameters, SS_and_pars)
+        ∂parameters, ∂SS_and_pars = try
+            hessian_funcs.f_parameters(caches_obj.hessian_parameters, parameters, SS_and_pars)
+            hessian_funcs.f_SS_and_pars(caches_obj.hessian_SS_and_pars, parameters, SS_and_pars)
 
-        ∂parameters = ℒ.transpose(caches_obj.hessian_parameters) * ∂∇₂_vec
-        ∂SS_and_pars = ℒ.transpose(caches_obj.hessian_SS_and_pars) * ∂∇₂_vec
+            (ℒ.transpose(caches_obj.hessian_parameters) * ∂∇₂_flat,
+             ℒ.transpose(caches_obj.hessian_SS_and_pars) * ∂∇₂_flat)
+        finally
+            clear_flat_cotangent!(∂∇₂_vec, ∂∇₂u)
+        end
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end
@@ -385,13 +429,17 @@ function rrule(::typeof(calculate_third_order_derivatives),
         end
 
         ∂∇₃u = unthunk(∂∇₃)
-        copyto!(∂∇₃_vec, ∂∇₃u)
+        ∂∇₃_flat = flat_cotangent!(∂∇₃_vec, ∂∇₃u)
 
-        third_order_derivatives_funcs.f_parameters(caches_obj.third_order_derivatives_parameters, parameters, SS_and_pars)
-        third_order_derivatives_funcs.f_SS_and_pars(caches_obj.third_order_derivatives_SS_and_pars, parameters, SS_and_pars)
-        
-        ∂parameters = ℒ.transpose(caches_obj.third_order_derivatives_parameters) * ∂∇₃_vec
-        ∂SS_and_pars = ℒ.transpose(caches_obj.third_order_derivatives_SS_and_pars) * ∂∇₃_vec
+        ∂parameters, ∂SS_and_pars = try
+            third_order_derivatives_funcs.f_parameters(caches_obj.third_order_derivatives_parameters, parameters, SS_and_pars)
+            third_order_derivatives_funcs.f_SS_and_pars(caches_obj.third_order_derivatives_SS_and_pars, parameters, SS_and_pars)
+
+            (ℒ.transpose(caches_obj.third_order_derivatives_parameters) * ∂∇₃_flat,
+             ℒ.transpose(caches_obj.third_order_derivatives_SS_and_pars) * ∂∇₃_flat)
+        finally
+            clear_flat_cotangent!(∂∇₃_vec, ∂∇₃u)
+        end
 
         return NoTangent(), ∂parameters, ∂SS_and_pars, NoTangent(), NoTangent(), NoTangent()
     end
@@ -5745,13 +5793,13 @@ function rrule(::typeof(calculate_first_order_solution),
     # @timeit_debug timer "Sort matrices" begin
 
     Ã₊ = qme_ws.𝐀̃₊
-    ℒ.mul!(Ã₊, @view(A₊[dynIndex,:]), Ir[future_not_past_and_mixed_in_comb,:])  # Ã₊ = A₊[dynIndex,:] * Ir
+    mul_dense!(Ã₊, @view(A₊[dynIndex,:]), Ir[future_not_past_and_mixed_in_comb,:])  # Ã₊ = A₊[dynIndex,:] * Ir
 
     Ã₀ = qme_ws.𝐀̃₀
     copyto!(Ã₀, @view(A₀[dynIndex, comb]))
 
     Ã₋ = qme_ws.𝐀̃₋
-    ℒ.mul!(Ã₋, @view(A₋[dynIndex,:]), Ir[past_not_future_and_mixed_in_comb,:])  # Ã₋ = A₋[dynIndex,:] * Ir
+    mul_dense!(Ã₋, @view(A₋[dynIndex,:]), Ir[past_not_future_and_mixed_in_comb,:])  # Ã₋ = A₋[dynIndex,:] * Ir
 
     # end # timeit_debug
     # @timeit_debug timer "Quadratic matrix equation solve" begin
@@ -5803,10 +5851,10 @@ function rrule(::typeof(calculate_first_order_solution),
 
     # A    = vcat(-(Ā̂₀ᵤ \ (A₊ᵤ * D * L + Ã₀ᵤ * sol[T.dynamic_order,:] + A₋ᵤ)), sol)
     if T.nPresent_only > 0
-        ℒ.mul!(A₋ᵤ, Ã₀ᵤ, @view(sol[:,past_not_future_and_mixed_in_comb]), 1, 1)  # A₋ᵤ = A₋ᵤ + Ã₀ᵤ * sol
+        mul_dense!(A₋ᵤ, Ã₀ᵤ, @view(sol[:,past_not_future_and_mixed_in_comb]), 1, 1)  # A₋ᵤ = A₋ᵤ + Ã₀ᵤ * sol
         nₚ₋ = qme_ws.𝐧ₚ₋
-        ℒ.mul!(nₚ₋, A₊ᵤ, D)  # nₚ₋ = A₊ᵤ * D
-        ℒ.mul!(A₋ᵤ, nₚ₋, L, 1, 1)  # A₋ᵤ = A₋ᵤ + nₚ₋ * L
+        mul_dense!(nₚ₋, A₊ᵤ, D)  # nₚ₋ = A₊ᵤ * D
+        mul_dense!(A₋ᵤ, nₚ₋, L, 1, 1)  # A₋ᵤ = A₋ᵤ + nₚ₋ * L
         solve_lu_left!(Ā₀ᵤ, A₋ᵤ, qme_ws.fast_lu_ws_a0u, Ā̂₀ᵤ;
                        use_fastlapack_lu = use_fastlapack_lu)
         ℒ.rmul!(A₋ᵤ, -1)  # A₋ᵤ = -A₋ᵤ
@@ -5832,12 +5880,12 @@ function rrule(::typeof(calculate_first_order_solution),
     end
     
     𝐒̂ᵗ = qme_ws.sylvester.tmp
-    ℒ.mul!(𝐒̂ᵗ, 𝐒ᵗ, expand_past)  # Ŝᵗ = Sᵗ * expand_past  # Ŝᵗ = Sᵗ * expand_past
+    mul_dense!(𝐒̂ᵗ, 𝐒ᵗ, expand_past)  # Ŝᵗ = Sᵗ * expand_past  # Ŝᵗ = Sᵗ * expand_past
 
     ∇₊ = qme_ws.sylvester.𝐀
-    ℒ.mul!(∇₊, @view(∇₁[:,1:T.nFuture_not_past_and_mixed]), expand_future)  # ∇₊ = ∇₁[:, future_cols] * expand_future
+    mul_dense!(∇₊, @view(∇₁[:,1:T.nFuture_not_past_and_mixed]), expand_future)  # ∇₊ = ∇₁[:, future_cols] * expand_future
 
-    ℒ.mul!(∇₀, ∇₊, 𝐒̂ᵗ, 1, 1)  # ∇₀ = ∇₊ * Ŝᵗ + ∇₀  # ∇₀ = ∇₊ * Ŝᵗ + ∇₀
+    mul_dense!(∇₀, ∇₊, 𝐒̂ᵗ, 1, 1)  # ∇₀ = ∇₊ * Ŝᵗ + ∇₀  # ∇₀ = ∇₊ * Ŝᵗ + ∇₀
 
     # Old way (≤v0.1.42): C = lu(∇₀)
     # Old way (≤v0.1.42): C = lu(∇₀)
@@ -5867,7 +5915,7 @@ function rrule(::typeof(calculate_first_order_solution),
                    use_fastlapack_lu = use_fastlapack_lu)
 
     tmp2 = qme_ws.sylvester.𝐁
-    ℒ.mul!(tmp2, M', ∇₊')  # tmp2 = M' * ∇₊'
+    mul_dense!(tmp2, M', ∇₊')  # tmp2 = M' * ∇₊'
     ℒ.rmul!(tmp2, -1)  # tmp2 = -tmp2
 
     ∇ₑ = @view ∇₁[:,idx_constants.nabla_e_start:end]
@@ -5898,32 +5946,32 @@ function rrule(::typeof(calculate_first_order_solution),
 
         # t2 = t1 * ∇ₑ'  (nVars × nVars) → store in 𝐗 workspace
         t2 = qme_ws.sylvester.𝐗
-        ℒ.mul!(t2, t1, ∇ₑ')
+        mul_dense!(t2, t1, ∇ₑ')
 
         # W = t2 * M'  (nVars × nVars) → store in 𝐂_dbl workspace
         W = qme_ws.sylvester.𝐂_dbl
-        ℒ.mul!(W, t2, M')
+        mul_dense!(W, t2, M')
 
         @views ∂∇₁[:,idx_constants.nabla_zero_cols] .= W
 
         # Wp = W * expand_past'  (nVars × nPast) → store in view of 𝐂¹ workspace (nVars×nVars)
         Wp = @view qme_ws.sylvester.𝐂¹[:, 1:T.nPast_not_future_and_mixed]
-        ℒ.mul!(Wp, W, expand_past')
+        mul_dense!(Wp, W, expand_past')
 
         # ∂∇₁[:,1:nFuture] = (Wp * 𝐒ᵗ')[:,future_idx]
         # WpSt = Wp * 𝐒ᵗ'  (nVars × nVars) → store in 𝐂B workspace
         WpSt = qme_ws.sylvester.𝐂B
-        ℒ.mul!(WpSt, Wp, 𝐒ᵗ')
+        mul_dense!(WpSt, Wp, 𝐒ᵗ')
         @views ∂∇₁[:,1:T.nFuture_not_past_and_mixed] .= WpSt[:,T.future_not_past_and_mixed_idx]
 
         # ∂𝐒ᵗ += ∇₊' * Wp  (nVars × nPast, ∇₊ is nVars×nVars, Wp is nVars×nPast)
-        ℒ.mul!(∂𝐒ᵗ, ∇₊', Wp, 1, 1)
+        mul_dense!(∂𝐒ᵗ, ∇₊', Wp, 1, 1)
 
         tmp1 = qme_ws.sylvester.𝐂
         # tmp1 = M' * ∂𝐒ᵗ * expand_past  (nVars × nVars)
         # t_ms = M' * ∂𝐒ᵗ  (nVars × nPast) → reuse Wp (view of 𝐂¹, same dims)
-        ℒ.mul!(Wp, M', ∂𝐒ᵗ)
-        ℒ.mul!(tmp1, Wp, expand_past)
+        mul_dense!(Wp, M', ∂𝐒ᵗ)
+        mul_dense!(tmp1, Wp, expand_past)
         ℒ.lmul!(-1, tmp1)
 
         ss, solved_ss = solve_sylvester_equation(tmp2, 𝐒̂ᵗ', tmp1, sylv_ws,
@@ -5937,11 +5985,11 @@ function rrule(::typeof(calculate_first_order_solution),
         end
 
         # ss_Sht = ss * 𝐒̂ᵗ'  (nVars × nVars) → reuse t2
-        ℒ.mul!(t2, ss, 𝐒̂ᵗ')
+        mul_dense!(t2, ss, 𝐒̂ᵗ')
         @views ∂∇₁[:,idx_constants.nabla_zero_cols] .+= t2
 
         # ss_Sht_Sht = t2 * 𝐒̂ᵗ'  (nVars × nVars) → reuse W
-        ℒ.mul!(W, t2, 𝐒̂ᵗ')
+        mul_dense!(W, t2, 𝐒̂ᵗ')
         @views ∂∇₁[:,1:T.nFuture_not_past_and_mixed] .+= W[:,T.future_not_past_and_mixed_idx]
 
         @views ∂∇₁[:,idx_constants.nabla_minus_cols] .+= ss[:,T.past_not_future_and_mixed_idx]
@@ -6814,7 +6862,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
         col_start = (j - 1) * m2 + 1
         col_end   = j * m2
         # blk = M1 * M2[:, col_start:col_end]  — shape (n1*n2, m2)
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         # Reshape blk to (n2, n1, m2) for accumulation
         re_blk = reshape(blk, n2, n1, m2)
@@ -6833,7 +6881,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
         #     end
         # end
         for l in 1:m2
-            @views ℒ.mul!(∂A[:,l], re_blk[:,:,l], B[:,j], 1.0, 1.0)
+            @views mul_dense!(∂A[:,l], re_blk[:,:,l], B[:,j], 1.0, 1.0)
         end
 
 
@@ -6848,7 +6896,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
         #     ∂B[i, j] += acc
         # end
         for l in 1:m2
-            @views ℒ.mul!(∂B[:,j], transpose(re_blk[:,:,l]), A[:,l], 1.0, 1.0)
+            @views mul_dense!(∂B[:,j], transpose(re_blk[:,:,l]), A[:,l], 1.0, 1.0)
         end
     end
 end
@@ -6888,7 +6936,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
     @inbounds for j in 1:m1
         col_start = (j - 1) * m2 + 1
         col_end   = j * m2
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         re_blk = reshape(blk, n2, n1, m2)
 
@@ -6952,7 +7000,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
     @inbounds for j in 1:m1
         col_start = (j - 1) * m2 + 1
         col_end   = j * m2
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         re_blk = reshape(blk, n2, n1, m2)
 
@@ -7014,7 +7062,7 @@ function mul_fill_kron_adjoint!(∂A::AbstractMatrix{R},
     @inbounds for j in 1:m1
         col_start = (j - 1) * m2 + 1
         col_end   = j * m2
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         re_blk = reshape(blk, n2, n1, m2)
 
@@ -7147,7 +7195,7 @@ function mul_fill_kron_adjoint_∂A_with_perm!(M1::AbstractMatrix,
     @inbounds for j in 1:m_B  # j = j_B (outer column index of B)
         col_start = (j - 1) * m_A + 1
         col_end   = j * m_A
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         # Pre-compute the fixed permuted column index for j_B = j
         # (2,1,3) axis swap: j_Ap depends only on j, not on j_A
@@ -7233,7 +7281,7 @@ function mul_fill_kron_adjoint_∂A_with_perm!(M1::AbstractMatrix,
 
         col_start = (j - 1) * m_A + 1
         col_end   = j * m_A
-        ℒ.mul!(blk, M1, view(M2, :, col_start:col_end))
+        mul_dense!(blk, M1, view(M2, :, col_start:col_end))
 
         # Pre-compute for (2,1,3) axis swap
         j_Ap_fixed = (j - 1) % m_A + 1
@@ -7748,7 +7796,7 @@ function mul_compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
                 col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
 
                 # Compute g_col = M1 * M2[:, col] lazily for this triple
-                ℒ.mul!(g_col, M1v, dense_column!(m2_col, M2v, col))
+                mul_dense!(g_col, M1v, dense_column!(m2_col, M2v, col))
 
                 if has_t1
                     for ia in rng_Aα
@@ -8008,7 +8056,7 @@ function mul_compressed_kron³_pullback!(∂X::AbstractMatrix{T},
             col = (i2 - 1) * i2 * (i2 + 1) ÷ 6 + (j2 - 1) * j2 ÷ 2 + k2
 
             # Compute g_col = M1 * M2[:, col] lazily for this triple
-            ℒ.mul!(g_col, M1v, dense_column!(m2_col, M2v, col))
+            mul_dense!(g_col, M1v, dense_column!(m2_col, M2v, col))
 
             for i1 in 1:n_rows
                 # Hoist i1-dependent reads
@@ -8130,7 +8178,7 @@ function mul_compressed_kron³_pullback_lowrank!(∂X::AbstractMatrix{T},
         # Y[c1, r2, r3] = Σ_c2 Y1[c1, c2, r3] X[r2, c2]
         Y = Array{T}(undef, nc, nr, length(r3s))
         @inbounds for (s, _) in enumerate(r3s)
-            ℒ.mul!(view(Y, :, :, s), reshape(view(Y1, :, s), nc, nc), Xt)
+            mul_dense!(view(Y, :, :, s), reshape(view(Y1, :, s), nc, nc), Xt)
         end
         pos = zeros(Int, nr)
         @inbounds for (s, r3) in enumerate(r3s)
@@ -8198,10 +8246,10 @@ function mul_fill_kron_adjoint_lowrank!(∂A::AbstractMatrix{R},
         for t in 1:m1 * m2
             Vr[t] = M2[r, t]
         end
-        ℒ.mul!(UB, Ur, Bd)                       # n2 × m1
-        ℒ.mul!(∂A, UB, transpose(Vr), 1, 1)     # n2 × m2
-        ℒ.mul!(AV, Ad, Vr)                       # n2 × m1
-        ℒ.mul!(∂B, transpose(Ur), AV, 1, 1)     # n1 × m1
+        mul_dense!(UB, Ur, Bd)                       # n2 × m1
+        mul_dense!(∂A, UB, transpose(Vr), 1, 1)     # n2 × m2
+        mul_dense!(AV, Ad, Vr)                       # n2 × m1
+        mul_dense!(∂B, transpose(Ur), AV, 1, 1)     # n1 × m1
     end
     return nothing
 end
@@ -8547,21 +8595,21 @@ function rrule(::typeof(calculate_third_order_solution),
             fill!(∂A, zero(S))
             ∂A[:, i₊] = ∂C_adj * Z_schur3'
         else
-            ℒ.mul!(∂𝐗₃, ∂C_adj, Bt)
-            ℒ.mul!(∂A, ∂𝐗₃, 𝐒₃_stable')
+            mul_dense!(∂𝐗₃, ∂C_adj, Bt)
+            mul_dense!(∂A, ∂𝐗₃, 𝐒₃_stable')
             # ∂B_from_sylv = 𝐒₃_stable' * A' * ∂C_adj — reuse ∂𝐗₃ as temp
-            ℒ.mul!(∂𝐗₃, At, ∂C_adj)
-            ℒ.mul!(∂B_from_sylv, 𝐒₃_stable', ∂𝐗₃)
+            mul_dense!(∂𝐗₃, At, ∂C_adj)
+            mul_dense!(∂B_from_sylv, 𝐒₃_stable', ∂𝐗₃)
         end
         # ∂B_from_sylv = sparse(𝐒₃_stable' * ∂𝐗₃)
         # ∂𝐗₃ = spinv' * ∂C_adj (overwrite temp with real value)
-        # ℒ.mul!(∂𝐗₃, sxpinv', ∂C_adj)
+        # mul_dense!(∂𝐗₃, sxpinv', ∂C_adj)
         ∂𝐗₃ = choose_matrix_format(spinv' * ∂C_adj)
 
         # C = spinv * 𝐗₃  →  ∂spinv
         # A = spinv * ∇₁₊  →  ∂spinv accumulation
-        ℒ.mul!(∂spinv, ∂C_adj, 𝐗₃')
-        ℒ.mul!(∂spinv, ∂A, ∇₁₊', 1, 1)
+        mul_dense!(∂spinv, ∂C_adj, 𝐗₃')
+        mul_dense!(∂spinv, ∂A, ∇₁₊', 1, 1)
 
         # =====================================================================
         #  ∂∇₃  (linear: ∇₃ appears in two additive terms of 𝐗₃)
@@ -8578,7 +8626,7 @@ function rrule(::typeof(calculate_third_order_solution),
             # sparse × sparse: mul! into a dense matrix would take the generic getindex loop
             copyto!(∂out2, ∂𝐗₃.A * 𝐏𝐂₃t)
         else
-            ℒ.mul!(∂out2, ∂𝐗₃, 𝐏𝐂₃t)
+            mul_dense!(∂out2, ∂𝐗₃, 𝐏𝐂₃t)
         end
 
         # 𝐗₃ = ∇₂ * kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎) * D_ab                               (terms a+b)
@@ -8671,8 +8719,8 @@ function rrule(::typeof(calculate_third_order_solution),
         #      → A = spinv·∇₁₊   and   out2 += ∇₁₊ · mm_𝐒₂_kron
 
         # step 1: ∂ through inv(∇₁₊𝐒₁➕∇₁₀)  (∂spinv already accumulated)
-        ℒ.mul!(mul_tmp, spinv', ∂spinv)
-        ℒ.mul!(∂∇₁₊𝐒₁➕∇₁₀, mul_tmp, spinv')
+        mul_dense!(mul_tmp, spinv', ∂spinv)
+        mul_dense!(∂∇₁₊𝐒₁➕∇₁₀, mul_tmp, spinv')
         ℒ.rmul!(∂∇₁₊𝐒₁➕∇₁₀, -1)
 
         ∂∇₁[:,1:n₊] -= ∂∇₁₊𝐒₁➕∇₁₀ * ℒ.I(n)[:,i₋] * 𝐒₁[i₊,1:n₋]'
@@ -8680,8 +8728,8 @@ function rrule(::typeof(calculate_third_order_solution),
 
         # step 2: ∂ through ∇₁₊
         ∂∇₁₊ = ℂ.∂∇₁₊_3rd
-        ℒ.mul!(∂∇₁₊, spinv', ∂A)  # from A = spinv · ∇₁₊
-        ℒ.mul!(∂∇₁₊, ∂out2, mm_𝐒₂_kron_t, 1, 1)  # from out2 += ∇₁₊ · mm_𝐒₂_kron
+        mul_dense!(∂∇₁₊, spinv', ∂A)  # from A = spinv · ∇₁₊
+        mul_dense!(∂∇₁₊, ∂out2, mm_𝐒₂_kron_t, 1, 1)  # from out2 += ∇₁₊ · mm_𝐒₂_kron
 
         ∂∇₁[:,1:n₊] += ∂∇₁₊ * ℒ.I(n)[:,i₊]
 
@@ -8723,7 +8771,7 @@ function rrule(::typeof(calculate_third_order_solution),
         # --- ∂⎸𝐒₁𝐒₁₋╱𝟏ₑ⎹╱𝐒₁╱𝟏ₑ₋ : from compressed_kron³(aux) → 𝐗₃ ---
         # Fused: compute g_col = ∇₃ᵀ * ∂𝐗₃[:, col] lazily per (i2,j2,k2) triple
         mul_compressed_kron³_pullback_lowrank!(∂aux, ∇₃t, ∂𝐗₃, aux)
-        ℒ.mul!(∂S1S1_stack, M₃.𝐒𝐏', ∂aux, 1, 1)
+        mul_dense!(∂S1S1_stack, M₃.𝐒𝐏', ∂aux, 1, 1)
 
         # --- ∂𝐒₁₊╱𝟎 : from tmpkron1 (already computed for ∂𝐒₂) ---
         ℒ.axpy!(1, ∂𝐒₁₊╱𝟎_tmp, ∂𝐒₁₊╱𝟎₃)
@@ -8962,11 +9010,11 @@ function rrule(::typeof(solve_lyapunov_equation),
         ∂A = ∂A_buf
         fill!(∂A, 0)
 
-        ℒ.mul!(tmp_n1, ∂C, A_dense)
-        ℒ.mul!(∂A, tmp_n1, P_cached')
+        mul_dense!(tmp_n1, ∂C, A_dense)
+        mul_dense!(∂A, tmp_n1, P_cached')
 
-        ℒ.mul!(tmp_n2, ∂C', A_dense)
-        ℒ.mul!(∂A, tmp_n2, P_cached, 1, 1)
+        mul_dense!(tmp_n2, ∂C', A_dense)
+        mul_dense!(∂A, tmp_n2, P_cached, 1, 1)
 
         return NoTangent(), ∂A, ∂C, NoTangent()
     end
@@ -9233,7 +9281,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         # y_full = data[:,t] - 𝐒obs_past_full * state[t][t⁻]
         y_full_view = view(ws.obs_sub_buf, 1:n_obs_full)
         copyto!(y_full_view, view(data_in_deviations, :, t))
-        ℒ.mul!(y_full_view, 𝐒obs_past_full, view(state_seq[t], t⁻), -1.0, 1.0)
+        mul_dense!(y_full_view, 𝐒obs_past_full, view(state_seq[t], t⁻), -1.0, 1.0)
         if m == 0
             fill!(x_seq[t], 0.0)
             invjac_v_seq[t] = zeros(0, 0)
@@ -9290,7 +9338,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         # state[t+1] = 𝐒 * vcat(state[t][t⁻], x_seq[t])
         copyto!(concat_buf, 1, view(state_seq[t], t⁻), 1, n_past)
         copyto!(concat_buf, n_past + 1, x_seq[t], 1, n_exo)
-        ℒ.mul!(state_seq[t+1], 𝐒, concat_buf)
+        mul_dense!(state_seq[t+1], 𝐒, concat_buf)
     end
 
     llh = -(2 * logabsdets + shocks² + (n_hidden_warmup_shock_dims + n_obs_total) * log(2π)) / 2
@@ -9338,9 +9386,9 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             ∂state_full_next[t⁻] .= ∂state_t⁻
 
             # ∂𝐒 += ∂state_full_next * v'
-            ℒ.mul!(∂𝐒, ∂state_full_next, v_buf', 1.0, 1.0)
+            mul_dense!(∂𝐒, ∂state_full_next, v_buf', 1.0, 1.0)
             # ∂v = 𝐒' * ∂state_full_next
-            ℒ.mul!(∂v, 𝐒', ∂state_full_next)
+            mul_dense!(∂v, 𝐒', ∂state_full_next)
             copyto!(∂state_t⁻, view(∂v, 1:n_past))
             ∂x_t = view(∂v, n_past+1:n_cols)
 
@@ -9534,8 +9582,8 @@ function dense_first_order_inv_pullback_loop!(
         end
         copyto!(v_buf, n_pnf + 1, x_t, 1, nExo)
 
-        ℒ.mul!(∂𝐒, ∂state_full_next, v_buf_T, 1.0, 1.0)
-        ℒ.mul!(∂v, 𝐒T, ∂state_full_next)
+        mul_dense!(∂𝐒, ∂state_full_next, v_buf_T, 1.0, 1.0)
+        mul_dense!(∂v, 𝐒T, ∂state_full_next)
         for k in 1:n_pnf
             ∂state_t⁻[k] = ∂v[k]
         end
@@ -9549,10 +9597,10 @@ function dense_first_order_inv_pullback_loop!(
         ∂x_view = view(∂v, n_pnf + 1 : n_pnf + nExo)
 
         if square_case
-            ℒ.mul!(∂y, invjac_T, ∂x_view)
+            mul_dense!(∂y, invjac_T, ∂x_view)
         else
             jac_∂x = jac * ∂x_view
-            ℒ.mul!(∂y, G_fat, jac_∂x)
+            mul_dense!(∂y, G_fat, jac_∂x)
         end
 
         for i in 1:n_obs_loc
@@ -9566,7 +9614,7 @@ function dense_first_order_inv_pullback_loop!(
             end
         end
 
-        ℒ.mul!(∂state_t⁻, 𝐒obs_v_T, ∂y, -1.0, 1.0)
+        mul_dense!(∂state_t⁻, 𝐒obs_v_T, ∂y, -1.0, 1.0)
 
         if square_case
             for j in 1:nExo
@@ -9752,9 +9800,9 @@ function rrule(::typeof(calculate_loglikelihood),
     concat_buf_fwd  = zeros(Float64, n_pnf_local + T.nExo)
 
     for i in axes(data_in_deviations,2)
-        @views ℒ.mul!(y, 𝐒obs, state[i][t⁻])
+        @views mul_dense!(y, 𝐒obs, state[i][t⁻])
         @views ℒ.axpby!(1, data_in_deviations[:,i], -1, y)
-        ℒ.mul!(x[i],invjac,y)
+        mul_dense!(x[i],invjac,y)
         # x = 𝐒[obs_idx,end-T.nExo+1:end] \ (data_in_deviations[:,i] - 𝐒[obs_idx,1:end-T.nExo] * state[t⁻])
 
         if i > presample_periods
@@ -9770,7 +9818,7 @@ function rrule(::typeof(calculate_loglikelihood),
         @inbounds for k in eachindex(x[i])
             concat_buf_fwd[n_pnf_local + k] = x[i][k]
         end
-        ℒ.mul!(state_past_buf, 𝐒past, concat_buf_fwd)
+        mul_dense!(state_past_buf, 𝐒past, concat_buf_fwd)
         @inbounds for k in 1:n_pnf_local
             state[i+1][t⁻[k]] = state_past_buf[k]
         end
@@ -10079,10 +10127,10 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             aug_state₂_seq[1][n_past + 1] = 0.0
             fill!(view(aug_state₂_seq[1], n_past + 2:length(aug_state₂_seq[1])), 0.0)
 
-            ℒ.mul!(state₁, 𝐒⁻¹, aug_state₁_seq[1])
-            ℒ.mul!(state₂, 𝐒⁻¹, aug_state₂_seq[1])
+            mul_dense!(state₁, 𝐒⁻¹, aug_state₁_seq[1])
+            mul_dense!(state₂, 𝐒⁻¹, aug_state₂_seq[1])
             compressed_kron²_power!(kronaug_state₁, aug_state₁_seq[1])
-            ℒ.mul!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
+            mul_dense!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, n_exo, warmup_iterations)
@@ -10102,13 +10150,13 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         state¹⁻_vol[end] = 1.0
 
         copyto!(shock_independent, view(data_in_deviations, :, t))
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
 
         ℒ.kron!(kron_buffer3, J, state¹⁻_vol)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_buffer3)
+        mul_dense!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_buffer3)
         ℒ.axpy!(1, 𝐒¹ᵉ, 𝐒ⁱ_full)
 
         copyto!(state¹⁻_vol_seq[t], state¹⁻_vol)
@@ -10145,7 +10193,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             if t > presample_periods
                 jac_v = similar(𝐒ⁱ_v)
                 compressed_kron²!(kron_buffer2, x, J)
-                ℒ.mul!(jac_v, 𝐒ⁱ²ᵉ_v, kron_buffer2)
+                mul_dense!(jac_v, 𝐒ⁱ²ᵉ_v, kron_buffer2)
                 ℒ.axpby!(1, 𝐒ⁱ_v, 2, jac_v)
                 logabsdets += m == n_exo ? ℒ.logabsdet(jac_v)[1] : ℒ.logabsdet(jac_v * jac_v')[1] / 2
                 shocks² += sum(abs2, x)
@@ -10163,10 +10211,10 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         copyto!(aug_state₁_seq[t], n_past + 2, x, 1)
         copyto!(aug_state₂_seq[t], 1, state₂, 1)
 
-        ℒ.mul!(state₁, 𝐒⁻¹, aug_state₁_seq[t])
-        ℒ.mul!(state₂, 𝐒⁻¹, aug_state₂_seq[t])
+        mul_dense!(state₁, 𝐒⁻¹, aug_state₁_seq[t])
+        mul_dense!(state₂, 𝐒⁻¹, aug_state₂_seq[t])
         compressed_kron²_power!(kronaug_state₁, aug_state₁_seq[t])
-        ℒ.mul!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
+        mul_dense!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
         copyto!(state₁_seq[t+1], state₁)
         copyto!(state₂_seq[t+1], state₂)
     end
@@ -10245,15 +10293,15 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             m = length(idx)
 
             # state₁_next = 𝐒⁻¹ * aug_state₁
-            ℒ.mul!(∂𝐒⁻¹, ∂state₁_next, aug_state₁', 1, 1)
-            ℒ.mul!(∂aug_state₁, 𝐒⁻¹', ∂state₁_next)
+            mul_dense!(∂𝐒⁻¹, ∂state₁_next, aug_state₁', 1, 1)
+            mul_dense!(∂aug_state₁, 𝐒⁻¹', ∂state₁_next)
 
             # state₂_next = 𝐒⁻¹ * aug_state₂ + 0.5 * 𝐒⁻² * kron(aug_state₁, aug_state₁)
-            ℒ.mul!(∂𝐒⁻¹, ∂state₂_next, aug_state₂', 1, 1)
-            ℒ.mul!(∂aug_state₂, 𝐒⁻¹', ∂state₂_next)
+            mul_dense!(∂𝐒⁻¹, ∂state₂_next, aug_state₂', 1, 1)
+            mul_dense!(∂aug_state₂, 𝐒⁻¹', ∂state₂_next)
             compressed_kron²_power!(kronaug_buf, aug_state₁)
-            ℒ.mul!(∂𝐒⁻², ∂state₂_next, kronaug_buf', 1/2, 1)
-            ℒ.mul!(∂kronaug, 𝐒⁻²', ∂state₂_next)
+            mul_dense!(∂𝐒⁻², ∂state₂_next, kronaug_buf', 1/2, 1)
+            mul_dense!(∂kronaug, 𝐒⁻²', ∂state₂_next)
             ℒ.rdiv!(∂kronaug, 2)
             fill_kron_adjoint!(∂aug_state₁, ∂aug_state₁, ∂kronaug, aug_state₁, aug_state₁)
 
@@ -10362,8 +10410,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Two rank-1 updates into one matrix, rather than building the
                 # two terms separately and adding them.
                 ∂𝐒ⁱ²ᵉ_v_kkt = zeros(m, n_exo²)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, ∂xx', -1, 1)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, ∂xx', -1, 1)
 
                 # Add direct ∂jac_v contributions:
                 #   ∂𝐒ⁱ_v    += ∂jac_v
@@ -10399,8 +10447,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Propagate ∂𝐒ⁱ_full back through 𝐒ⁱ_full = 𝐒¹ᵉ + 𝐒²⁻ᵉ (I⊗state¹⁻_vol)
                 ∂𝐒¹ᵉ .+= ∂𝐒ⁱ_full
                 ℒ.kron!(kron_Isv_buf, J, state¹⁻_vol)
-                ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_Isv_buf', 1, 1)
-                ℒ.mul!(∂kronIstate_local, 𝐒²⁻ᵉ', ∂𝐒ⁱ_full)
+                mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_Isv_buf', 1, 1)
+                mul_dense!(∂kronIstate_local, 𝐒²⁻ᵉ', ∂𝐒ⁱ_full)
                 @inbounds for p in 1:(n_past + 1)
                     s = 0.0
                     for j in 1:n_exo
@@ -10419,11 +10467,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 ∂data_in_deviations[i, t] += ∂shock_independent[i]
             end
             # ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
             # ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
             # ∂𝐒¹⁻ -= ∂shock_independent * state₂'  (note: 𝐒¹⁻ * state₂ uses state₂ which is stm2_seq... actually it's the CURRENT state₂ at start of period: state₂_seq[t])
-            ℒ.mul!(∂𝐒¹⁻, ∂shock_independent, stm2', -1, 1)
+            mul_dense!(∂𝐒¹⁻, ∂shock_independent, stm2', -1, 1)
             # ∂state₂_now (== ∂state₂_next for prior period via accumulation) -= 𝐒¹⁻' * ∂shock_independent
             ∂state₂_contrib = 𝐒¹⁻' * ∂shock_independent
             @inbounds for j in 1:n_past
@@ -10431,7 +10479,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             end
             # ∂𝐒²⁻ᵛ -= 0.5 * ∂shock_independent * kron(s¹⁻_vol, s¹⁻_vol)'
             compressed_kron²_power!(kron_sv, state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
             # ∂kron_sv = -0.5 * 𝐒²⁻ᵛ' * ∂shock_independent
             ∂kron_sv = -(𝐒²⁻ᵛ' * ∂shock_independent) ./ 2
             fill!(∂kronstate, 0)
@@ -10625,8 +10673,8 @@ function first_order_warmup_state_pullback!(
             state_concat[k] = warmup_state_history[i][t⁻[k]]
         end
         copyto!(state_concat, n_past + 1, warmup_x, block_start, n_exo)
-        ℒ.mul!(∂𝐒, ∂state_local, state_concat', 1.0, 1.0)
-        ℒ.mul!(∂state_concat, 𝐒', ∂state_local)
+        mul_dense!(∂𝐒, ∂state_local, state_concat', 1.0, 1.0)
+        mul_dense!(∂state_concat, 𝐒', ∂state_local)
         @views ℒ.axpy!(1, ∂state_concat[n_past + 1:n_past + n_exo], ∂x_warmup[block_start:block_start + n_exo - 1])
         fill!(∂state_local, 0.0)
         for k in 1:n_past
@@ -10656,17 +10704,17 @@ function first_order_warmup_jacobian_pullback!(
 
     if size(warmup_jac, 1) == size(warmup_jac, 2)
         copyto!(∂data_first, warmup_jac' \ ∂x_warmup)
-        ℒ.mul!(∂jac_concat, ∂data_first, warmup_x', -1.0, 0.0)
+        mul_dense!(∂jac_concat, ∂data_first, warmup_x', -1.0, 0.0)
     else
         JJt_w = warmup_jac * warmup_jac'
         data_rhs = zeros(Float64, size(warmup_jac, 1))
         jac_rhs = zeros(Float64, size(warmup_jac, 2))
-        ℒ.mul!(data_rhs, warmup_jac, ∂x_warmup)
+        mul_dense!(data_rhs, warmup_jac, ∂x_warmup)
         copyto!(∂data_first, JJt_w \ data_rhs)
-        ℒ.mul!(∂jac_concat, warmup_y, ∂x_warmup', 1.0, 0.0)
-        ℒ.mul!(∂jac_concat, ∂data_first, warmup_x', -1.0, 1.0)
-        ℒ.mul!(jac_rhs, warmup_jac', ∂data_first)
-        ℒ.mul!(∂jac_concat, warmup_y, jac_rhs', -1.0, 1.0)
+        mul_dense!(∂jac_concat, warmup_y, ∂x_warmup', 1.0, 0.0)
+        mul_dense!(∂jac_concat, ∂data_first, warmup_x', -1.0, 1.0)
+        mul_dense!(jac_rhs, warmup_jac', ∂data_first)
+        mul_dense!(∂jac_concat, warmup_y, jac_rhs', -1.0, 1.0)
     end
 
     N = size(∂jac_concat, 2) ÷ n_exo
@@ -10694,20 +10742,20 @@ function first_order_warmup_jacobian_pullback!(
         M = warmup_Sᵉ_powers[p + 1]
         ∂blk = view(∂jac_concat, :, (k - 1) * n_exo + 1:k * n_exo)
 
-        ℒ.mul!(MB, M, B)
-        ℒ.mul!(∂A, ∂blk, MB', 1.0, 1.0)
+        mul_dense!(MB, M, B)
+        mul_dense!(∂A, ∂blk, MB', 1.0, 1.0)
 
-        ℒ.mul!(AM, A, M)
-        ℒ.mul!(∂B, AM', ∂blk, 1.0, 1.0)
+        mul_dense!(AM, A, M)
+        mul_dense!(∂B, AM', ∂blk, 1.0, 1.0)
 
         if p >= 1
-            ℒ.mul!(tmp_npast_exo, A', ∂blk)
-            ℒ.mul!(∂M, tmp_npast_exo, B')
+            mul_dense!(tmp_npast_exo, A', ∂blk)
+            mul_dense!(∂M, tmp_npast_exo, B')
             for j in 0:p-1
                 Sj = warmup_Sᵉ_powers[j + 1]
                 Spj = warmup_Sᵉ_powers[p - j]
-                ℒ.mul!(tmp_npast, Sj', ∂M)
-                ℒ.mul!(∂Sᵉ, tmp_npast, Spj', 1.0, 1.0)
+                mul_dense!(tmp_npast, Sj', ∂M)
+                mul_dense!(∂Sᵉ, tmp_npast, Spj', 1.0, 1.0)
             end
         end
     end
@@ -10756,8 +10804,8 @@ function second_order_warmup_state_pullback!(
         aug_state = [state_hist[i]; 1.0; view(warmup_shocks, :, i)]
         kronaug_state = compressed_kron²_power(aug_state)
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
 
         ∂aug_state = 𝐒⁻¹' * ∂state
         ∂kronaug_state = 𝐒⁻²' * ∂state / 2
@@ -10854,54 +10902,54 @@ function second_order_warmup_observation_and_jacobian_pullback!(
     ∂final_shock = zeros(Float64, n_exo)
     ∂ds_dz = zeros(Float64, n_past, n_z)
 
-    ℒ.mul!(∂𝐒¹⁻ᵛ, ∂y_pred, state_vol', 1, 1)
-    ℒ.mul!(∂state_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹⁻ᵛ, ∂y_pred, state_vol', 1, 1)
+    mul_dense!(∂state_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate_vol', 1/2, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate_vol', 1/2, 1)
     ∂kronstate_vol = 𝐒²⁻ᵛ' * ∂y_pred / 2
     compressed_kron²_power_vjp!(∂state_vol_pair, ∂kronstate_vol, state_vol)
     ∂state_vol .+= ∂state_vol_pair
 
-    ℒ.mul!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
-    ℒ.mul!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
+    mul_dense!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
 
     kron_shock_state = ℒ.kron(final_shock, state_vol)
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
     ∂kron_shock_state = 𝐒²⁻ᵉ' * ∂y_pred
     fill_kron_adjoint!(∂state_vol, ∂final_shock, ∂kron_shock_state, state_vol, final_shock)
 
     kron_shock_shock = compressed_kron²_power(final_shock)
-    ℒ.mul!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
     ∂kron_shock_shock = 𝐒²ᵉ' * ∂y_pred / 2
     fill_kron_adjoint!(∂final_shock, ∂final_shock, ∂kron_shock_shock, final_shock, final_shock)
 
     ∂jac_y_state = zeros(Float64, n_obs, n_state_vol)
     if n_past > 0
         @views ∂jac_y_state[:, 1:n_past] .+= ∂jac_seed * ds_dz'
-        ℒ.mul!(∂ds_dz, jac_y_state[:, 1:n_past]', ∂jac_seed, 1, 1)
+        mul_dense!(∂ds_dz, jac_y_state[:, 1:n_past]', ∂jac_seed, 1, 1)
     end
     ∂jac_x = copy(view(∂jac_seed, :, (n_warm - 1) * n_exo + 1:n_warm * n_exo))
 
     ∂𝐒¹ᵉ .+= ∂jac_x
 
     kron_I_state = ℒ.kron(I_exo, state_vol)
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
     ∂kron_I_state = 𝐒²⁻ᵉ' * ∂jac_x
     fill_kron_adjoint_∂A!(∂kron_I_state, ∂state_vol, I_exo)
 
     sym_kron_shock = compressed_kron²(final_shock, I_exo)
-    ℒ.mul!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
     ∂sym_kron_shock = 𝐒²ᵉ' * ∂jac_x
     accumulate_sym_kron_jacobian_pullback!(∂final_shock, ∂sym_kron_shock, final_shock)
 
     ∂𝐒¹⁻ᵛ .+= ∂jac_y_state
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂jac_y_state, jac_state_vol', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂jac_y_state, jac_state_vol', 1, 1)
     ∂jac_state_vol = 𝐒²⁻ᵛ' * ∂jac_y_state
     accumulate_sym_kron_jacobian_pullback!(∂state_vol, ∂jac_state_vol, state_vol)
 
     kron_shock_I = ℒ.kron(final_shock, I_state_vol)
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_y_state, kron_shock_I', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_y_state, kron_shock_I', 1, 1)
     ∂kron_shock_I = 𝐒²⁻ᵉ' * ∂jac_y_state
     fill_kron_adjoint_∂B!(∂kron_shock_I, ∂final_shock, I_state_vol)
 
@@ -10923,20 +10971,20 @@ function second_order_warmup_observation_and_jacobian_pullback!(
         ∂Fs = ∂ds_dz * ds_before'
         ∂ds_before = Fs' * ∂ds_dz
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
         ∂aug_state = 𝐒⁻¹' * ∂state
         ∂kronaug_state = 𝐒⁻²' * ∂state / 2
         fill_kron_adjoint!(∂aug_state, ∂aug_state, ∂kronaug_state, aug_state, aug_state)
 
         @views ℒ.axpy!(1, ∂Fs, ∂𝐒⁻¹[:, 1:n_past])
         @views ℒ.axpy!(1, ∂Fu, ∂𝐒⁻¹[:, n_past + 2:end])
-        ℒ.mul!(∂𝐒⁻², ∂Fs, jac_aug[:, 1:n_past]', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂Fu, jac_aug[:, n_past + 2:end]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂Fs, jac_aug[:, 1:n_past]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂Fu, jac_aug[:, n_past + 2:end]', 1, 1)
 
         ∂jac_aug = zeros(Float64, n_aug * (n_aug + 1) ÷ 2, n_aug)
-        ℒ.mul!(view(∂jac_aug, :, 1:n_past), 𝐒⁻²', ∂Fs, 1, 0)
-        ℒ.mul!(view(∂jac_aug, :, n_past + 2:n_aug), 𝐒⁻²', ∂Fu, 1, 0)
+        mul_dense!(view(∂jac_aug, :, 1:n_past), 𝐒⁻²', ∂Fs, 1, 0)
+        mul_dense!(view(∂jac_aug, :, n_past + 2:n_aug), 𝐒⁻²', ∂Fu, 1, 0)
         accumulate_sym_kron_jacobian_pullback!(∂aug_state, ∂jac_aug, aug_state)
 
         copyto!(∂ds_dz, ∂ds_before)
@@ -11148,7 +11196,7 @@ function second_order_joint_warmup_solver_pullback!(
             ∂step = copy(∂z)
             ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
-            ℒ.mul!(∂jac, u, ∂step', 1, 1)
+            mul_dense!(∂jac, u, ∂step', 1, 1)
 
             v = JJt' \ ∂u
             ∂r = v
@@ -11284,13 +11332,13 @@ function pruned_second_order_warmup_state_pullback!(
         aug_state2 = [state2_hist[i]; 0.0; zeros(Float64, n_exo)]
         kronaug_state1 = compressed_kron²_power(aug_state1)
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
         ∂aug_state1 = 𝐒⁻¹' * ∂state1
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
         ∂aug_state2 = 𝐒⁻¹' * ∂state2
 
-        ℒ.mul!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
+        mul_dense!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
         ∂kronaug_state1 = 𝐒⁻²' * ∂state2 / 2
         fill_kron_adjoint!(∂aug_state1, ∂aug_state1, ∂kronaug_state1, aug_state1, aug_state1)
 
@@ -11409,26 +11457,26 @@ function pruned_second_order_warmup_observation_and_jacobian_pullback!(
     ∂ds1_dz = zeros(Float64, n_past, n_z)
     ∂ds2_dz = zeros(Float64, n_past, n_z)
 
-    ℒ.mul!(∂𝐒¹⁻ᵛ, ∂y_pred, state1_vol', 1, 1)
-    ℒ.mul!(∂state1_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹⁻ᵛ, ∂y_pred, state1_vol', 1, 1)
+    mul_dense!(∂state1_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
 
-    ℒ.mul!(∂𝐒¹⁻, ∂y_pred, state2_hist[end]', 1, 1)
-    ℒ.mul!(∂state2, 𝐒¹⁻', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹⁻, ∂y_pred, state2_hist[end]', 1, 1)
+    mul_dense!(∂state2, 𝐒¹⁻', ∂y_pred, 1, 1)
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate1_vol', 1/2, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate1_vol', 1/2, 1)
     ∂kronstate1_vol = 𝐒²⁻ᵛ' * ∂y_pred / 2
     fill_kron_adjoint!(∂state1_vol, ∂state1_vol, ∂kronstate1_vol, state1_vol, state1_vol)
 
-    ℒ.mul!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
-    ℒ.mul!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
+    mul_dense!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
 
     kron_shock_state = ℒ.kron(final_shock, state1_vol)
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
     ∂kron_shock_state = 𝐒²⁻ᵉ' * ∂y_pred
     fill_kron_adjoint!(∂state1_vol, ∂final_shock, ∂kron_shock_state, state1_vol, final_shock)
 
     kron_shock_shock = compressed_kron²_power(final_shock)
-    ℒ.mul!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
     ∂kron_shock_shock = 𝐒²ᵉ' * ∂y_pred / 2
     fill_kron_adjoint!(∂final_shock, ∂final_shock, ∂kron_shock_shock, final_shock, final_shock)
 
@@ -11436,10 +11484,10 @@ function pruned_second_order_warmup_observation_and_jacobian_pullback!(
     ∂jac_y_s2 = zeros(Float64, n_obs, n_past)
     if n_past > 0
         @views ∂jac_y_s1 .+= ∂jac_seed * ds1_dz'
-        ℒ.mul!(∂ds1_dz, jac_y_s1', ∂jac_seed, 1, 1)
+        mul_dense!(∂ds1_dz, jac_y_s1', ∂jac_seed, 1, 1)
 
         @views ∂jac_y_s2 .+= ∂jac_seed * ds2_dz'
-        ℒ.mul!(∂ds2_dz, jac_y_s2', ∂jac_seed, 1, 1)
+        mul_dense!(∂ds2_dz, jac_y_s2', ∂jac_seed, 1, 1)
     end
 
     ∂jac_x = copy(view(∂jac_seed, :, (n_warm - 1) * n_exo + 1:n_warm * n_exo))
@@ -11447,25 +11495,25 @@ function pruned_second_order_warmup_observation_and_jacobian_pullback!(
     ∂𝐒¹ᵉ .+= ∂jac_x
 
     kron_I_state = ℒ.kron(I_exo, state1_vol)
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
     ∂kron_I_state = 𝐒²⁻ᵉ' * ∂jac_x
     fill_kron_adjoint_∂A!(∂kron_I_state, ∂state1_vol, I_exo)
 
     sym_kron_shock = compressed_kron²(final_shock, I_exo)
-    ℒ.mul!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
     ∂sym_kron_shock = 𝐒²ᵉ' * ∂jac_x
     accumulate_sym_kron_jacobian_pullback!(∂final_shock, ∂sym_kron_shock, final_shock)
 
     @views ℒ.axpy!(1, ∂jac_y_s1, ∂𝐒¹⁻ᵛ[:, 1:n_past])
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂jac_y_s1, jac_state1_vol[:, 1:n_past]', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂jac_y_s1, jac_state1_vol[:, 1:n_past]', 1, 1)
     ∂jac_state1_vol = zeros(Float64, n_state_vol * (n_state_vol + 1) ÷ 2, n_state_vol)
-    @views ℒ.mul!(view(∂jac_state1_vol, :, 1:n_past), 𝐒²⁻ᵛ', ∂jac_y_s1, 1, 0)
+    @views mul_dense!(view(∂jac_state1_vol, :, 1:n_past), 𝐒²⁻ᵛ', ∂jac_y_s1, 1, 0)
     accumulate_sym_kron_jacobian_pullback!(∂state1_vol, ∂jac_state1_vol, state1_vol)
 
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_y_s1, kron_shock_I[:, 1:n_past]', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_y_s1, kron_shock_I[:, 1:n_past]', 1, 1)
     ∂kron_shock_I = zeros(Float64, n_exo * n_state_vol, n_state_vol)
-    @views ℒ.mul!(view(∂kron_shock_I, :, 1:n_past), 𝐒²⁻ᵉ', ∂jac_y_s1, 1, 0)
+    @views mul_dense!(view(∂kron_shock_I, :, 1:n_past), 𝐒²⁻ᵉ', ∂jac_y_s1, 1, 0)
     fill_kron_adjoint_∂B!(∂kron_shock_I, ∂final_shock, I_state_vol)
 
     ∂𝐒¹⁻ .+= ∂jac_y_s2
@@ -11510,22 +11558,22 @@ function pruned_second_order_warmup_observation_and_jacobian_pullback!(
         ℒ.axpy!(1, ∂A22, view(∂𝐒⁻¹, :, 1:n_past))
         @views ℒ.axpy!(1, ∂B1, ∂𝐒⁻¹[:, n_past + 2:end])
 
-        ℒ.mul!(∂𝐒⁻², ∂A21, jac_aug[:, 1:n_past]', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂B2, jac_aug[:, n_past + 2:end]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂A21, jac_aug[:, 1:n_past]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂B2, jac_aug[:, n_past + 2:end]', 1, 1)
 
         ∂aug_state1 = 𝐒⁻¹' * ∂state1
         ∂aug_state2 = 𝐒⁻¹' * ∂state2
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
-        ℒ.mul!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
 
-        ℒ.mul!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
+        mul_dense!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
         ∂kronaug_state1 = 𝐒⁻²' * ∂state2 / 2
         fill_kron_adjoint!(∂aug_state1, ∂aug_state1, ∂kronaug_state1, aug_state1, aug_state1)
 
         ∂jac_aug = zeros(Float64, n_aug * (n_aug + 1) ÷ 2, n_aug)
-        ℒ.mul!(view(∂jac_aug, :, 1:n_past), 𝐒⁻²', ∂A21, 1, 0)
-        ℒ.mul!(view(∂jac_aug, :, n_past + 2:n_aug), 𝐒⁻²', ∂B2, 1, 0)
+        mul_dense!(view(∂jac_aug, :, 1:n_past), 𝐒⁻²', ∂A21, 1, 0)
+        mul_dense!(view(∂jac_aug, :, n_past + 2:n_aug), 𝐒⁻²', ∂B2, 1, 0)
         accumulate_sym_kron_jacobian_pullback!(∂aug_state1, ∂jac_aug, aug_state1)
 
         copyto!(∂ds1_dz, ∂ds1_before)
@@ -11756,7 +11804,7 @@ function pruned_second_order_joint_warmup_solver_pullback!(
             ∂step = copy(∂z)
             ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
-            ℒ.mul!(∂jac, u, ∂step', 1, 1)
+            mul_dense!(∂jac, u, ∂step', 1, 1)
 
             v = JJt' \ ∂u
             ∂r = v
@@ -11925,32 +11973,32 @@ function pruned_third_order_warmup_state_pullback!(
         ∂aug_state1hat = zeros(Float64, n_aug)
         ∂aug_state2 = zeros(Float64, n_aug)
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state3, aug_state3', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state3, aug_state3', 1, 1)
         ∂aug_state3 = 𝐒⁻¹' * ∂state3
 
         kron_aug_state1hat_state2 = compressed_kron²(aug_state1hat, aug_state2)
-        ℒ.mul!(∂𝐒⁻², ∂state3, kron_aug_state1hat_state2', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂state3, kron_aug_state1hat_state2', 1, 1)
         ∂kron_aug_state1hat_state2 = 𝐒⁻²' * ∂state3
         compressed_kron²_vjp!(∂aug_state1hat, ∂aug_state2, ∂kron_aug_state1hat_state2, aug_state1hat, aug_state2)
 
         kron_kron_aug_state1 = compressed_kron³_power(aug_state1)
-        ℒ.mul!(∂𝐒⁻³, ∂state3, kron_kron_aug_state1', 1/6, 1)
+        mul_dense!(∂𝐒⁻³, ∂state3, kron_kron_aug_state1', 1/6, 1)
         ∂kron_kron_aug_state1 = 𝐒⁻³' * ∂state3 / 6
         ∂triple_aug_state1 = zeros(Float64, n_aug)
         compressed_kron³_power_vjp!(∂triple_aug_state1, ∂kron_kron_aug_state1, aug_state1)
         ∂aug_state1 .+= ∂triple_aug_state1
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state2, aug_state2', 1, 1)
         ∂aug_state2_linear = 𝐒⁻¹' * ∂state2
         ∂aug_state2 .+= ∂aug_state2_linear
 
-        ℒ.mul!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
+        mul_dense!(∂𝐒⁻², ∂state2, kronaug_state1', 1/2, 1)
         ∂kronaug_state1 = 𝐒⁻²' * ∂state2 / 2
         ∂pair_aug_state1 = zeros(Float64, n_aug)
         compressed_kron²_power_vjp!(∂pair_aug_state1, ∂kronaug_state1, aug_state1)
         ∂aug_state1 .+= ∂pair_aug_state1
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state1, aug_state1', 1, 1)
         ∂aug_state1_linear = 𝐒⁻¹' * ∂state1
         ∂aug_state1 .+= ∂aug_state1_linear
 
@@ -12102,10 +12150,10 @@ function rrule(::typeof(calculate_loglikelihood),
             warmup_aug₂[T.nPast_not_future_and_mixed + 1] = 0.0
             fill!(view(warmup_aug₂, T.nPast_not_future_and_mixed + 2:length(warmup_aug₂)), 0.0)
 
-            ℒ.mul!(state₁, 𝐒⁻¹, warmup_aug₁)
-            ℒ.mul!(state₂, 𝐒⁻¹, warmup_aug₂)
+            mul_dense!(state₁, 𝐒⁻¹, warmup_aug₁)
+            mul_dense!(state₂, 𝐒⁻¹, warmup_aug₂)
             compressed_kron²_power!(warmup_kronaug₁, warmup_aug₁)
-            ℒ.mul!(state₂, 𝐒⁻², warmup_kronaug₁, 1/2, 1)
+            mul_dense!(state₂, 𝐒⁻², warmup_kronaug₁, 1/2, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, T.nExo, warmup_iterations)
@@ -12166,18 +12214,18 @@ function rrule(::typeof(calculate_loglikelihood),
 
         copyto!(shock_independent, data_in_deviations[:,i])
 
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
 
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
 
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
 
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
     
         # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)
         ℒ.kron!(kron_buffer3, J, state¹⁻_vol)
 
-        ℒ.mul!(𝐒ⁱ, 𝐒²⁻ᵉ, kron_buffer3)
+        mul_dense!(𝐒ⁱ, 𝐒²⁻ᵉ, kron_buffer3)
 
         ℒ.axpy!(1, 𝐒¹ᵉ, 𝐒ⁱ)
 
@@ -12215,7 +12263,7 @@ function rrule(::typeof(calculate_loglikelihood),
         # jacc[i] =  𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x[i])), x[i])
         compressed_kron²!(kron_buffer2, x[i], J)
 
-        ℒ.mul!(jacc[i], 𝐒ⁱ²ᵉ, kron_buffer2)
+        mul_dense!(jacc[i], 𝐒ⁱ²ᵉ, kron_buffer2)
 
         ℒ.axpby!(1, 𝐒ⁱ, 2, jacc[i])
 
@@ -12282,11 +12330,11 @@ function rrule(::typeof(calculate_loglikelihood),
         copyto!(aug_state₂[i], 1, state₂, 1)
 
         # state₁, state₂ = [𝐒⁻¹ * aug_state₁, 𝐒⁻¹ * aug_state₂ + 𝐒⁻² * ℒ.kron(aug_state₁, aug_state₁) / 2] # strictly following Andreasen et al. (2018)
-        ℒ.mul!(state₁, 𝐒⁻¹, aug_state₁[i])
+        mul_dense!(state₁, 𝐒⁻¹, aug_state₁[i])
 
-        ℒ.mul!(state₂, 𝐒⁻¹, aug_state₂[i])
+        mul_dense!(state₂, 𝐒⁻¹, aug_state₂[i])
         compressed_kron²_power!(kronaug_state₁, aug_state₁[i])
-        ℒ.mul!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
+        mul_dense!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
     end
     
     # end # timeit_debug
@@ -12384,24 +12432,24 @@ function rrule(::typeof(calculate_loglikelihood),
             # state₁, state₂ = [𝐒⁻¹ * aug_state₁[i], 𝐒⁻¹ * aug_state₂[i] + 𝐒⁻² * ℒ.kron(aug_state₁[i], aug_state₁[i]) / 2]
             # state₁ = 𝐒⁻¹ * aug_state₁[i]
             # ∂𝐒⁻¹ += ∂state[1] * aug_state₁[i]'
-            ℒ.mul!(∂𝐒⁻¹, ∂state[1], aug_state₁[i]', 1, 1)
+            mul_dense!(∂𝐒⁻¹, ∂state[1], aug_state₁[i]', 1, 1)
 
             # ∂aug_state₁ = 𝐒⁻¹' * ∂state[1]
-            ℒ.mul!(∂aug_state₁, 𝐒⁻¹', ∂state[1])
+            mul_dense!(∂aug_state₁, 𝐒⁻¹', ∂state[1])
 
             # state₂ = 𝐒⁻¹ * aug_state₂[i] + 𝐒⁻² * ℒ.kron(aug_state₁[i], aug_state₁[i]) / 2
             # ∂𝐒⁻¹ += ∂state[2] * aug_state₂[i]'
-            ℒ.mul!(∂𝐒⁻¹, ∂state[2], aug_state₂[i]', 1, 1)
+            mul_dense!(∂𝐒⁻¹, ∂state[2], aug_state₂[i]', 1, 1)
 
             # ∂aug_state₂ = 𝐒⁻¹' * ∂state[2]
-            ℒ.mul!(∂aug_state₂, 𝐒⁻¹', ∂state[2])
+            mul_dense!(∂aug_state₂, 𝐒⁻¹', ∂state[2])
 
             # ∂𝐒⁻² += ∂state[2] * ℒ.kron(aug_state₁[i], aug_state₁[i])' / 2
             compressed_kron²_power!(kronaug_state₁, aug_state₁[i])
-            ℒ.mul!(∂𝐒⁻², ∂state[2], kronaug_state₁', 1/2, 1)
+            mul_dense!(∂𝐒⁻², ∂state[2], kronaug_state₁', 1/2, 1)
 
             # ∂kronaug_state₁ = 𝐒⁻²' * ∂state[2] / 2
-            ℒ.mul!(∂kronaug_state₁, 𝐒⁻²', ∂state[2])
+            mul_dense!(∂kronaug_state₁, 𝐒⁻²', ∂state[2])
             ℒ.rdiv!(∂kronaug_state₁, 2)
 
             fill_kron_adjoint!(∂aug_state₁, ∂aug_state₁, ∂kronaug_state₁, aug_state₁[i], aug_state₁[i])
@@ -12455,14 +12503,14 @@ function rrule(::typeof(calculate_loglikelihood),
 
             # jacc = 𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(T.nExo), x[1])
             # ∂kronIx = 𝐒ⁱ²ᵉ' * ∂jacc
-            ℒ.mul!(∂kronIx, 𝐒ⁱ²ᵉ', ∂jacc)
+            mul_dense!(∂kronIx, 𝐒ⁱ²ᵉ', ∂jacc)
 
             accumulate_sym_kron_jacobian_pullback!(∂x, ∂kronIx, x[i], i < size(data_in_deviations, 2) ? -1 : 1)
 
             # ∂𝐒ⁱ²ᵉ -= ∂jacc * ℒ.kron(ℒ.I(T.nExo), x[i])'
             compressed_kron²!(kron_buffer2, x[i], J)
 
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, ∂jacc, kron_buffer2', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, ∂jacc, kron_buffer2', -1, 1)
 
             # find_shocks
             # ∂xλ = vcat(∂x, zero(λ[i]))
@@ -12508,13 +12556,13 @@ function rrule(::typeof(calculate_loglikelihood),
                     pair_top[pair_column] = p == q ? S1[p] * xᵢ[q] : S1[p] * xᵢ[q] + S1[q] * xᵢ[p]
                 end
             end
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, λ[i], pair_top', 2, 1)
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, S2, kronxx[i]', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, λ[i], pair_top', 2, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, S2, kronxx[i]', -1, 1)
 
             # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)
             fill!(∂state¹⁻_vol, 0)
             # ∂kronIstate¹⁻_vol = 𝐒²⁻ᵉ' * ∂𝐒ⁱ
-            ℒ.mul!(∂kronIstate¹⁻_vol, 𝐒²⁻ᵉ', ∂𝐒ⁱ)
+            mul_dense!(∂kronIstate¹⁻_vol, 𝐒²⁻ᵉ', ∂𝐒ⁱ)
 
             fill_kron_adjoint_∂A!(∂kronIstate¹⁻_vol, ∂state¹⁻_vol, J)
 
@@ -12525,7 +12573,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
             # ∂𝐒²⁻ᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)'
             ℒ.kron!(∂kronIstate¹⁻_vol, J, state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ, ∂kronIstate¹⁻_vol', 1, 1)
+            mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ, ∂kronIstate¹⁻_vol', 1, 1)
 
 
             # shock_independent = copy(data_in_deviations[:,i])
@@ -12533,27 +12581,27 @@ function rrule(::typeof(calculate_loglikelihood),
                 ∂data_in_deviations[k, i] = ∂shock_independent[k]
             end
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
             # ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
 
             # ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
             # ∂𝐒¹⁻ -= ∂shock_independent * aug_state₂[i][1:T.nPast_not_future_and_mixed]'
-            @views ℒ.mul!(∂𝐒¹⁻, ∂shock_independent, aug_state₂[i][1:T.nPast_not_future_and_mixed]', -1, 1)
+            @views mul_dense!(∂𝐒¹⁻, ∂shock_independent, aug_state₂[i][1:T.nPast_not_future_and_mixed]', -1, 1)
 
             # ∂state[2] -= 𝐒¹⁻' * ∂shock_independent
-            ℒ.mul!(∂state[2], 𝐒¹⁻', ∂shock_independent, -1, 1)
+            mul_dense!(∂state[2], 𝐒¹⁻', ∂shock_independent, -1, 1)
 
-            # ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
+            # mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
             # ∂𝐒²⁻ᵛ -= ∂shock_independent * ℒ.kron(state¹⁻_vol, state¹⁻_vol)' / 2
             compressed_kron²_power!(∂kronstate¹⁻_vol, state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, ∂kronstate¹⁻_vol', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, ∂kronstate¹⁻_vol', -1/2, 1)
             
             # ∂kronstate¹⁻_vol = -𝐒²⁻ᵛ' * ∂shock_independent / 2
-            ℒ.mul!(∂kronstate¹⁻_vol, 𝐒²⁻ᵛ', ∂shock_independent)
+            mul_dense!(∂kronstate¹⁻_vol, 𝐒²⁻ᵛ', ∂shock_independent)
             ℒ.rdiv!(∂kronstate¹⁻_vol, -2)
 
             fill_kron_adjoint!(∂state¹⁻_vol, ∂state¹⁻_vol, ∂kronstate¹⁻_vol, state¹⁻_vol, state¹⁻_vol)
@@ -12782,8 +12830,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             aug_state_seq[1][n_past + 1] = 1.0
             copyto!(aug_state_seq[1], n_past + 2, view(warmup_shocks, :, w), 1)
             compressed_kron²_power!(kronaug_state, aug_state_seq[1])
-            ℒ.mul!(st, 𝐒⁻¹, aug_state_seq[1])
-            ℒ.mul!(st, 𝐒⁻², kronaug_state, 1/2, 1)
+            mul_dense!(st, 𝐒⁻¹, aug_state_seq[1])
+            mul_dense!(st, 𝐒⁻², kronaug_state, 1/2, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, n_exo, warmup_iterations)
@@ -12800,12 +12848,12 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         state¹⁻_vol[end] = 1.0
 
         copyto!(shock_independent, view(data_in_deviations, :, t))
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
 
         ℒ.kron!(kron_buffer3, J, state¹⁻_vol)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_buffer3)
+        mul_dense!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_buffer3)
         ℒ.axpy!(1, 𝐒¹ᵉ, 𝐒ⁱ_full)
 
         copyto!(state¹⁻_vol_seq[t], state¹⁻_vol)
@@ -12842,7 +12890,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             if t > presample_periods
                 jac_v = similar(𝐒ⁱ_v)
                 compressed_kron²!(kron_buffer2, x, J)
-                ℒ.mul!(jac_v, 𝐒ⁱ²ᵉ_v, kron_buffer2)
+                mul_dense!(jac_v, 𝐒ⁱ²ᵉ_v, kron_buffer2)
                 ℒ.axpby!(1, 𝐒ⁱ_v, 2, jac_v)
                 logabsdets += m == n_exo ? ℒ.logabsdet(jac_v)[1] : ℒ.logabsdet(jac_v * jac_v')[1] / 2
                 shocks² += sum(abs2, x)
@@ -12860,9 +12908,9 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         copyto!(aug_state_seq[t], n_past + 2, x, 1)
 
         # state ← 𝐒⁻¹ aug + 0.5 𝐒⁻² kron(aug, aug)
-        ℒ.mul!(st, 𝐒⁻¹, aug_state_seq[t])
+        mul_dense!(st, 𝐒⁻¹, aug_state_seq[t])
         compressed_kron²_power!(kronaug_state, aug_state_seq[t])
-        ℒ.mul!(st, 𝐒⁻², kronaug_state, 1/2, 1)
+        mul_dense!(st, 𝐒⁻², kronaug_state, 1/2, 1)
         copyto!(st_seq[t+1], st)
     end
 
@@ -12923,11 +12971,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             m = length(idx)
 
             # st_next = 𝐒⁻¹ * aug + 0.5 * 𝐒⁻² * kron(aug, aug)
-            ℒ.mul!(∂𝐒⁻¹, ∂st_next, aug_state', 1, 1)
-            ℒ.mul!(∂aug_state, 𝐒⁻¹', ∂st_next)
+            mul_dense!(∂𝐒⁻¹, ∂st_next, aug_state', 1, 1)
+            mul_dense!(∂aug_state, 𝐒⁻¹', ∂st_next)
             compressed_kron²_power!(kronaug_buf, aug_state)
-            ℒ.mul!(∂𝐒⁻², ∂st_next, kronaug_buf', 1/2, 1)
-            ℒ.mul!(∂kronaug, 𝐒⁻²', ∂st_next)
+            mul_dense!(∂𝐒⁻², ∂st_next, kronaug_buf', 1/2, 1)
+            mul_dense!(∂kronaug, 𝐒⁻²', ∂st_next)
             ℒ.rdiv!(∂kronaug, 2)
             fill_kron_adjoint!(∂aug_state, ∂aug_state, ∂kronaug, aug_state, aug_state)
 
@@ -13018,8 +13066,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Two rank-1 updates into one matrix, rather than building the
                 # two terms separately and adding them.
                 ∂𝐒ⁱ²ᵉ_v_kkt = zeros(m, n_exo²)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, ∂xx', -1, 1)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, ∂xx', -1, 1)
 
                 if t > presample_periods
                     ∂𝐒ⁱ_v_total = ∂𝐒ⁱ_v + ∂jac_v
@@ -13049,8 +13097,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 
                 ∂𝐒¹ᵉ .+= ∂𝐒ⁱ_full
                 ℒ.kron!(kron_Isv_buf, J, state¹⁻_vol)
-                ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_Isv_buf', 1, 1)
-                ℒ.mul!(∂kronIstate_local, 𝐒²⁻ᵉ', ∂𝐒ⁱ_full)
+                mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_Isv_buf', 1, 1)
+                mul_dense!(∂kronIstate_local, 𝐒²⁻ᵉ', ∂𝐒ⁱ_full)
                 @inbounds for p in 1:(n_past + 1)
                     s = 0.0
                     for j in 1:n_exo
@@ -13066,10 +13114,10 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             @inbounds for i in 1:length(cond_var_idx)
                 ∂data_in_deviations[i, t] += ∂shock_independent[i]
             end
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
             kron_sv = compressed_kron²_power(state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
             ∂kron_sv = -(𝐒²⁻ᵛ' * ∂shock_independent) ./ 2
             fill!(∂kronstate, 0)
             ∂kronstate .+= ∂kron_sv
@@ -13290,8 +13338,8 @@ function rrule(::typeof(calculate_loglikelihood),
             copyto!(warmup_aug, T.nPast_not_future_and_mixed + 2, view(warmup_shocks, :, w), 1, T.nExo)
 
             compressed_kron²_power!(warmup_kronaug, warmup_aug)
-            ℒ.mul!(state¹⁻, 𝐒⁻¹, warmup_aug)
-            ℒ.mul!(state¹⁻, 𝐒⁻², warmup_kronaug, 1/2, 1)
+            mul_dense!(state¹⁻, 𝐒⁻¹, warmup_aug)
+            mul_dense!(state¹⁻, 𝐒⁻², warmup_kronaug, 1/2, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, T.nExo, warmup_iterations)
@@ -13346,16 +13394,16 @@ function rrule(::typeof(calculate_loglikelihood),
         
         copyto!(shock_independent, data_in_deviations[:,i])
     
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
 
         compressed_kron²_power!(kronstate¹⁻_vol[i], state¹⁻_vol)
 
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol[i], -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol[i], -1/2, 1)
     
         # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(J, state¹⁻_vol)
         ℒ.kron!(kron_buffer3, J, state¹⁻_vol)
 
-        ℒ.mul!(𝐒ⁱ, 𝐒²⁻ᵉ, kron_buffer3)
+        mul_dense!(𝐒ⁱ, 𝐒²⁻ᵉ, kron_buffer3)
 
         ℒ.axpy!(1, 𝐒¹ᵉ, 𝐒ⁱ)
 
@@ -13390,7 +13438,7 @@ function rrule(::typeof(calculate_loglikelihood),
         
         compressed_kron²!(kron_buffer2, x[i], J)
 
-        ℒ.mul!(jacc[i], 𝐒ⁱ²ᵉ, kron_buffer2)
+        mul_dense!(jacc[i], 𝐒ⁱ²ᵉ, kron_buffer2)
 
         ℒ.axpby!(1, 𝐒ⁱ, 2, jacc[i])
         # jacc[i] =  𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(length(x[i])), x[i])
@@ -13458,8 +13506,8 @@ function rrule(::typeof(calculate_loglikelihood),
         copyto!(aug_state[i], length(state¹⁻) + 2, x[i], 1)
         
         compressed_kron²_power!(kronaug_state[i], aug_state[i])
-        ℒ.mul!(state¹⁻, 𝐒⁻¹, aug_state[i])
-        ℒ.mul!(state¹⁻, 𝐒⁻², kronaug_state[i], 1/2 ,1)
+        mul_dense!(state¹⁻, 𝐒⁻¹, aug_state[i])
+        mul_dense!(state¹⁻, 𝐒⁻², kronaug_state[i], 1/2 ,1)
     end
     
     # end # timeit_debug
@@ -13576,15 +13624,15 @@ function rrule(::typeof(calculate_loglikelihood),
         for i in reverse(axes(data_in_deviations,2))
             # stt = 𝐒⁻¹ * aug_state + 𝐒⁻² * ℒ.kron(aug_state, aug_state) / 2
             # ∂𝐒⁻¹ += ∂state * aug_state[i]'
-            ℒ.mul!(∂𝐒⁻¹, ∂state, aug_state[i]', 1, 1)
+            mul_dense!(∂𝐒⁻¹, ∂state, aug_state[i]', 1, 1)
             
             # ∂𝐒⁻² += ∂state * kronaug_state[i]' / 2
-            ℒ.mul!(∂𝐒⁻², ∂state, kronaug_state[i]', 1/2, 1)
+            mul_dense!(∂𝐒⁻², ∂state, kronaug_state[i]', 1/2, 1)
 
-            ℒ.mul!(∂aug_state, 𝐒⁻¹', ∂state)
+            mul_dense!(∂aug_state, 𝐒⁻¹', ∂state)
             # ∂aug_state = 𝐒⁻¹' * ∂state
 
-            ℒ.mul!(∂kronaug_state, 𝐒⁻²', ∂state)
+            mul_dense!(∂kronaug_state, 𝐒⁻²', ∂state)
             ℒ.rdiv!(∂kronaug_state, 2)
             # ∂kronaug_state  = 𝐒⁻²' * ∂state / 2
 
@@ -13633,14 +13681,14 @@ function rrule(::typeof(calculate_loglikelihood),
             end
 
             # jacc = 𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(T.nExo), x[1])
-            ℒ.mul!(∂kronIx, 𝐒ⁱ²ᵉ', ∂jacc)
+            mul_dense!(∂kronIx, 𝐒ⁱ²ᵉ', ∂jacc)
 
             accumulate_sym_kron_jacobian_pullback!(∂x, ∂kronIx, x[i], i < size(data_in_deviations, 2) ? -1 : 1)
 
             # ∂𝐒ⁱ²ᵉ -= ∂jacc * ℒ.kron(ℒ.I(T.nExo), x[i])'
             compressed_kron²!(kron_buffer2, x[i], J)
 
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, ∂jacc, kron_buffer2', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, ∂jacc, kron_buffer2', -1, 1)
 
             # find_shocks
             # ∂xλ = vcat(∂x, zero(λ[i]))
@@ -13684,13 +13732,13 @@ function rrule(::typeof(calculate_loglikelihood),
                     pair_top[pair_column] = p == q ? S1[p] * xᵢ[q] : S1[p] * xᵢ[q] + S1[q] * xᵢ[p]
                 end
             end
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, λ[i], pair_top', 2, 1)
-            ℒ.mul!(∂𝐒ⁱ²ᵉ, S2, kronxx[i]', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, λ[i], pair_top', 2, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, S2, kronxx[i]', -1, 1)
 
             # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)
             fill!(∂state¹⁻_vol, 0)
             
-            ℒ.mul!(∂kronIstate¹⁻_vol, 𝐒²⁻ᵉ', ∂𝐒ⁱ)
+            mul_dense!(∂kronIstate¹⁻_vol, 𝐒²⁻ᵉ', ∂𝐒ⁱ)
 
             fill_kron_adjoint_∂A!(∂kronIstate¹⁻_vol, ∂state¹⁻_vol, J)
 
@@ -13701,7 +13749,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
             ℒ.kron!(kron_buffer3, J, state¹⁻_vol)
 
-            ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ, kron_buffer3', 1, 1)
+            mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ, kron_buffer3', 1, 1)
             # ∂𝐒²⁻ᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)'
 
             # shock_independent = copy(data_in_deviations[:,i])
@@ -13709,19 +13757,19 @@ function rrule(::typeof(calculate_loglikelihood),
                 ∂data_in_deviations[k, i] = ∂shock_independent[k]
             end
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
             # ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1 ,1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1 ,1)
 
             # ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
 
-            # ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
+            # mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
             compressed_kron²_power!(kronstate¹⁻_vol[i], state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, kronstate¹⁻_vol[i]', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kronstate¹⁻_vol[i]', -1/2, 1)
             # ∂𝐒²⁻ᵛ -= ∂shock_independent * ℒ.kron(state¹⁻_vol, state¹⁻_vol)' / 2
 
-            ℒ.mul!(∂kronstate¹⁻_vol, 𝐒²⁻ᵛ', ∂shock_independent)
+            mul_dense!(∂kronstate¹⁻_vol, 𝐒²⁻ᵛ', ∂shock_independent)
             ℒ.rdiv!(∂kronstate¹⁻_vol, -2)
             # ∂kronstate¹⁻_vol = 𝐒²⁻ᵛ' * ∂shock_independent / (-2)
 
@@ -14005,16 +14053,16 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             fill!(view(warmup_aug₃, n_past + 2:length(warmup_aug₃)), 0.0)
 
             compressed_kron²_power!(warmup_kron_aug₁, warmup_aug₁)
-            ℒ.mul!(state₁, 𝐒⁻¹, warmup_aug₁)
-            ℒ.mul!(state₂, 𝐒⁻¹, warmup_aug₂)
-            ℒ.mul!(state₂, 𝐒⁻², warmup_kron_aug₁, 1/2, 1)
+            mul_dense!(state₁, 𝐒⁻¹, warmup_aug₁)
+            mul_dense!(state₂, 𝐒⁻¹, warmup_aug₂)
+            mul_dense!(state₂, 𝐒⁻², warmup_kron_aug₁, 1/2, 1)
 
-            ℒ.mul!(state₃, 𝐒⁻¹, warmup_aug₃)
+            mul_dense!(state₃, 𝐒⁻¹, warmup_aug₃)
             compressed_kron²!(warmup_kron_aug₁, warmup_aug₁̂, warmup_aug₂)
-            ℒ.mul!(state₃, 𝐒⁻², warmup_kron_aug₁, 1, 1)
+            mul_dense!(state₃, 𝐒⁻², warmup_kron_aug₁, 1, 1)
             compressed_kron²_power!(warmup_kron_aug₁, warmup_aug₁)
             compressed_kron³_power!(warmup_kron_kron_aug₁, warmup_aug₁)
-            ℒ.mul!(state₃, 𝐒⁻³, warmup_kron_kron_aug₁, 1/6, 1)
+            mul_dense!(state₃, 𝐒⁻³, warmup_kron_kron_aug₁, 1/6, 1)
         end
 
         n_hidden_warmup_shock_dims = hidden_warmup_shock_dimension(n_exo, warmup_iterations)
@@ -14040,24 +14088,24 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 
         # shock_independent = data - 𝐒¹⁻ᵛ s¹v - 𝐒¹⁻ s2 - 𝐒¹⁻ s3 - 0.5 𝐒²⁻ᵛ k(s¹v,s¹v) - 𝐒²⁻ k(s1,s2) - (1/6) 𝐒³⁻ᵛ k(s¹v,k(s¹v,s¹v))
         copyto!(shock_independent, view(data_in_deviations, :, t))
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state₂, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state₃, -1, 1)
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
         kron_state₁_state₂ = compressed_kron²(state₁, state₂)
-        ℒ.mul!(shock_independent, 𝐒²⁻, kron_state₁_state₂, -1, 1)
+        mul_dense!(shock_independent, 𝐒²⁻, kron_state₁_state₂, -1, 1)
         compressed_kron³_power!(kron_kron_state¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_kron_state¹⁻_vol, -1/6, 1)
+        mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_kron_state¹⁻_vol, -1/6, 1)
 
         # 𝐒ⁱ_full = 𝐒¹ᵉ + 𝐒²⁻ᵉ k(I,s¹v) + 𝐒²⁻ᵛᵉ k(I,s²v) + 0.5 𝐒³⁻ᵉ² k(k(I,s¹v),s¹v)
         kron_J_s1v  = ℒ.kron(J, state¹⁻_vol)
         kron_J_s2v  = ℒ.kron(J, state²⁻_vol)
         copyto!(𝐒ⁱ_full, 𝐒¹ᵉ)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_J_s1v, 1, 1)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒²⁻ᵛᵉ, kron_J_s2v, 1, 1)
+        mul_dense!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_J_s1v, 1, 1)
+        mul_dense!(𝐒ⁱ_full, 𝐒²⁻ᵛᵉ, kron_J_s2v, 1, 1)
         ℒ.kron!(kron_buffer3sv, J, kronstate¹⁻_vol)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒³⁻ᵉ², kron_buffer3sv, 1/2, 1)
+        mul_dense!(𝐒ⁱ_full, 𝐒³⁻ᵉ², kron_buffer3sv, 1/2, 1)
 
         # 𝐒ⁱ²ᵉ_full = 𝐒²ᵉ/2 + 𝐒³⁻ᵉ k(II, s¹v) / 2
         copyto!(𝐒ⁱ²ᵉ_full, 𝐒²ᵉ); ℒ.rdiv!(𝐒ⁱ²ᵉ_full, 2)
@@ -14068,7 +14116,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                                          n_exo,
                                          shock_shock_state_indices;
                                          index_rows = shock_shock_state_rows)
-        ℒ.mul!(𝐒ⁱ²ᵉ_full, 𝐒³⁻ᵉ, kron_buffer4sv, 1, 1)
+        mul_dense!(𝐒ⁱ²ᵉ_full, 𝐒³⁻ᵉ, kron_buffer4sv, 1, 1)
 
         copyto!(state¹⁻_vol_seq[t], state¹⁻_vol)
         𝐒ⁱ_full_seq[t]   .= 𝐒ⁱ_full
@@ -14129,12 +14177,12 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         compressed_kron²_power!(kron_aug_state₁, aug_state₁_seq[t])
         compressed_kron³_power!(kron_kron_aug_state₁, aug_state₁_seq[t])
 
-        ℒ.mul!(state₁, 𝐒⁻¹, aug_state₁_seq[t])
-        ℒ.mul!(state₂, 𝐒⁻¹, aug_state₂_seq[t]); ℒ.mul!(state₂, 𝐒⁻², kron_aug_state₁, 1/2, 1)
-        ℒ.mul!(state₃, 𝐒⁻¹, aug_state₃_seq[t])
+        mul_dense!(state₁, 𝐒⁻¹, aug_state₁_seq[t])
+        mul_dense!(state₂, 𝐒⁻¹, aug_state₂_seq[t]); mul_dense!(state₂, 𝐒⁻², kron_aug_state₁, 1/2, 1)
+        mul_dense!(state₃, 𝐒⁻¹, aug_state₃_seq[t])
         kron_aug₁̂_aug₂ = compressed_kron²(aug_state₁̂_seq[t], aug_state₂_seq[t])
-        ℒ.mul!(state₃, 𝐒⁻², kron_aug₁̂_aug₂, 1, 1)
-        ℒ.mul!(state₃, 𝐒⁻³, kron_kron_aug_state₁, 1/6, 1)
+        mul_dense!(state₃, 𝐒⁻², kron_aug₁̂_aug₂, 1, 1)
+        mul_dense!(state₃, 𝐒⁻³, kron_kron_aug_state₁, 1/6, 1)
 
         copyto!(state₁_seq[t+1], state₁)
         copyto!(state₂_seq[t+1], state₂)
@@ -14231,10 +14279,10 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             # state¹⁻ = stm1, state²⁻ = stm2, state³⁻ = stm3 (current period start states)
 
             # state₃_next = 𝐒⁻¹ aug₃ + 𝐒⁻² kron(aug₁̂, aug₂) + (1/6) 𝐒⁻³ kron(kron(aug₁,aug₁), aug₁)
-            ℒ.mul!(∂𝐒⁻¹, ∂state₃_next, aug_state₃', 1, 1)
-            ℒ.mul!(∂aug_state₃, 𝐒⁻¹', ∂state₃_next)
+            mul_dense!(∂𝐒⁻¹, ∂state₃_next, aug_state₃', 1, 1)
+            mul_dense!(∂aug_state₃, 𝐒⁻¹', ∂state₃_next)
             kron_aug₁̂_aug₂ = compressed_kron²(aug_state₁̂, aug_state₂)
-            ℒ.mul!(∂𝐒⁻², ∂state₃_next, kron_aug₁̂_aug₂', 1, 1)
+            mul_dense!(∂𝐒⁻², ∂state₃_next, kron_aug₁̂_aug₂', 1, 1)
             ∂kronaug₁̂₂ = 𝐒⁻²' * ∂state₃_next
             fill!(∂aug_state₁̂, 0)
             compressed_kron²_vjp!(∂aug_state₁̂,
@@ -14245,15 +14293,15 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             ∂aug_state₂ .+= ∂aug_state₂_cross
             compressed_kron²_power!(kronaug_buf, aug_state₁)
             kron_kron_aug₁ = compressed_kron³_power(aug_state₁)
-            ℒ.mul!(∂𝐒⁻³, ∂state₃_next, kron_kron_aug₁', 1/6, 1)
+            mul_dense!(∂𝐒⁻³, ∂state₃_next, kron_kron_aug₁', 1/6, 1)
             ∂kronkronaug₁ = (𝐒⁻³' * ∂state₃_next) ./ 6
             fill!(∂aug_state₁, 0)
             compressed_kron³_power_vjp!(∂aug_state₁, ∂kronkronaug₁, aug_state₁)
 
             # state₂_next = 𝐒⁻¹ aug₂ + 0.5 𝐒⁻² kron(aug₁, aug₁)
-            ℒ.mul!(∂𝐒⁻¹, ∂state₂_next, aug_state₂', 1, 1)
-            ℒ.mul!(∂aug_state₂, 𝐒⁻¹', ∂state₂_next, 1, 1)
-            ℒ.mul!(∂𝐒⁻², ∂state₂_next, kronaug_buf', 1/2, 1)
+            mul_dense!(∂𝐒⁻¹, ∂state₂_next, aug_state₂', 1, 1)
+            mul_dense!(∂aug_state₂, 𝐒⁻¹', ∂state₂_next, 1, 1)
+            mul_dense!(∂𝐒⁻², ∂state₂_next, kronaug_buf', 1/2, 1)
             ∂kronaug2 = (𝐒⁻²' * ∂state₂_next) ./ 2
             # Combine kron(aug₁, aug₁) contributions from state₃ (∂kronaug_for3) and state₂ (∂kronaug2)
             fill!(∂kronaug, 0)
@@ -14262,8 +14310,8 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             fill_kron_adjoint!(∂aug_state₁, ∂aug_state₁, ∂kronaug, aug_state₁, aug_state₁)
 
             # state₁_next = 𝐒⁻¹ aug₁
-            ℒ.mul!(∂𝐒⁻¹, ∂state₁_next, aug_state₁', 1, 1)
-            ℒ.mul!(∂aug_state₁, 𝐒⁻¹', ∂state₁_next, 1, 1)
+            mul_dense!(∂𝐒⁻¹, ∂state₁_next, aug_state₁', 1, 1)
+            mul_dense!(∂aug_state₁, 𝐒⁻¹', ∂state₁_next, 1, 1)
 
             fill!(∂state₁_next, 0)
             fill!(∂state₂_next, 0)
@@ -14364,15 +14412,15 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Two rank-1 updates into one matrix, rather than building the
                 # two terms separately and adding them.
                 ∂𝐒ⁱ²ᵉ_v_kkt = zeros(m, n_exo²)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
-                ℒ.mul!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, pair_xx', -1, 1)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, λ, pair_top', 2, 0)
+                mul_dense!(∂𝐒ⁱ²ᵉ_v_kkt, Sλ, pair_xx', -1, 1)
 
                 # ∂𝐒ⁱ³ᵉ_v_kkt:
                 triple_xx = compressed_kron³(x, x, Sx)
                 triple_xxx = compressed_kron³_power(x)
                 ∂𝐒ⁱ³ᵉ_v_kkt = zeros(m, n_exo³)
-                ℒ.mul!(∂𝐒ⁱ³ᵉ_v_kkt, λ, triple_xx', 3, 0)
-                ℒ.mul!(∂𝐒ⁱ³ᵉ_v_kkt, Sλ, triple_xxx', -1, 1)
+                mul_dense!(∂𝐒ⁱ³ᵉ_v_kkt, λ, triple_xx', 3, 0)
+                mul_dense!(∂𝐒ⁱ³ᵉ_v_kkt, Sλ, triple_xxx', -1, 1)
 
                 # Add direct ∂jac_v contributions for periods past presample
                 if t > presample_periods
@@ -14416,11 +14464,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 kron_J_s1v = ℒ.kron(J, state¹⁻_vol)
                 state²⁻_vol_local = vcat(stm2, 0.0)
                 kron_J_s2v = ℒ.kron(J, state²⁻_vol_local)
-                ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_J_s1v', 1, 1)
-                ℒ.mul!(∂𝐒²⁻ᵛᵉ, ∂𝐒ⁱ_full, kron_J_s2v', 1, 1)
+                mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_J_s1v', 1, 1)
+                mul_dense!(∂𝐒²⁻ᵛᵉ, ∂𝐒ⁱ_full, kron_J_s2v', 1, 1)
                 compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
                 ℒ.kron!(kron_buffer3sv, J, kronstate¹⁻_vol)
-                ℒ.mul!(∂𝐒³⁻ᵉ², ∂𝐒ⁱ_full, kron_buffer3sv', 1/2, 1)
+                mul_dense!(∂𝐒³⁻ᵉ², ∂𝐒ⁱ_full, kron_buffer3sv', 1/2, 1)
 
                 # Propagate to ∂state¹⁻_vol via (I⊗s¹v) and via (k(I,s¹v),s¹v)
                 ∂kronIs1v_a = 𝐒²⁻ᵉ' * ∂𝐒ⁱ_full   # n_exo*(n_past+1) × n_exo
@@ -14461,7 +14509,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 ∂𝐒²ᵉ .+= ∂𝐒ⁱ²ᵉ_full ./ 2
                 # 𝐒³⁻ᵉ contribution: 0.5 𝐒³⁻ᵉ k(II, s¹v). The kron(II, s¹v) is (n²·(n_past+1)) × n².
                 kron_II_s1v = ℒ.kron(II, state¹⁻_vol)  # n²·(n_past+1) × n²
-                ℒ.mul!(∂𝐒³⁻ᵉ, ∂𝐒ⁱ²ᵉ_full, kron_II_s1v', 1/2, 1)
+                mul_dense!(∂𝐒³⁻ᵉ, ∂𝐒ⁱ²ᵉ_full, kron_II_s1v', 1/2, 1)
                 ∂kronIIs1v = (𝐒³⁻ᵉ' * ∂𝐒ⁱ²ᵉ_full) ./ 2  # (n²·(n_past+1)) × n²
                 # kron(II, s¹v)[(j-1)(n_past+1)+p, k] = II[j,k] * s¹v[p] = δ_{jk} s¹v[p]
                 @inbounds for p in 1:(n_past + 1)
@@ -14479,28 +14527,28 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             @inbounds for i in 1:n_cond
                 ∂data_in_deviations[i, t] += ∂shock_independent[i]
             end
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
             # 𝐒¹⁻ * stm2 and 𝐒¹⁻ * stm3
-            ℒ.mul!(∂𝐒¹⁻, ∂shock_independent, stm2', -1, 1)
+            mul_dense!(∂𝐒¹⁻, ∂shock_independent, stm2', -1, 1)
             ∂stm2_contrib = 𝐒¹⁻' * ∂shock_independent
             @inbounds for j in 1:n_past
                 ∂state₂_next[j] += -∂stm2_contrib[j]
             end
-            ℒ.mul!(∂𝐒¹⁻, ∂shock_independent, stm3', -1, 1)
+            mul_dense!(∂𝐒¹⁻, ∂shock_independent, stm3', -1, 1)
             ∂stm3_contrib = 𝐒¹⁻' * ∂shock_independent
             @inbounds for j in 1:n_past
                 ∂state₃_next[j] += -∂stm3_contrib[j]
             end
             # 0.5 𝐒²⁻ᵛ k(s¹v, s¹v)
             kron_sv = compressed_kron²_power(state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
             ∂kron_sv = -(𝐒²⁻ᵛ' * ∂shock_independent) ./ 2
             fill!(∂kronstate, 0)
             ∂kronstate .+= ∂kron_sv
             # 𝐒²⁻ k(stm1, stm2)
             kron_s1_s2 = compressed_kron²(stm1, stm2)
-            ℒ.mul!(∂𝐒²⁻, ∂shock_independent, kron_s1_s2', -1, 1)
+            mul_dense!(∂𝐒²⁻, ∂shock_independent, kron_s1_s2', -1, 1)
             ∂kron_s1_s2 = -(𝐒²⁻' * ∂shock_independent)
             ∂stm1_s12 = zeros(n_past)
             ∂stm2_s12 = zeros(n_past)
@@ -14511,7 +14559,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             end
             # (1/6) 𝐒³⁻ᵛ k(s¹v, k(s¹v, s¹v))
             kron_s1v_3 = compressed_kron³_power(state¹⁻_vol)
-            ℒ.mul!(∂𝐒³⁻ᵛ, ∂shock_independent, kron_s1v_3', -1/6, 1)
+            mul_dense!(∂𝐒³⁻ᵛ, ∂shock_independent, kron_s1v_3', -1/6, 1)
             ∂kron_s1v_3 = -(𝐒³⁻ᵛ' * ∂shock_independent) ./ 6
             # Decompose kron(s¹v, kron(s¹v, s¹v)): use chain - first kron(a, b) with a=s¹v, b=kron(s¹v, s¹v)
             compressed_kron³_power_vjp!(∂state¹⁻_vol_cubic,
@@ -14891,16 +14939,16 @@ function rrule(::typeof(calculate_loglikelihood),
             fill!(view(warmup_aug₃, T.nPast_not_future_and_mixed + 2:length(warmup_aug₃)), 0.0)
 
             compressed_kron²_power!(warmup_kron_aug₁, warmup_aug₁)
-            ℒ.mul!(state₁, 𝐒⁻¹, warmup_aug₁)
-            ℒ.mul!(state₂, 𝐒⁻¹, warmup_aug₂)
-            ℒ.mul!(state₂, 𝐒⁻², warmup_kron_aug₁, 1/2, 1)
+            mul_dense!(state₁, 𝐒⁻¹, warmup_aug₁)
+            mul_dense!(state₂, 𝐒⁻¹, warmup_aug₂)
+            mul_dense!(state₂, 𝐒⁻², warmup_kron_aug₁, 1/2, 1)
 
-            ℒ.mul!(state₃, 𝐒⁻¹, warmup_aug₃)
+            mul_dense!(state₃, 𝐒⁻¹, warmup_aug₃)
             compressed_kron²!(warmup_kron_aug₁, warmup_aug₁̂, warmup_aug₂)
-        ℒ.mul!(state₃, 𝐒⁻², warmup_kron_aug₁, 1, 1)
+        mul_dense!(state₃, 𝐒⁻², warmup_kron_aug₁, 1, 1)
             compressed_kron²_power!(warmup_kron_aug₁, warmup_aug₁)
             compressed_kron³_power!(warmup_kron_kron_aug₁, warmup_aug₁)
-            ℒ.mul!(state₃, 𝐒⁻³, warmup_kron_kron_aug₁, 1/6, 1)
+            mul_dense!(state₃, 𝐒⁻³, warmup_kron_kron_aug₁, 1/6, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, T.nExo, warmup_iterations)
@@ -14922,18 +14970,18 @@ function rrule(::typeof(calculate_loglikelihood),
 
         shock_independent = copy(data_in_deviations[:,i])
     
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
         
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
 
-        ℒ.mul!(shock_independent, 𝐒¹⁻, state³⁻, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻, state³⁻, -1, 1)
 
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
         
-        ℒ.mul!(shock_independent, 𝐒²⁻, compressed_kron²(state¹⁻, state²⁻), -1, 1)
+        mul_dense!(shock_independent, 𝐒²⁻, compressed_kron²(state¹⁻, state²⁻), -1, 1)
         
-        ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, compressed_kron³_power(state¹⁻_vol), -1/6, 1)
+        mul_dense!(shock_independent, 𝐒³⁻ᵛ, compressed_kron³_power(state¹⁻_vol), -1/6, 1)
 
         ℒ.kron!(kron_buffer3sv, J, kronstate¹⁻_vol)
         𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(J, state¹⁻_vol) + 𝐒²⁻ᵛᵉ * ℒ.kron(J, state²⁻_vol) + 𝐒³⁻ᵉ² * kron_buffer3sv / 2
@@ -15237,15 +15285,15 @@ function rrule(::typeof(calculate_loglikelihood),
             # jacc = 𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(T.nExo), x) + 3 * 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(T.nExo), ℒ.kron(x, x))
             # ∂𝐒ⁱ = -∂jacc / 2 # fine
 
-            ℒ.mul!(kron_Ix, 𝐒ⁱ²ᵉ[i]', ∂jacc)
+            mul_dense!(kron_Ix, 𝐒ⁱ²ᵉ[i]', ∂jacc)
             ∂kronIx = kron_Ix
 
             accumulate_sym_kron_jacobian_pullback!(∂x, ∂kronIx, x[i], i < size(data_in_deviations, 2) ? -1 : 1)
 
             compressed_kron²!(kron_Ix, x[i], J)
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, ∂jacc, kron_Ix', -1, 0)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, ∂jacc, kron_Ix', -1, 0)
 
-            ℒ.mul!(kron_Ixx, 𝐒ⁱ³ᵉ', ∂jacc, 3/2, 0)
+            mul_dense!(kron_Ixx, 𝐒ⁱ³ᵉ', ∂jacc, 3/2, 0)
             ∂kronIxx = kron_Ixx
 
             fill!(∂kronxx, 0)
@@ -15254,7 +15302,7 @@ function rrule(::typeof(calculate_loglikelihood),
             ∂x .+= ∂x_cubic
 
             compressed_kron³!(kron_Ixx, x[i], x[i], J)
-            ℒ.mul!(∂𝐒ⁱ³ᵉ, ∂jacc, kron_Ixx', -3/2, 1)
+            mul_dense!(∂𝐒ⁱ³ᵉ, ∂jacc, kron_Ixx', -3/2, 1)
 
             # find_shocks
             # ∂xλ = vcat(∂x, zero(λ[i]))
@@ -15294,15 +15342,15 @@ function rrule(::typeof(calculate_loglikelihood),
                     pair_top[pair_column] = p == q ? S1[p] * xᵢ[q] : S1[p] * xᵢ[q] + S1[q] * xᵢ[p]
                 end
             end
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, λ[i], pair_top', 2, 1)
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, S2, kronxx[i]', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, λ[i], pair_top', 2, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, S2, kronxx[i]', -1, 1)
             ∂𝐒ⁱ²ᵉ = ∂𝐒ⁱ²ᵉ_tmp
 
             # Triple KKT cotangent in the compressed triple basis. The full-coordinate form was
             #   ∂𝐒ⁱ³ᵉ += reshape(3 * ℒ.kron(S[1:T.nExo], ℒ.kron(ℒ.kron(x[i], x[i]), λ[i])) - ℒ.kron(kronxxx[i], S[T.nExo+1:end]), size(∂𝐒ⁱ³ᵉ))
             triple_xxS1 = compressed_kron³(x[i], x[i], S1)
-            ℒ.mul!(∂𝐒ⁱ³ᵉ, λ[i], triple_xxS1', 3, 1)
-            ℒ.mul!(∂𝐒ⁱ³ᵉ, S2, kronxxx[i]', -1, 1)
+            mul_dense!(∂𝐒ⁱ³ᵉ, λ[i], triple_xxS1', 3, 1)
+            mul_dense!(∂𝐒ⁱ³ᵉ, S2, kronxxx[i]', -1, 1)
 
             # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol) + 𝐒²⁻ᵛᵉ * ℒ.kron(ℒ.I(T.nExo), state²⁻_vol) + 𝐒³⁻ᵉ² * ℒ.kron(ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol), state¹⁻_vol) / 2
             ∂kronstate¹⁻_vol *= 0
@@ -15358,28 +15406,28 @@ function rrule(::typeof(calculate_loglikelihood),
             # shock_independent = copy(data_in_deviations[:,i])
             @inbounds @simd for k in eachindex(∂shock_independent); ∂data_in_deviations[k, i] = ∂shock_independent[k]; end
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
             ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
 
             ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
             ∂𝐒¹⁻ -= ∂shock_independent * state²⁻'
 
             ∂state[2] -= 𝐒¹⁻' * ∂shock_independent
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻, state³⁻, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻, state³⁻, -1, 1)
             ∂𝐒¹⁻ -= ∂shock_independent * state³⁻'
 
             ∂state[3] -= 𝐒¹⁻' * ∂shock_independent
 
-            # ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
+            # mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
             kron_sv = compressed_kron²_power(state¹⁻_vol)
             ∂𝐒²⁻ᵛ -= ∂shock_independent * kron_sv' / 2
 
             ∂kronstate¹⁻_vol -= 𝐒²⁻ᵛ' * ∂shock_independent / 2
 
-            # ℒ.mul!(shock_independent, 𝐒²⁻, ℒ.kron(state¹⁻, state²⁻), -1, 1)
+            # mul_dense!(shock_independent, 𝐒²⁻, ℒ.kron(state¹⁻, state²⁻), -1, 1)
             ∂𝐒²⁻ -= ∂shock_independent * compressed_kron²(state¹⁻, state²⁻)'
 
             ∂kronstate¹⁻²⁻ = -𝐒²⁻' * ∂shock_independent
@@ -15392,7 +15440,7 @@ function rrule(::typeof(calculate_loglikelihood),
             ∂state[1] .+= ∂state_pair_left
             ∂state[2] .+= ∂state_pair_right
 
-            # ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
+            # mul_dense!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
             ∂𝐒³⁻ᵛ -= ∂shock_independent * compressed_kron³_power(state¹⁻_vol)' / 6
 
             ∂kronstate¹⁻_volstate¹⁻_vol = -𝐒³⁻ᵛ' * ∂shock_independent / 6
@@ -15684,9 +15732,9 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 
             compressed_kron²_power!(kron_aug_state, aug_state)
             compressed_kron³_power!(kron_kron_aug_state, aug_state)
-            ℒ.mul!(st, 𝐒⁻¹, aug_state)
-            ℒ.mul!(st, 𝐒⁻², kron_aug_state, 1/2, 1)
-            ℒ.mul!(st, 𝐒⁻³, kron_kron_aug_state, 1/6, 1)
+            mul_dense!(st, 𝐒⁻¹, aug_state)
+            mul_dense!(st, 𝐒⁻², kron_aug_state, 1/2, 1)
+            mul_dense!(st, 𝐒⁻³, kron_kron_aug_state, 1/6, 1)
         end
 
         n_hidden_warmup_shock_dims = hidden_warmup_shock_dimension(n_exo, warmup_iterations)
@@ -15707,16 +15755,16 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
 
         # shock_independent = data - 𝐒¹⁻ᵛ s¹v - 0.5 𝐒²⁻ᵛ k(s¹v,s¹v) - (1/6) 𝐒³⁻ᵛ k(s¹v,k(s¹v,s¹v))
         copyto!(shock_independent, view(data_in_deviations, :, t))
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
         compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, kronstate¹⁻_vol, -1/2, 1)
         compressed_kron³_power!(kron_kron_state¹⁻_vol, state¹⁻_vol)
-        ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, kron_kron_state¹⁻_vol, -1/6, 1)
+        mul_dense!(shock_independent, 𝐒³⁻ᵛ, kron_kron_state¹⁻_vol, -1/6, 1)
 
         # 𝐒ⁱ_full = 𝐒¹ᵉ + 𝐒²⁻ᵉ k(I,s¹v) + 0.5 𝐒³⁻ᵉ² k(k(I,s¹v),s¹v)
         kron_J_s1v = ℒ.kron(J, state¹⁻_vol)
         copyto!(𝐒ⁱ_full, 𝐒¹ᵉ)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_J_s1v, 1, 1)
+        mul_dense!(𝐒ⁱ_full, 𝐒²⁻ᵉ, kron_J_s1v, 1, 1)
         compressed_triple_state_pair_to_shock!(kron_buffer3sv,
                                                kronstate¹⁻_vol,
                                                n_aug,
@@ -15724,7 +15772,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                                                n_exo,
                                                shockvar³2_cols,
                                                n_past + 1)
-        ℒ.mul!(𝐒ⁱ_full, 𝐒³⁻ᵉ², kron_buffer3sv, 1, 1)
+        mul_dense!(𝐒ⁱ_full, 𝐒³⁻ᵉ², kron_buffer3sv, 1, 1)
 
         # 𝐒ⁱ²ᵉ_full = 𝐒²ᵉ/2 + 𝐒³⁻ᵉ k(II, s¹v)/2
         copyto!(𝐒ⁱ²ᵉ_full, 𝐒²ᵉ); ℒ.rdiv!(𝐒ⁱ²ᵉ_full, 2)
@@ -15735,7 +15783,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                                          n_exo,
                                          shock_shock_state_indices;
                                          index_rows = shock_shock_state_rows)
-        ℒ.mul!(𝐒ⁱ²ᵉ_full, 𝐒³⁻ᵉ, kron_buffer4sv, 1, 1)
+        mul_dense!(𝐒ⁱ²ᵉ_full, 𝐒³⁻ᵉ, kron_buffer4sv, 1, 1)
 
         copyto!(state¹⁻_vol_seq[t], state¹⁻_vol)
         𝐒ⁱ_full_seq[t]   .= 𝐒ⁱ_full
@@ -15787,9 +15835,9 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         copyto!(aug_state_seq[t], 1, st, 1); aug_state_seq[t][n_past+1] = 1.0; copyto!(aug_state_seq[t], n_past+2, x, 1, n_exo)
         compressed_kron²_power!(kron_aug_state, aug_state_seq[t])
         compressed_kron³_power!(kron_kron_aug_state, aug_state_seq[t])
-        ℒ.mul!(st, 𝐒⁻¹, aug_state_seq[t])
-        ℒ.mul!(st, 𝐒⁻², kron_aug_state, 1/2, 1)
-        ℒ.mul!(st, 𝐒⁻³, kron_kron_aug_state, 1/6, 1)
+        mul_dense!(st, 𝐒⁻¹, aug_state_seq[t])
+        mul_dense!(st, 𝐒⁻², kron_aug_state, 1/2, 1)
+        mul_dense!(st, 𝐒⁻³, kron_kron_aug_state, 1/6, 1)
         copyto!(st_seq[t+1], st)
     end
 
@@ -15871,13 +15919,13 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             compressed_kron²_power!(kronstate¹⁻_vol, state¹⁻_vol)
 
             # State recursion: st_next = 𝐒⁻¹ aug + 0.5 𝐒⁻² kron(aug,aug) + (1/6) 𝐒⁻³ kron(aug, kron(aug,aug))
-            ℒ.mul!(∂𝐒⁻¹, ∂st_next, aug_state', 1, 1)
-            ℒ.mul!(∂aug_state, 𝐒⁻¹', ∂st_next)
+            mul_dense!(∂𝐒⁻¹, ∂st_next, aug_state', 1, 1)
+            mul_dense!(∂aug_state, 𝐒⁻¹', ∂st_next)
             compressed_kron²_power!(kronaug_buf, aug_state)
-            ℒ.mul!(∂𝐒⁻², ∂st_next, kronaug_buf', 1/2, 1)
+            mul_dense!(∂𝐒⁻², ∂st_next, kronaug_buf', 1/2, 1)
             ∂kronaug2 = (𝐒⁻²' * ∂st_next) ./ 2
             kron_kron_aug = compressed_kron³_power(aug_state)
-            ℒ.mul!(∂𝐒⁻³, ∂st_next, kron_kron_aug', 1/6, 1)
+            mul_dense!(∂𝐒⁻³, ∂st_next, kron_kron_aug', 1/6, 1)
             ∂kronkronaug = (𝐒⁻³' * ∂st_next) ./ 6
             compressed_kron³_power_vjp!(∂aug_state_cubic_third, ∂kronkronaug, aug_state)
             compressed_kron²_power_vjp!(∂aug_state_pair_third, ∂kronaug2, aug_state)
@@ -15995,7 +16043,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                 # Propagate ∂𝐒ⁱ_full back: 𝐒ⁱ_full = 𝐒¹ᵉ + 𝐒²⁻ᵉ k(I,s¹v) + 0.5 𝐒³⁻ᵉ² k(k(I,s¹v),s¹v)
                 ∂𝐒¹ᵉ .+= ∂𝐒ⁱ_full
                 kron_J_s1v = ℒ.kron(J, state¹⁻_vol)
-                ℒ.mul!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_J_s1v', 1, 1)
+                mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ_full, kron_J_s1v', 1, 1)
                 compressed_triple_state_pair_to_shock!(kron_buffer3sv,
                                                        kronstate¹⁻_vol,
                                                        n_aug,
@@ -16003,7 +16051,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                                                        n_exo,
                                                        shockvar³2_cols,
                                                        n_past + 1)
-                ℒ.mul!(∂𝐒³⁻ᵉ², ∂𝐒ⁱ_full, kron_buffer3sv', 1, 1)
+                mul_dense!(∂𝐒³⁻ᵉ², ∂𝐒ⁱ_full, kron_buffer3sv', 1, 1)
 
                 ∂kronIs1v_a = 𝐒²⁻ᵉ' * ∂𝐒ⁱ_full
                 fill!(∂state¹⁻_vol, 0)
@@ -16032,7 +16080,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
                                                  n_exo,
                                                  shock_shock_state_indices;
                                                  index_rows = shock_shock_state_rows)
-                ℒ.mul!(∂𝐒³⁻ᵉ, ∂𝐒ⁱ²ᵉ_full, kron_buffer4sv', 1, 1)
+                mul_dense!(∂𝐒³⁻ᵉ, ∂𝐒ⁱ²ᵉ_full, kron_buffer4sv', 1, 1)
                 compressed_triple_state_to_pair_vjp!(
                     ∂state¹⁻_vol,
                     𝐒³⁻ᵉ' * ∂𝐒ⁱ²ᵉ_full,
@@ -16050,15 +16098,15 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
             @inbounds for i in 1:n_cond
                 ∂data_in_deviations[i, t] += ∂shock_independent[i]
             end
-            ℒ.mul!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
-            ℒ.mul!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1)
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1)
             kron_sv = compressed_kron²_power(state¹⁻_vol)
-            ℒ.mul!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1)
             ∂kron_sv = -(𝐒²⁻ᵛ' * ∂shock_independent) ./ 2
             fill!(∂kronstate, 0)
             ∂kronstate .+= ∂kron_sv
             kron_s1v_3 = compressed_kron³_power(state¹⁻_vol)
-            ℒ.mul!(∂𝐒³⁻ᵛ, ∂shock_independent, kron_s1v_3', -1/6, 1)
+            mul_dense!(∂𝐒³⁻ᵛ, ∂shock_independent, kron_s1v_3', -1/6, 1)
             ∂kron_s1v_3 = -(𝐒³⁻ᵛ' * ∂shock_independent) ./ 6
             compressed_kron³_power_vjp!(∂state¹⁻_vol_cubic_third,
                                         ∂kron_s1v_3,
@@ -16251,9 +16299,9 @@ function third_order_warmup_state_pullback!(
         kronaug_state = compressed_kron²_power(aug_state)
         kronkronaug_state = compressed_kron³_power(aug_state)
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
-        ℒ.mul!(∂𝐒⁻³, ∂state, kronkronaug_state', 1/6, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
+        mul_dense!(∂𝐒⁻³, ∂state, kronkronaug_state', 1/6, 1)
 
         ∂aug_state = 𝐒⁻¹' * ∂state
         ∂kronaug_state = 𝐒⁻²' * ∂state / 2
@@ -16392,29 +16440,29 @@ function third_order_warmup_observation_and_jacobian_pullback!(
     ∂final_shock_cubic = zeros(Float64, n_exo)
     ∂ds_dz = zeros(Float64, n_past, n_z)
 
-    ℒ.mul!(∂𝐒¹⁻ᵛ, ∂y_pred, state_vol', 1, 1)
-    ℒ.mul!(∂state_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹⁻ᵛ, ∂y_pred, state_vol', 1, 1)
+    mul_dense!(∂state_vol, 𝐒¹⁻ᵛ', ∂y_pred, 1, 1)
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate_vol', 1/2, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂y_pred, kronstate_vol', 1/2, 1)
     ∂kronstate_vol = 𝐒²⁻ᵛ' * ∂y_pred / 2
     # compressed_kron²_power_vjp! overwrites its output, so it needs the scratch
     # vector; writing straight into ∂state_vol would drop the 𝐒¹⁻ᵛ term above.
     compressed_kron²_power_vjp!(∂state_vol_pair, ∂kronstate_vol, state_vol)
     ∂state_vol .+= ∂state_vol_pair
 
-    ℒ.mul!(∂𝐒³⁻ᵛ, ∂y_pred, kronstate_vol3', 1/6, 1)
+    mul_dense!(∂𝐒³⁻ᵛ, ∂y_pred, kronstate_vol3', 1/6, 1)
     ∂kronstate_vol3 = 𝐒³⁻ᵛ' * ∂y_pred / 6
     compressed_kron³_power_vjp!(∂state_vol_cubic, ∂kronstate_vol3, state_vol)
     ∂state_vol .+= ∂state_vol_cubic
 
-    ℒ.mul!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
-    ℒ.mul!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
+    mul_dense!(∂𝐒¹ᵉ, ∂y_pred, final_shock', 1, 1)
+    mul_dense!(∂final_shock, 𝐒¹ᵉ', ∂y_pred, 1, 1)
 
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂y_pred, kron_shock_state', 1, 1)
     ∂kron_shock_state = 𝐒²⁻ᵉ' * ∂y_pred
     fill_kron_adjoint!(∂state_vol, ∂final_shock, ∂kron_shock_state, state_vol, final_shock)
 
-    ℒ.mul!(∂𝐒³⁻ᵉ², ∂y_pred, kron_shock_state2', 1/2, 1)
+    mul_dense!(∂𝐒³⁻ᵉ², ∂y_pred, kron_shock_state2', 1/2, 1)
     ∂kron_shock_state2 = 𝐒³⁻ᵉ²' * ∂y_pred / 2
     ∂kron_shock_state_from3e2 = zeros(Float64, length(kron_shock_state))
     ∂state_vol_from3e2 = zeros(Float64, n_state_vol)
@@ -16429,12 +16477,12 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         1;
         index_rows = shock_state_state_rows)
 
-    ℒ.mul!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂y_pred, kron_shock_shock', 1/2, 1)
     ∂kron_shock_shock = 𝐒²ᵉ' * ∂y_pred / 2
     compressed_kron²_power_vjp!(∂final_shock_pair, ∂kron_shock_shock, final_shock)
     ∂final_shock .+= ∂final_shock_pair
 
-    ℒ.mul!(∂𝐒³⁻ᵉ, ∂y_pred, kron_shock2_state', 1/2, 1)
+    mul_dense!(∂𝐒³⁻ᵉ, ∂y_pred, kron_shock2_state', 1/2, 1)
     ∂kron_shock2_state = 𝐒³⁻ᵉ' * ∂y_pred / 2
     ∂kron_shock_shock_from3e = zeros(Float64, length(kron_shock_shock))
     ∂state_vol_from3e = zeros(Float64, n_state_vol)
@@ -16449,7 +16497,7 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         1;
         index_rows = shock_shock_state_rows)
 
-    ℒ.mul!(∂𝐒³ᵉ, ∂y_pred, kron_shock3', 1/6, 1)
+    mul_dense!(∂𝐒³ᵉ, ∂y_pred, kron_shock3', 1/6, 1)
     ∂kron_shock3 = 𝐒³ᵉ' * ∂y_pred / 6
     compressed_kron³_power_vjp!(∂final_shock_cubic, ∂kron_shock3, final_shock)
     ∂final_shock .+= ∂final_shock_cubic
@@ -16457,7 +16505,7 @@ function third_order_warmup_observation_and_jacobian_pullback!(
     ∂jac_y_state = zeros(Float64, n_obs, n_state_vol)
     if n_past > 0
         @views ∂jac_y_state[:, 1:n_past] .+= ∂jac_seed * ds_dz'
-        ℒ.mul!(∂ds_dz, view(𝐒¹⁻ᵛ, :, 1:n_past)', zeros(Float64, n_obs, n_z), 0, 0)
+        mul_dense!(∂ds_dz, view(𝐒¹⁻ᵛ, :, 1:n_past)', zeros(Float64, n_obs, n_z), 0, 0)
         # d/ds of 𝐒³⁻ᵛ·compressed_kron³_power(s)/6 is 𝐒³⁻ᵛ·compressed_kron³(s,s,I)/2,
         # matching third_order_warmup_observation_and_jacobian.
         jac_y_state = 𝐒¹⁻ᵛ + 𝐒²⁻ᵛ * jac_state2_term + 𝐒³⁻ᵛ * (jac_state3_term / 2)
@@ -16468,21 +16516,21 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         jac_y_state += 𝐒³⁻ᵉ * compressed_triple_shock_shock_state_to_state(
             final_shock, state_vol, shock_offset, shock_shock_state_indices;
             index_rows = shock_shock_state_rows) / 2
-        ℒ.mul!(∂ds_dz, view(jac_y_state, :, 1:n_past)', ∂jac_seed, 1, 1)
+        mul_dense!(∂ds_dz, view(jac_y_state, :, 1:n_past)', ∂jac_seed, 1, 1)
     end
 
     ∂jac_x = copy(view(∂jac_seed, :, (n_warm - 1) * n_exo + 1:n_warm * n_exo))
 
     ∂𝐒¹ᵉ .+= ∂jac_x
 
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_x, kron_I_state', 1, 1)
     ∂kron_I_state = 𝐒²⁻ᵉ' * ∂jac_x
     fill_kron_adjoint_∂A!(∂kron_I_state, ∂state_vol, I_exo)
 
     state_pair_to_shock = compressed_triple_state_pair_to_shock(
         kronstate_vol, n_aug, shock_offset, n_exo, shock_state_state_indices;
         index_rows = shock_state_state_rows)
-    ℒ.mul!(∂𝐒³⁻ᵉ², ∂jac_x, state_pair_to_shock', 1, 1)
+    mul_dense!(∂𝐒³⁻ᵉ², ∂jac_x, state_pair_to_shock', 1, 1)
     compressed_triple_state_pair_to_shock_vjp!(
         ∂state_vol,
         𝐒³⁻ᵉ²' * ∂jac_x,
@@ -16494,14 +16542,14 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         index_rows = shock_state_state_rows)
 
     sym_kron_shock = compressed_kron²(final_shock, I_exo)
-    ℒ.mul!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
+    mul_dense!(∂𝐒²ᵉ, ∂jac_x, sym_kron_shock', 1, 1)
     ∂sym_kron_shock = 𝐒²ᵉ' * ∂jac_x
     compressed_kron²_identity_vjp!(∂final_shock, ∂sym_kron_shock, final_shock)
 
     state_shock_to_shock = compressed_triple_state_shock_to_shock(
         state_vol, final_shock, shock_offset, shock_shock_state_indices;
         index_rows = shock_shock_state_rows)
-    ℒ.mul!(∂𝐒³⁻ᵉ, ∂jac_x, state_shock_to_shock', 1, 1)
+    mul_dense!(∂𝐒³⁻ᵉ, ∂jac_x, state_shock_to_shock', 1, 1)
     compressed_triple_state_shock_to_shock_vjp!(
         ∂state_vol,
         ∂final_shock,
@@ -16513,28 +16561,28 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         index_rows = shock_shock_state_rows)
 
     jac_x3_term = compressed_kron³(final_shock, final_shock, I_exo) / 2
-    ℒ.mul!(∂𝐒³ᵉ, ∂jac_x, jac_x3_term', 1, 1)
+    mul_dense!(∂𝐒³ᵉ, ∂jac_x, jac_x3_term', 1, 1)
     compressed_kron³_identity_vjp!(∂final_shock, 𝐒³ᵉ' * ∂jac_x / 2, final_shock)
 
     ∂𝐒¹⁻ᵛ .+= ∂jac_y_state
 
-    ℒ.mul!(∂𝐒²⁻ᵛ, ∂jac_y_state, jac_state2_term', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵛ, ∂jac_y_state, jac_state2_term', 1, 1)
     ∂jac_state2_term = 𝐒²⁻ᵛ' * ∂jac_y_state
     accumulate_sym_kron_jacobian_pullback!(∂state_vol, ∂jac_state2_term, state_vol)
 
     # jac_y_state carries 𝐒³⁻ᵛ · jac_state3_term / 2, so both cotangents get the 1/2.
-    ℒ.mul!(∂𝐒³⁻ᵛ, ∂jac_y_state, jac_state3_term', 1/2, 1)
+    mul_dense!(∂𝐒³⁻ᵛ, ∂jac_y_state, jac_state3_term', 1/2, 1)
     ∂jac_state3_term = (𝐒³⁻ᵛ' * ∂jac_y_state) ./ 2
     accumulate_cubic_kron_jacobian_pullback!(∂state_vol, ∂jac_state3_term, state_vol, I_state_vol)
 
-    ℒ.mul!(∂𝐒²⁻ᵉ, ∂jac_y_state, kron_shock_I', 1, 1)
+    mul_dense!(∂𝐒²⁻ᵉ, ∂jac_y_state, kron_shock_I', 1, 1)
     ∂kron_shock_I = 𝐒²⁻ᵉ' * ∂jac_y_state
     fill_kron_adjoint_∂B!(∂kron_shock_I, ∂final_shock, I_state_vol)
 
     shock_state_state_jac = compressed_triple_shock_state_to_state(
         final_shock, state_vol, shock_offset, shock_state_state_indices;
         index_rows = shock_state_state_rows)
-    ℒ.mul!(∂𝐒³⁻ᵉ², ∂jac_y_state, shock_state_state_jac', 1, 1)
+    mul_dense!(∂𝐒³⁻ᵉ², ∂jac_y_state, shock_state_state_jac', 1, 1)
     compressed_triple_shock_state_to_state_vjp!(
         ∂final_shock,
         ∂state_vol,
@@ -16548,7 +16596,7 @@ function third_order_warmup_observation_and_jacobian_pullback!(
     shock_shock_state_jac = compressed_triple_shock_shock_state_to_state(
         final_shock, state_vol, shock_offset, shock_shock_state_indices;
         index_rows = shock_shock_state_rows)
-    ℒ.mul!(∂𝐒³⁻ᵉ, ∂jac_y_state, (shock_shock_state_jac / 2)', 1, 1)
+    mul_dense!(∂𝐒³⁻ᵉ, ∂jac_y_state, (shock_shock_state_jac / 2)', 1, 1)
     compressed_triple_shock_shock_state_to_state_vjp!(
         ∂final_shock,
         𝐒³⁻ᵉ' * ∂jac_y_state,
@@ -16583,25 +16631,25 @@ function third_order_warmup_observation_and_jacobian_pullback!(
         @views ℒ.axpy!(1, ∂Fs, ∂𝐒⁻¹[:, 1:n_past])
         @views ℒ.axpy!(1, ∂Fu, ∂𝐒⁻¹[:, (n_past + 2):end])
 
-        ℒ.mul!(∂𝐒⁻², ∂Fs, jac_aug2_term[:, 1:n_past]', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂Fu, jac_aug2_term[:, (n_past + 2):end]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂Fs, jac_aug2_term[:, 1:n_past]', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂Fu, jac_aug2_term[:, (n_past + 2):end]', 1, 1)
         ∂jac_aug2_term = zeros(Float64, size(jac_aug2_term))
-        @views ℒ.mul!(∂jac_aug2_term[:, 1:n_past], 𝐒⁻²', ∂Fs, 1, 0)
-        @views ℒ.mul!(∂jac_aug2_term[:, (n_past + 2):n_aug], 𝐒⁻²', ∂Fu, 1, 0)
+        @views mul_dense!(∂jac_aug2_term[:, 1:n_past], 𝐒⁻²', ∂Fs, 1, 0)
+        @views mul_dense!(∂jac_aug2_term[:, (n_past + 2):n_aug], 𝐒⁻²', ∂Fu, 1, 0)
 
-        ℒ.mul!(∂𝐒⁻³, ∂Fs, (jac_aug3_term[:, 1:n_past] / 2)', 1, 1)
-        ℒ.mul!(∂𝐒⁻³, ∂Fu, (jac_aug3_term[:, (n_past + 2):end] / 2)', 1, 1)
+        mul_dense!(∂𝐒⁻³, ∂Fs, (jac_aug3_term[:, 1:n_past] / 2)', 1, 1)
+        mul_dense!(∂𝐒⁻³, ∂Fu, (jac_aug3_term[:, (n_past + 2):end] / 2)', 1, 1)
         ∂jac_aug3_term = zeros(Float64, size(jac_aug3_term))
-        @views ℒ.mul!(∂jac_aug3_term[:, 1:n_past], 𝐒⁻³', ∂Fs, 1/2, 0)
-        @views ℒ.mul!(∂jac_aug3_term[:, (n_past + 2):n_aug], 𝐒⁻³', ∂Fu, 1/2, 0)
+        @views mul_dense!(∂jac_aug3_term[:, 1:n_past], 𝐒⁻³', ∂Fs, 1/2, 0)
+        @views mul_dense!(∂jac_aug3_term[:, (n_past + 2):n_aug], 𝐒⁻³', ∂Fu, 1/2, 0)
 
         ∂aug_state = 𝐒⁻¹' * ∂state
         ∂kronaug_state = 𝐒⁻²' * ∂state / 2
         ∂kronkronaug_state = 𝐒⁻³' * ∂state / 6
 
-        ℒ.mul!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
-        ℒ.mul!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
-        ℒ.mul!(∂𝐒⁻³, ∂state, kronkronaug_state', 1/6, 1)
+        mul_dense!(∂𝐒⁻¹, ∂state, aug_state', 1, 1)
+        mul_dense!(∂𝐒⁻², ∂state, kronaug_state', 1/2, 1)
+        mul_dense!(∂𝐒⁻³, ∂state, kronkronaug_state', 1/6, 1)
 
         accumulate_sym_kron_jacobian_pullback!(∂aug_state, ∂jac_aug2_term, aug_state)
         compressed_kron³_identity_vjp!(∂aug_state, ∂jac_aug3_term, aug_state)
@@ -16887,7 +16935,7 @@ function third_order_joint_warmup_solver_pullback!(
             ∂step = copy(∂z)
             ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
-            ℒ.mul!(∂jac, u, ∂step', 1, 1)
+            mul_dense!(∂jac, u, ∂step', 1, 1)
 
             v = JJt' \ ∂u
             ∂r = v
@@ -17203,9 +17251,9 @@ function rrule(::typeof(calculate_loglikelihood),
 
             ℒ.kron!(warmup_kronaug, warmup_aug, warmup_aug)
             ℒ.kron!(warmup_kronkron, warmup_kronaug, warmup_aug)
-            ℒ.mul!(stt, 𝐒⁻¹, warmup_aug)
-            ℒ.mul!(stt, 𝐒⁻², warmup_kronaug, 1/2, 1)
-            ℒ.mul!(stt, 𝐒⁻³, warmup_kronkron, 1/6, 1)
+            mul_dense!(stt, 𝐒⁻¹, warmup_aug)
+            mul_dense!(stt, 𝐒⁻², warmup_kronaug, 1/2, 1)
+            mul_dense!(stt, 𝐒⁻³, warmup_kronkron, 1/6, 1)
         end
 
         shocks² += hidden_warmup_shock_norm(x_warmup, T.nExo, warmup_iterations)
@@ -17224,11 +17272,11 @@ function rrule(::typeof(calculate_loglikelihood),
         
         shock_independent = copy(data_in_deviations[:,i])
     
-        ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+        mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
         
-        ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
+        mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
 
-        ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
+        mul_dense!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
     
         𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol) + 𝐒³⁻ᵉ² * ℒ.kron(ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol), state¹⁻_vol) / 2
     
@@ -17460,7 +17508,7 @@ function rrule(::typeof(calculate_loglikelihood),
             # jacc = 𝐒ⁱ + 2 * 𝐒ⁱ²ᵉ * ℒ.kron(ℒ.I(T.nExo), x) + 3 * 𝐒ⁱ³ᵉ * ℒ.kron(ℒ.I(T.nExo), ℒ.kron(x, x))
             # ∂𝐒ⁱ = -∂jacc / 2 # fine
 
-            ℒ.mul!(kron_Ix, 𝐒ⁱ²ᵉ[i]', ∂jacc)
+            mul_dense!(kron_Ix, 𝐒ⁱ²ᵉ[i]', ∂jacc)
             ∂kronIx = kron_Ix
 
             if i < size(data_in_deviations,2)
@@ -17470,9 +17518,9 @@ function rrule(::typeof(calculate_loglikelihood),
             end
 
             ℒ.kron!(kron_Ix, ℒ.I(T.nExo), x[i])
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, ∂jacc, kron_Ix', -1, 0)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, ∂jacc, kron_Ix', -1, 0)
 
-            ℒ.mul!(kron_Ixx, 𝐒ⁱ³ᵉ', ∂jacc, 3/2, 0)
+            mul_dense!(kron_Ixx, 𝐒ⁱ³ᵉ', ∂jacc, 3/2, 0)
             ∂kronIxx = kron_Ixx
             
             fill!(∂kronxx, 0)
@@ -17486,7 +17534,7 @@ function rrule(::typeof(calculate_loglikelihood),
             fill_kron_adjoint!(∂x, ∂x, ∂kronxx, x[i], x[i])
 
             compressed_kron³!(kron_Ixx, x[i], x[i], J)
-            ℒ.mul!(∂𝐒ⁱ³ᵉ, ∂jacc, kron_Ixx', -3/2, 1)
+            mul_dense!(∂𝐒ⁱ³ᵉ, ∂jacc, kron_Ixx', -3/2, 1)
 
             # find_shocks
             # ∂xλ = vcat(∂x, zero(λ[i]))
@@ -17524,8 +17572,8 @@ function rrule(::typeof(calculate_loglikelihood),
                     pair_top[pair_column] = p == q ? S1[p] * xᵢ[q] : S1[p] * xᵢ[q] + S1[q] * xᵢ[p]
                 end
             end
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, λ[i], pair_top', 2, 1)
-            ℒ.mul!(∂𝐒ⁱ²ᵉ_tmp, S2, kronxx[i]', -1, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, λ[i], pair_top', 2, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, S2, kronxx[i]', -1, 1)
             ∂𝐒ⁱ²ᵉ = ∂𝐒ⁱ²ᵉ_tmp
 
             triple_Sx = compressed_kron³(x[i], x[i], S1)
@@ -17567,17 +17615,17 @@ function rrule(::typeof(calculate_loglikelihood),
             @inbounds @simd for k in eachindex(∂shock_independent); ∂data_in_deviations[k, i] = ∂shock_independent[k]; end
 
 
-            # ℒ.mul!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
+            # mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
             ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
 
             ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
 
-            # ℒ.mul!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
+            # mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
             ∂𝐒²⁻ᵛ -= ∂shock_independent * ℒ.kron(state¹⁻_vol, state¹⁻_vol)' / 2
 
             ∂kronstate¹⁻_vol -= 𝐒²⁻ᵛ' * ∂shock_independent / 2
 
-            # ℒ.mul!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
+            # mul_dense!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
             ∂𝐒³⁻ᵛ -= ∂shock_independent * ℒ.kron(ℒ.kron(state¹⁻_vol, state¹⁻_vol), state¹⁻_vol)' / 6
 
             ∂kronstate¹⁻_volstate¹⁻_vol = -𝐒³⁻ᵛ' * ∂shock_independent / 6
@@ -17733,7 +17781,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
     kalman_ws = ensure_kalman_workspaces!(workspaces, size(C, 1), size(C, 2))
     𝐁 = kalman_ws.𝐁
-    ℒ.mul!(𝐁, B, B')
+    mul_dense!(𝐁, B, B')
 
     lyap_pullback = nothing
     lyap_solved = true
@@ -17766,7 +17814,7 @@ function rrule(::typeof(calculate_loglikelihood),
     # apply_initial_state_override when the user supplied `initial_state`;
     # default (state[1] = zeros(nVars)) reproduces the historical ū = 0 behavior.
     ū = collect(Float64, state[1][observables_and_states])
-    ℒ.mul!(z, C, ū)
+    mul_dense!(z, C, ū)
     P̄ = deepcopy(P)
 
     temp_N_N = similar(P)
@@ -17821,11 +17869,11 @@ function rrule(::typeof(calculate_loglikelihood),
             copyto!(P_seq[t], P̄)            # used by pullback at step t+1
             copyto!(u[t], ū)                 # u[t] = u_predict (no update)
 
-            ℒ.mul!(ū, A, u[t])
-            ℒ.mul!(z, C, ū)
+            mul_dense!(ū, A, u[t])
+            mul_dense!(z, C, ū)
 
-            ℒ.mul!(temp_N_N, P_seq[t], A')
-            ℒ.mul!(P̄, A, temp_N_N)
+            mul_dense!(temp_N_N, P_seq[t], A')
+            mul_dense!(P̄, A, temp_N_N)
             P̄ .+= 𝐁
             continue
         end
@@ -17834,8 +17882,8 @@ function rrule(::typeof(calculate_loglikelihood),
             # Original dense fast path.
             @views v[t] .= data_in_deviations[:, t-1] .- z
 
-            ℒ.mul!(CP[t], C, P̄)
-            ℒ.mul!(F, CP[t], C')
+            mul_dense!(CP[t], C, P̄)
+            mul_dense!(F, CP[t], C')
 
             kalman_ws.fast_lu_ws_f, kalman_ws.fast_lu_dims_f, solved_F, luF = factorize_lu!(Val(:FastLapack), F,
                                                                                                 kalman_ws.fast_lu_ws_f,
@@ -17873,22 +17921,22 @@ function rrule(::typeof(calculate_loglikelihood),
                 n_obs_total += m
             end
 
-            ℒ.mul!(PCtmp, P̄, C')
+            mul_dense!(PCtmp, P̄, C')
             copyto!(K[t], PCtmp)
             solve_lu_right!(F, K[t], kalman_ws.fast_lu_ws_f, luF, kalman_ws.fast_lu_rhs_t_k)
 
-            ℒ.mul!(P_seq[t], K[t], CP[t], -1, 0)
+            mul_dense!(P_seq[t], K[t], CP[t], -1, 0)
             P_seq[t] .+= P̄
 
-            ℒ.mul!(temp_N_N, P_seq[t], A')
-            ℒ.mul!(P̄, A, temp_N_N)
+            mul_dense!(temp_N_N, P_seq[t], A')
+            mul_dense!(P̄, A, temp_N_N)
             P̄ .+= 𝐁
 
-            ℒ.mul!(u[t], K[t], v[t])
+            mul_dense!(u[t], K[t], v[t])
             u[t] .+= ū
 
-            ℒ.mul!(ū, A, u[t])
-            ℒ.mul!(z, C, ū)
+            mul_dense!(ū, A, u[t])
+            mul_dense!(z, C, ū)
         else
             # Partial-missing step: compute reduced m × m quantities on
             # sub-views, then scatter back into full-size storage.
@@ -17896,8 +17944,8 @@ function rrule(::typeof(calculate_loglikelihood),
             Fv  = view(F, 1:m, 1:m)                  # m × m
             CPv = view(CP[t], idx, :)                # m × n_state (target)
 
-            ℒ.mul!(CPv, Cv, P̄)
-            ℒ.mul!(Fv, CPv, Cv')
+            mul_dense!(CPv, Cv, P̄)
+            mul_dense!(Fv, CPv, Cv')
 
             kalman_ws.fast_lu_ws_f, kalman_ws.fast_lu_dims_f, solved_F, luF = factorize_lu!(Val(:Julia), Fv,
                                                                                                 kalman_ws.fast_lu_ws_f,
@@ -17953,7 +18001,7 @@ function rrule(::typeof(calculate_loglikelihood),
 
             # K_m = P̄ * C[idx,:]' / Fv  →  scatter into K[t][:, idx]
             Kv_scratch = view(PCtmp, :, 1:m)
-            ℒ.mul!(Kv_scratch, P̄, Cv')
+            mul_dense!(Kv_scratch, P̄, Cv')
             rhs_t_kv = view(kalman_ws.fast_lu_rhs_t_k, 1:m, :)
             solve_lu_right!(Fv, Kv_scratch, kalman_ws.fast_lu_ws_f, luF, rhs_t_kv; use_fastlapack_lu = false)
             @inbounds for j in 1:m, i in 1:size(K[t], 1)
@@ -17961,18 +18009,18 @@ function rrule(::typeof(calculate_loglikelihood),
             end
 
             # P_seq[t] = P̄ - K[t] * CP[t]   (zero outside idx in K and CP).
-            ℒ.mul!(P_seq[t], K[t], CP[t], -1, 0)
+            mul_dense!(P_seq[t], K[t], CP[t], -1, 0)
             P_seq[t] .+= P̄
 
-            ℒ.mul!(temp_N_N, P_seq[t], A')
-            ℒ.mul!(P̄, A, temp_N_N)
+            mul_dense!(temp_N_N, P_seq[t], A')
+            mul_dense!(P̄, A, temp_N_N)
             P̄ .+= 𝐁
 
-            ℒ.mul!(u[t], K[t], v[t])
+            mul_dense!(u[t], K[t], v[t])
             u[t] .+= ū
 
-            ℒ.mul!(ū, A, u[t])
-            ℒ.mul!(z, C, ū)
+            mul_dense!(ū, A, u[t])
+            mul_dense!(z, C, ū)
         end
     end
 
@@ -18004,70 +18052,70 @@ function rrule(::typeof(calculate_loglikelihood),
 
         for t in Tt:-1:2
             if t > presample_periods + 1
-                ℒ.mul!(∂F, v[t], v[t]')
-                ℒ.mul!(invF[1], invF[t]', ∂F)
-                ℒ.mul!(∂F, invF[1], invF[t]')
+                mul_dense!(∂F, v[t], v[t]')
+                mul_dense!(invF[1], invF[t]', ∂F)
+                mul_dense!(∂F, invF[1], invF[t]')
                 ℒ.axpby!(1, invF[t]', -1, ∂F)
 
                 invF[1] .= invF[t]' .+ invF[t]  # in place (t ≥ 2, no aliasing)
-                ℒ.mul!(∂v, invF[1], v[t])
+                mul_dense!(∂v, invF[1], v[t])
             else
                 ℒ.rmul!(∂F, 0)
                 ℒ.rmul!(∂v, 0)
             end
 
             ℒ.axpy!(1, ∂Faccum, ∂F)
-            ℒ.mul!(PCtmp, C', ∂F)
-            ℒ.mul!(∂P, PCtmp, C, 1, 1)
+            mul_dense!(PCtmp, C', ∂F)
+            mul_dense!(∂P, PCtmp, C, 1, 1)
 
-            ℒ.mul!(CP[1], invF[t]', C)
-            ℒ.mul!(PCtmp, ∂ū, v[t]')
-            ℒ.mul!(P_seq[1], PCtmp, CP[1])
-            ℒ.mul!(∂P, A', P_seq[1], 1, 1)
+            mul_dense!(CP[1], invF[t]', C)
+            mul_dense!(PCtmp, ∂ū, v[t]')
+            mul_dense!(P_seq[1], PCtmp, CP[1])
+            mul_dense!(∂P, A', P_seq[1], 1, 1)
 
-            ℒ.mul!(u[1], A', ∂ū)
-            ℒ.mul!(v[1], K[t]', u[1])
+            mul_dense!(u[1], A', ∂ū)
+            mul_dense!(v[1], K[t]', u[1])
             ℒ.axpy!(1, ∂v, v[1])
             ∂data_in_deviations[:,t-1] .= v[1]
 
-            ℒ.mul!(u[1], A', ∂ū)
-            ℒ.mul!(v[1], K[t]', u[1])
-            ℒ.mul!(∂ū, C', v[1])
-            ℒ.mul!(u[1], C', v[1], -1, 1)
+            mul_dense!(u[1], A', ∂ū)
+            mul_dense!(v[1], K[t]', u[1])
+            mul_dense!(∂ū, C', v[1])
+            mul_dense!(u[1], C', v[1], -1, 1)
             copy!(∂ū, u[1])
 
-            ℒ.mul!(u[1], C', ∂v)
+            mul_dense!(u[1], C', ∂v)
             ℒ.axpy!(-1, u[1], ∂ū)
 
             if t > 2
-                ℒ.mul!(∂A_kf, ∂ū, u[t-1]', 1, 1)
+                mul_dense!(∂A_kf, ∂ū, u[t-1]', 1, 1)
 
-                ℒ.mul!(P_seq[1], A, P_seq[t-1]')
-                ℒ.mul!(Ptmp, ∂P, P_seq[1])
-                ℒ.mul!(P_seq[1], A, P_seq[t-1])
-                ℒ.mul!(Ptmp, ∂P', P_seq[1], 1, 1)
+                mul_dense!(P_seq[1], A, P_seq[t-1]')
+                mul_dense!(Ptmp, ∂P, P_seq[1])
+                mul_dense!(P_seq[1], A, P_seq[t-1])
+                mul_dense!(Ptmp, ∂P', P_seq[1], 1, 1)
                 ℒ.axpy!(1, Ptmp, ∂A_kf)
 
                 ℒ.axpy!(1, ∂P, ∂𝐁_kf)
 
-                ℒ.mul!(P_seq[1], ∂P, A)
-                ℒ.mul!(∂P, A', P_seq[1])
+                mul_dense!(P_seq[1], ∂P, A)
+                mul_dense!(∂P, A', P_seq[1])
 
-                ℒ.mul!(PCtmp, ∂P, K[t-1])
-                ℒ.mul!(CP[1], K[t-1]', ∂P)
-                ℒ.mul!(∂P, PCtmp, C, -1, 1)
-                ℒ.mul!(∂P, C', CP[1], -1, 1)
+                mul_dense!(PCtmp, ∂P, K[t-1])
+                mul_dense!(CP[1], K[t-1]', ∂P)
+                mul_dense!(∂P, PCtmp, C, -1, 1)
+                mul_dense!(∂P, C', CP[1], -1, 1)
 
-                ℒ.mul!(u[1], A', ∂ū)
-                ℒ.mul!(v[1], CP[t-1], u[1])
-                ℒ.mul!(vtmp, invF[t-1]', v[1], -1, 0)
-                ℒ.mul!(invF[1], vtmp, v[t-1]')
-                ℒ.mul!(∂Faccum, invF[1], invF[t-1]')
+                mul_dense!(u[1], A', ∂ū)
+                mul_dense!(v[1], CP[t-1], u[1])
+                mul_dense!(vtmp, invF[t-1]', v[1], -1, 0)
+                mul_dense!(invF[1], vtmp, v[t-1]')
+                mul_dense!(∂Faccum, invF[1], invF[t-1]')
 
-                ℒ.mul!(CP[1], invF[t-1]', CP[t-1])
-                ℒ.mul!(PCtmp, CP[t-1]', invF[t-1]')
-                ℒ.mul!(K[1], ∂P, PCtmp)
-                ℒ.mul!(∂Faccum, CP[1], K[1], -1, 1)
+                mul_dense!(CP[1], invF[t-1]', CP[t-1])
+                mul_dense!(PCtmp, CP[t-1]', invF[t-1]')
+                mul_dense!(K[1], ∂P, PCtmp)
+                mul_dense!(∂Faccum, CP[1], K[1], -1, 1)
             end
         end
 
@@ -19234,7 +19282,7 @@ function quad_adjoint(𝐒₂, aug::AbstractVector, d_new_state::AbstractVector)
     T = promote_type(eltype(𝐒₂), eltype(aug), eltype(d_new_state))
     half = one(T) / 2
     g = Vector{T}(undef, size(𝐒₂, 2))
-    ℒ.mul!(g, 𝐒₂', d_new_state)
+    mul_dense!(g, 𝐒₂', d_new_state)
     ℒ.rmul!(g, half)
 
     d_aug = Vector{T}(undef, n_aug)
@@ -19243,7 +19291,7 @@ function quad_adjoint(𝐒₂, aug::AbstractVector, d_new_state::AbstractVector)
 
     kaa = compressed_kron²_power(aug)
     d_𝐒₂ = Matrix{T}(undef, size(𝐒₂))
-    ℒ.mul!(d_𝐒₂, d_new_state, kaa', half, zero(T))
+    mul_dense!(d_𝐒₂, d_new_state, kaa', half, zero(T))
     return d_aug, d_𝐒₂
 end
 
@@ -19392,9 +19440,9 @@ function filter_free_pullback_2nd(
         # The reduced policy matrices are already dense here, so `mul!` and
         # `axpy!` accumulate the linear and quadratic cotangents in place instead
         # of materializing outer products and `d_aug + d_aug_quad` temporaries.
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         # Quadratic part: 𝐒₂ * kron(aug, aug) / 2
         d_aug_quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug, d_new_state)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
@@ -19439,15 +19487,15 @@ function filter_free_pullback_pruned2nd(
             d_new_2[obs_indices[obs_idx_t[k]]] -= d_residual[k]
         end
         # Component 2: 𝐒₁·aug₂ + 𝐒₂·kron(aug₁,aug₁)/2
-        ℒ.mul!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₂ = similar(aug₂)
-        ℒ.mul!(d_aug₂, 𝐒₁', d_new_2)
+        mul_dense!(d_aug₂, 𝐒₁', d_new_2)
         d_aug₁_from_quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug₁, d_new_2)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
         # Component 1: 𝐒₁·aug₁
-        ℒ.mul!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₁ = similar(aug₁)
-        ℒ.mul!(d_aug₁, 𝐒₁', d_new_1)
+        mul_dense!(d_aug₁, 𝐒₁', d_new_1)
         ℒ.axpy!(one(eltype(d_aug₁)), d_aug₁_from_quad, d_aug₁)
         d_past₁, d_shock = split_aug_adjoint(d_aug₁, npast, nExo)
         d_past₂, _       = split_aug_adjoint(d_aug₂, npast, nExo)  # shock part has zero primal dep
@@ -19485,9 +19533,9 @@ function filter_free_pullback_1st(
             d_new_state[obs_indices[obs_idx_t[k]]] -= d_residual[k]
         end
         # new_state = 𝐒₁ * aug, aug = [past_state; ϵ]
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         d_past  = d_aug[1:npast]
         d_shock = d_aug[npast+1:npast+nExo]
         copyto!(view(d_shocks, :, t), d_shock)
@@ -19526,23 +19574,23 @@ function filter_free_pullback_3rd(
             d_new_state[obs_indices[obs_idx_t[k]]] -= d_residual[k]
         end
         # Linear: 𝐒₁ * aug
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         # Quadratic: 𝐒₂ * kaug / 2
         half = one(eltype(d_aug)) / 2
         sixth = one(eltype(d_aug)) / 6
         # The α/β form on `mul!` lets each quadratic/cubic term accumulate into
         # the preallocated cotangents without switching back to temporary arrays.
-        ℒ.mul!(d_𝐒₂, d_new_state, kaug', half, one(eltype(d_𝐒₂)))
+        mul_dense!(d_𝐒₂, d_new_state, kaug', half, one(eltype(d_𝐒₂)))
         d_kaug = Vector{eltype(d_aug)}(undef, length(kaug))
-        ℒ.mul!(d_kaug, 𝐒₂', d_new_state)
+        mul_dense!(d_kaug, 𝐒₂', d_new_state)
         ℒ.rmul!(d_kaug, half)
         # Cubic: 𝐒₃ * kron(kaug, aug) / 6
         kaug3 = compressed_kron³_power(aug)
-        ℒ.mul!(d_𝐒₃, d_new_state, kaug3', sixth, one(eltype(d_𝐒₃)))
+        mul_dense!(d_𝐒₃, d_new_state, kaug3', sixth, one(eltype(d_𝐒₃)))
         d_kaug3 = Vector{eltype(d_aug)}(undef, length(kaug3))
-        ℒ.mul!(d_kaug3, 𝐒₃', d_new_state)
+        mul_dense!(d_kaug3, 𝐒₃', d_new_state)
         ℒ.rmul!(d_kaug3, sixth)
         d_aug_cubic = similar(d_aug)
         compressed_kron³_power_vjp!(d_aug_cubic, d_kaug3, aug)
@@ -19595,25 +19643,25 @@ function filter_free_pullback_pruned3rd(
             d_new_3[obs_indices[obs_idx_t[k]]] -= d_residual[k]
         end
         # Component 1: y_new = 𝐒₁ * aug₁
-        ℒ.mul!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₁ = similar(aug₁)
-        ℒ.mul!(d_aug₁, 𝐒₁', d_new_1)
+        mul_dense!(d_aug₁, 𝐒₁', d_new_1)
         # Component 2: δ_new = 𝐒₁ * aug₂ + 𝐒₂ * kron(aug₁, aug₁) / 2
-        ℒ.mul!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₂ = similar(aug₂)
-        ℒ.mul!(d_aug₂, 𝐒₁', d_new_2)
+        mul_dense!(d_aug₂, 𝐒₁', d_new_2)
         d_aug₁_from_2quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug₁, d_new_2)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
         ℒ.axpy!(one(eltype(d_aug₁)), d_aug₁_from_2quad, d_aug₁)
         # Component 3: ξ_new = 𝐒₁ * aug₃ + 𝐒₂ * kron(aug₁̂, aug₂) + 𝐒₃ * kron(kaug₁, aug₁) / 6
-        ℒ.mul!(d_𝐒₁, d_new_3, aug₃', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_3, aug₃', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₃ = similar(aug₃)
-        ℒ.mul!(d_aug₃, 𝐒₁', d_new_3)
+        mul_dense!(d_aug₃, 𝐒₁', d_new_3)
         # 𝐒₂ * kron(aug₁̂, aug₂)  (no /2 factor here)
         k12 = compressed_kron²(aug₁̂, aug₂)
-        ℒ.mul!(d_𝐒₂, d_new_3, k12', one(eltype(d_𝐒₂)), one(eltype(d_𝐒₂)))
+        mul_dense!(d_𝐒₂, d_new_3, k12', one(eltype(d_𝐒₂)), one(eltype(d_𝐒₂)))
         d_k12 = Vector{eltype(d_aug₁)}(undef, length(k12))
-        ℒ.mul!(d_k12, 𝐒₂', d_new_3)
+        mul_dense!(d_k12, 𝐒₂', d_new_3)
         d_aug₁̂ = similar(aug₁̂)
         d_aug₂_from_cross = similar(d_aug₂)
         compressed_kron²_vjp!(d_aug₁̂, d_aug₂_from_cross, d_k12, aug₁̂, aug₂)
@@ -19621,9 +19669,9 @@ function filter_free_pullback_pruned3rd(
         # 𝐒₃ * kron(kaug₁, aug₁) / 6
         sixth = one(eltype(d_aug₁)) / 6
         kaug3 = compressed_kron³_power(aug₁)
-        ℒ.mul!(d_𝐒₃, d_new_3, kaug3', sixth, one(eltype(d_𝐒₃)))
+        mul_dense!(d_𝐒₃, d_new_3, kaug3', sixth, one(eltype(d_𝐒₃)))
         d_kaug3 = Vector{eltype(d_aug₁)}(undef, length(kaug3))
-        ℒ.mul!(d_kaug3, 𝐒₃', d_new_3)
+        mul_dense!(d_kaug3, 𝐒₃', d_new_3)
         ℒ.rmul!(d_kaug3, sixth)
         # kron(kaug₁, aug₁): A=kaug₁ (n²), B=aug₁ (n); reshape (n, n²)
         d_aug₁_cubic = similar(d_aug₁)
@@ -19666,9 +19714,9 @@ function filter_free_warmup_pullback_1st(
     @inbounds for t in length(intermediates):-1:1
         aug = intermediates[t].aug
         d_new_state = copy(d_cur_state_next)
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         d_past = d_aug[1:npast]
         d_shock = d_aug[npast+1:npast+nExo]
         copyto!(view(d_shocks, :, t), d_shock)
@@ -19694,9 +19742,9 @@ function filter_free_warmup_pullback_2nd(
     @inbounds for t in length(intermediates):-1:1
         aug = intermediates[t].aug
         d_new_state = copy(d_cur_state_next)
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         d_aug_quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug, d_new_state)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
         ℒ.axpy!(one(eltype(d_aug)), d_aug_quad, d_aug)
@@ -19726,14 +19774,14 @@ function filter_free_warmup_pullback_pruned2nd(
         aug₂ = intermediates[t].aug₂
         d_new_1 = copy(d_cur_state_next[1])
         d_new_2 = copy(d_cur_state_next[2])
-        ℒ.mul!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₂ = similar(aug₂)
-        ℒ.mul!(d_aug₂, 𝐒₁', d_new_2)
+        mul_dense!(d_aug₂, 𝐒₁', d_new_2)
         d_aug₁_from_quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug₁, d_new_2)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
-        ℒ.mul!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₁ = similar(aug₁)
-        ℒ.mul!(d_aug₁, 𝐒₁', d_new_1)
+        mul_dense!(d_aug₁, 𝐒₁', d_new_1)
         ℒ.axpy!(one(eltype(d_aug₁)), d_aug₁_from_quad, d_aug₁)
         d_past₁, d_shock = split_aug_adjoint(d_aug₁, npast, nExo)
         d_past₂, _ = split_aug_adjoint(d_aug₂, npast, nExo)
@@ -19764,19 +19812,19 @@ function filter_free_warmup_pullback_3rd(
         aug = intermediates[t].aug
         kaug = intermediates[t].kaug
         d_new_state = copy(d_cur_state_next)
-        ℒ.mul!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_state, aug', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug = similar(aug)
-        ℒ.mul!(d_aug, 𝐒₁', d_new_state)
+        mul_dense!(d_aug, 𝐒₁', d_new_state)
         half = one(eltype(d_aug)) / 2
         sixth = one(eltype(d_aug)) / 6
-        ℒ.mul!(d_𝐒₂, d_new_state, kaug', half, one(eltype(d_𝐒₂)))
+        mul_dense!(d_𝐒₂, d_new_state, kaug', half, one(eltype(d_𝐒₂)))
         d_kaug = Vector{eltype(d_aug)}(undef, length(kaug))
-        ℒ.mul!(d_kaug, 𝐒₂', d_new_state)
+        mul_dense!(d_kaug, 𝐒₂', d_new_state)
         ℒ.rmul!(d_kaug, half)
         kaug3 = compressed_kron³_power(aug)
-        ℒ.mul!(d_𝐒₃, d_new_state, kaug3', sixth, one(eltype(d_𝐒₃)))
+        mul_dense!(d_𝐒₃, d_new_state, kaug3', sixth, one(eltype(d_𝐒₃)))
         d_kaug3 = Vector{eltype(d_aug)}(undef, length(kaug3))
-        ℒ.mul!(d_kaug3, 𝐒₃', d_new_state)
+        mul_dense!(d_kaug3, 𝐒₃', d_new_state)
         ℒ.rmul!(d_kaug3, sixth)
         d_aug_cubic = similar(d_aug)
         compressed_kron³_power_vjp!(d_aug_cubic, d_kaug3, aug)
@@ -19814,31 +19862,31 @@ function filter_free_warmup_pullback_pruned3rd(
         d_new_1 = copy(d_cur_state_next[1])
         d_new_2 = copy(d_cur_state_next[2])
         d_new_3 = copy(d_cur_state_next[3])
-        ℒ.mul!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_1, aug₁', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₁ = similar(aug₁)
-        ℒ.mul!(d_aug₁, 𝐒₁', d_new_1)
-        ℒ.mul!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_aug₁, 𝐒₁', d_new_1)
+        mul_dense!(d_𝐒₁, d_new_2, aug₂', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₂ = similar(aug₂)
-        ℒ.mul!(d_aug₂, 𝐒₁', d_new_2)
+        mul_dense!(d_aug₂, 𝐒₁', d_new_2)
         d_aug₁_from_2quad, d_𝐒₂_t = quad_adjoint(𝐒₂, aug₁, d_new_2)
         ℒ.axpy!(one(eltype(d_𝐒₂)), d_𝐒₂_t, d_𝐒₂)
         ℒ.axpy!(one(eltype(d_aug₁)), d_aug₁_from_2quad, d_aug₁)
-        ℒ.mul!(d_𝐒₁, d_new_3, aug₃', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
+        mul_dense!(d_𝐒₁, d_new_3, aug₃', one(eltype(d_𝐒₁)), one(eltype(d_𝐒₁)))
         d_aug₃ = similar(aug₃)
-        ℒ.mul!(d_aug₃, 𝐒₁', d_new_3)
+        mul_dense!(d_aug₃, 𝐒₁', d_new_3)
         k12 = compressed_kron²(aug₁̂, aug₂)
-        ℒ.mul!(d_𝐒₂, d_new_3, k12', one(eltype(d_𝐒₂)), one(eltype(d_𝐒₂)))
+        mul_dense!(d_𝐒₂, d_new_3, k12', one(eltype(d_𝐒₂)), one(eltype(d_𝐒₂)))
         d_k12 = Vector{eltype(d_aug₁)}(undef, length(k12))
-        ℒ.mul!(d_k12, 𝐒₂', d_new_3)
+        mul_dense!(d_k12, 𝐒₂', d_new_3)
         d_aug₁̂ = similar(aug₁̂)
         d_aug₂_from_cross = similar(d_aug₂)
         compressed_kron²_vjp!(d_aug₁̂, d_aug₂_from_cross, d_k12, aug₁̂, aug₂)
         ℒ.axpy!(one(eltype(d_aug₂)), d_aug₂_from_cross, d_aug₂)
         sixth = one(eltype(d_aug₁)) / 6
         kaug3 = compressed_kron³_power(aug₁)
-        ℒ.mul!(d_𝐒₃, d_new_3, kaug3', sixth, one(eltype(d_𝐒₃)))
+        mul_dense!(d_𝐒₃, d_new_3, kaug3', sixth, one(eltype(d_𝐒₃)))
         d_kaug3 = Vector{eltype(d_aug₁)}(undef, length(kaug3))
-        ℒ.mul!(d_kaug3, 𝐒₃', d_new_3)
+        mul_dense!(d_kaug3, 𝐒₃', d_new_3)
         ℒ.rmul!(d_kaug3, sixth)
         d_aug₁_cubic = similar(d_aug₁)
         compressed_kron³_power_vjp!(d_aug₁_cubic, d_kaug3, aug₁)

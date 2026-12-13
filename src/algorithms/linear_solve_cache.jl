@@ -165,7 +165,7 @@ Base.size(op::matrix_free_operator) = (op.n, op.n)
 Base.size(op::matrix_free_operator, d::Integer) = d <= 2 ? op.n : 1
 Base.eltype(::Type{<:matrix_free_operator{T}}) where T = T
 
-function ℒ.mul!(y::AbstractVector, op::matrix_free_operator, x::AbstractVector)
+function mul_dense!(y::AbstractVector, op::matrix_free_operator, x::AbstractVector)
     op.prod!(y, x) # y = op * x
     return y
 end
