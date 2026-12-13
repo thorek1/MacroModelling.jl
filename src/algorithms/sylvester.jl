@@ -12,6 +12,11 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
 # :iterative    - slow
 # :speedmapping - slow
 
+# Matrix types returned by the Sylvester dispatcher. The asserts on its returns keep
+# the inferred return type concrete: the solvers are reached through `Val(...)`
+# dispatch (and `fallback_algorithm`), which infers as `Any`.
+const SylvesterSolution = Union{Matrix{Float64}, SparseMatrixCSC{Float64, Int}, ThreadedSparseArrays.ThreadedSparseMatrixCSC{Float64, Int, SparseMatrixCSC{Float64, Int}}}
+
 # solves: A * X * B + C = X for X
 @unstable function solve_sylvester_equation(A::M,
                                     B::N,
@@ -99,7 +104,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         if reached_tol < initial_guess_acceptance_tol
             if verbose println("Sylvester equation - $guess_name achieves relative tol of $reached_tol (initial guess tol: $initial_guess_acceptance_tol)") end
 
-            return choose_matrix_format(guess), true
+            return choose_matrix_format(guess)::SylvesterSolution, true
         end
     end
     
@@ -287,7 +292,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
 
     # end # timeit_debug
 
-    X = choose_matrix_format(x)# |> sparse
+    X = choose_matrix_format(x)::SylvesterSolution# |> sparse
 
     # if (reached_tol > tol) println("Sylvester failed: $reached_tol") end
 

@@ -125,8 +125,9 @@ function same_sparsity_pattern(F::SparseArrays.UMFPACK.UmfpackLU, A::SparseMatri
 end
 
 function solve_linear_cache!(cache::sparse_lu_cache)::Bool
+    local factors::SparseArrays.UMFPACK.UmfpackLU{Float64, Int}
+    F = cache.factors
     if cache.isfresh
-        F = cache.factors
         # same pattern: numeric refactorization on the stored symbolic analysis
         factors = F !== nothing && same_sparsity_pattern(F, cache.A) ?
             ℒ.lu!(F, cache.A, check = false) :
@@ -134,9 +135,12 @@ function solve_linear_cache!(cache::sparse_lu_cache)::Bool
         ℒ.issuccess(factors) || return false
         cache.factors = factors
         cache.isfresh = false
+    else
+        F === nothing && return false
+        factors = F
     end
     # u = A⁻¹ b
-    ℒ.ldiv!(cache.u, cache.factors, cache.b)
+    ℒ.ldiv!(cache.u, factors, cache.b)
     return true
 end
 
@@ -165,7 +169,7 @@ Base.size(op::matrix_free_operator) = (op.n, op.n)
 Base.size(op::matrix_free_operator, d::Integer) = d <= 2 ? op.n : 1
 Base.eltype(::Type{<:matrix_free_operator{T}}) where T = T
 
-function mul_dense!(y::AbstractVector, op::matrix_free_operator, x::AbstractVector)
+function ℒ.mul!(y::AbstractVector, op::matrix_free_operator, x::AbstractVector)
     op.prod!(y, x) # y = op * x
     return y
 end

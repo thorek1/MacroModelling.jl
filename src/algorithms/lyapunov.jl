@@ -60,6 +60,9 @@ function is_approx_symmetric(C::AbstractMatrix;
     return max_abs == 0 ? true : max_asym ≤ rtol * max_abs
 end
 
+# Matrix types returned by the Lyapunov solvers.
+const LyapunovSolution{T} = Union{Matrix{T}, ThreadedSparseArrays.ThreadedSparseMatrixCSC{T, Int, SparseMatrixCSC{T, Int}}}
+
 @unstable function solve_lyapunov_equation(A::AbstractMatrix{T},
                                 C::AbstractMatrix{T},
                                 workspace::lyapunov_workspace;
@@ -114,7 +117,7 @@ end
             reached_tol = denom == 0 ? 0.0 : ℒ.norm(res_buf) / denom
             if reached_tol < initial_guess_acceptance_tol
                 if verbose println("Lyapunov equation - initial guess achieves relative tol of $reached_tol (initial guess tol: $initial_guess_acceptance_tol)") end
-                return choose_matrix_format(guess), true
+                return choose_matrix_format(guess)::LyapunovSolution{T}, true
             end
         end
     end
@@ -135,7 +138,7 @@ end
             if verbose
                 println("Lyapunov equation - solved via Schur deflation (unit roots pre-detected)")
             end
-            return X_deflated, true
+            return X_deflated::LyapunovSolution{T}, true
         end
         # If deflation failed despite the flag, fall through to standard solvers
     end
@@ -196,7 +199,9 @@ end
         end
     end
 
-    return X, reached_tol < acceptance_tol
+    # The asserts keep the inferred return type concrete: the solvers above are
+    # reached through `Val(...)` dispatch (and `fallback_algorithm`), which infers as `Any`.
+    return X::LyapunovSolution{T}, reached_tol < acceptance_tol
 end
 
 
@@ -923,7 +928,8 @@ function solve_lyapunov_schur_deflation(A::DenseMatrix{T},
         return Matrix{T}(undef, 0, 0), false
     end
 
-    X_ss = collect(X_ss_result)
+    # `X_ss_result` is `Any` (the solvers above are reached through `fallback_algorithm`)
+    X_ss = Matrix{T}(X_ss_result)::Matrix{T}
 
     # Map back to original coordinates.
     # Only the stationary component contributes finite variance:

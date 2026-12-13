@@ -77,6 +77,23 @@ function _fd_add_sensitivity_partials!(D::Matrix{Float64}, sens::SparseMatrixCSC
     return D
 end
 
+# Dense sensitivity buffers are used for small models (see `prepare_sensitivity_buffer`).
+function _fd_add_sensitivity_partials!(D::Matrix{Float64}, sens::Matrix{Float64},
+                                        P::Matrix{Float64}, lin_rows::Bool, lin_idx::Vector{Int})
+    N = size(D, 2)
+    @inbounds for c in axes(sens, 2), r in axes(sens, 1)
+        a = sens[r, c]
+        iszero(a) && continue
+        l, q = lin_rows ? (r, c) : (c, r)
+        pos = searchsortedfirst(lin_idx, l)
+        (pos <= length(lin_idx) && lin_idx[pos] == l) || continue
+        for j in 1:N
+            D[pos, j] += a * P[q, j]
+        end
+    end
+    return D
+end
+
 # Linear indices of the entries that the generated function writes.
 _fd_written_linear_indices(buffer::SparseMatrixCSC) = Int[(j - 1) * size(buffer, 1) + SparseArrays.rowvals(buffer)[k] for j in axes(buffer, 2) for k in SparseArrays.nzrange(buffer, j)]
 _fd_written_linear_indices(buffer::AbstractMatrix) = collect(1:length(buffer))

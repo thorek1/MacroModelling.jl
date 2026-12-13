@@ -2456,7 +2456,7 @@ function third_order_moments_core(parameters::Vector{T},
     end
 
     # Cache the 3rd-order covariance for reuse (also benefits calculate_third_order_moments)
-    all_solved = solved && solved3 && solved_lyapunov
+    all_solved = (solved && solved3 && solved_lyapunov)::Bool
     if T === Float64 && all_solved
         if size(𝓂.caches.covariance_third_order) != size(Σʸ₃)
             𝓂.caches.covariance_third_order = Matrix{Float64}(undef, size(Σʸ₃)...)

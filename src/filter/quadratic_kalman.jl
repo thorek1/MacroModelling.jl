@@ -612,7 +612,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     past_positions = [findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
     CP = zeros(n_obs, nz); F = zeros(n_obs, n_obs); Fv = zeros(n_obs)
     identity_obs = Matrix{Float64}(ℒ.I(n_obs))
-    linear_cache = lu_cache(F, Fv)
+    linear_cache = lu_cache(F, Fv)::dense_lu_cache
     rhs_t = Matrix{Float64}(undef, n_obs, nz)
     ll = 0.0; log2pi = log(2π); failed = false
     for t in 1:nT
