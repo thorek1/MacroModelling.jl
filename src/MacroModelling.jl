@@ -2855,7 +2855,30 @@ include("./rrules.jl")
         end
         loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values)
         pullback(1.0)
+
+        # Filters and smoothers, variance decompositions, and get_statistics
+        # with its reverse-mode rule (used for moment matching with Zygote).
+        get_estimated_shocks(RBC_for_precompile, data)
+        get_estimated_variables(RBC_for_precompile, data)
+        get_shock_decomposition(RBC_for_precompile, data)
+        get_variance_decomposition(RBC_for_precompile)
+        get_variance_decomposition(RBC_for_precompile, algorithm = :pruned_second_order)
+        get_conditional_variance_decomposition(RBC_for_precompile)
+        for algorithm in (:first_order, :pruned_second_order)
+            get_statistics(RBC_for_precompile, parameter_values, algorithm = algorithm, standard_deviation = [:c])
+            statistics, statistics_pullback = rrule(get_statistics, RBC_for_precompile, parameter_values, algorithm = algorithm, standard_deviation = [:c])
+            statistics_pullback(Dict{Symbol, Any}(:standard_deviation => ones(1)))
+        end
     end
+end
+
+# The steady state solver kernels are specialized on the Jacobian buffer and its
+# factorization cache (dense or sparse). The small workload model reaches only
+# some of these combinations.
+for (jac_type, chol_type, lu_type) in ((Matrix{Float64}, dense_cholesky_cache, dense_lu_cache),
+                                       (SparseMatrixCSC{Float64, Int}, sparse_cholesky_cache, sparse_lu_cache))
+    precompile(levenberg_marquardt_kernel, (function_and_jacobian{Float64}, jac_type, chol_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, solver_parameters, Tolerances))
+    precompile(newton_kernel, (function_and_jacobian{Float64}, jac_type, lu_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, Tolerances))
 end
 
 end
