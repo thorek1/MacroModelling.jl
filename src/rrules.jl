@@ -7672,6 +7672,18 @@ function compressed_permuted_mixed_kron_pullback_∂A!(∂A::AbstractMatrix{T},
 end
 
 
+# Column `col` of M as a dense vector (sparse columns are scattered into `buf`).
+dense_column!(buf::Vector, M::AbstractMatrix, col::Int) = view(M, :, col)
+function dense_column!(buf::Vector, M::SparseMatrixCSC, col::Int)
+    fill!(buf, zero(eltype(buf)))
+    rv = SparseArrays.rowvals(M)
+    nz = nonzeros(M)
+    @inbounds for k in SparseArrays.nzrange(M, col)
+        buf[rv[k]] = nz[k]
+    end
+    return buf
+end
+
 # Fused variant: computes g_col = M1 * M2[:, col] lazily per (α,β,γ) triple
 # instead of materializing the full ∂Y = M1 * M2 matrix.
 # Equivalent to:
@@ -7706,6 +7718,11 @@ function mul_compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
     end
 
     g_col = Vector{T}(undef, size(M1, 1))
+    # A ThreadedSparseMatrixCSC has no sparse matrix-vector method, so mul! on it
+    # falls back to the generic getindex loop. Use the wrapped CSC matrix.
+    M1v = M1 isa ThreadedSparseArrays.ThreadedSparseMatrixCSC ? M1.A : M1
+    M2v = M2 isa ThreadedSparseArrays.ThreadedSparseMatrixCSC ? M2.A : M2
+    m2_col = Vector{T}(undef, size(M2, 1))
 
     @inbounds for α in 1:nc
         rng_Aα = ranges_A[α]
@@ -7731,7 +7748,7 @@ function mul_compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
                 col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
 
                 # Compute g_col = M1 * M2[:, col] lazily for this triple
-                ℒ.mul!(g_col, M1, view(M2, :, col))
+                ℒ.mul!(g_col, M1v, dense_column!(m2_col, M2v, col))
 
                 if has_t1
                     for ia in rng_Aα
@@ -7981,13 +7998,17 @@ function mul_compressed_kron³_pullback!(∂X::AbstractMatrix{T},
     n_rows, n_cols = size(Xd)
 
     g_col = Vector{T}(undef, size(M1, 1))
+    # see mul_compressed_permuted_mixed_kron_pullback!: no threaded sparse mat-vec method
+    M1v = M1 isa ThreadedSparseArrays.ThreadedSparseMatrixCSC ? M1.A : M1
+    M2v = M2 isa ThreadedSparseArrays.ThreadedSparseMatrixCSC ? M2.A : M2
+    m2_col = Vector{T}(undef, size(M2, 1))
 
     for i2 in 1:n_cols, j2 in 1:i2
         for k2 in 1:j2
             col = (i2 - 1) * i2 * (i2 + 1) ÷ 6 + (j2 - 1) * j2 ÷ 2 + k2
 
             # Compute g_col = M1 * M2[:, col] lazily for this triple
-            ℒ.mul!(g_col, M1, view(M2, :, col))
+            ℒ.mul!(g_col, M1v, dense_column!(m2_col, M2v, col))
 
             for i1 in 1:n_rows
                 # Hoist i1-dependent reads
@@ -8553,7 +8574,12 @@ function rrule(::typeof(calculate_third_order_solution),
         # =====================================================================
         # out2 enters 𝐗₃ as: 𝐗₃ = out2 · 𝐏𝐂₃ + ...
         # ∂out2 = ∂𝐗₃ · (𝐏𝐂₃)ᵀ
-        ℒ.mul!(∂out2, ∂𝐗₃, 𝐏𝐂₃t)
+        if ∂𝐗₃ isa ThreadedSparseArrays.ThreadedSparseMatrixCSC && 𝐏𝐂₃t isa SparseMatrixCSC
+            # sparse × sparse: mul! into a dense matrix would take the generic getindex loop
+            copyto!(∂out2, ∂𝐗₃.A * 𝐏𝐂₃t)
+        else
+            ℒ.mul!(∂out2, ∂𝐗₃, 𝐏𝐂₃t)
+        end
 
         # 𝐗₃ = ∇₂ * kron(𝐒₁₊╱𝟎, 𝐒₂₊╱𝟎) * D_ab                               (terms a+b)
         #     + ∇₂ * kron(⎸𝐒₁..⎹, ⎸𝐒₂k..⎹) * 𝐏𝐂₃                             (term c)

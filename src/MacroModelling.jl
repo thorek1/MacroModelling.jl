@@ -2839,12 +2839,16 @@ include("./rrules.jl")
         get_irf(RBC_for_precompile, algorithm = :pruned_second_order)
         get_irf(RBC_for_precompile, algorithm = :third_order)
         get_std(RBC_for_precompile, algorithm = :pruned_second_order)
+        # Third-order parameter derivatives: the pruned third-order covariance
+        # rule and the third-order solution and stochastic steady state rules.
+        get_std(RBC_for_precompile, algorithm = :pruned_third_order)
+        get_SSS(RBC_for_precompile, algorithm = :pruned_third_order)
 
         simulated_data = simulate(RBC_for_precompile)([:c], :, :simulate)
         data = KeyedArray(collect(simulated_data), Variables = [:c], Periods = 1:size(simulated_data, 2))
         parameter_values = RBC_for_precompile.parameter_values
 
-        for algorithm in (:first_order, :pruned_second_order)
+        for algorithm in (:first_order, :pruned_second_order, :pruned_third_order)
             get_loglikelihood(RBC_for_precompile, data, parameter_values, algorithm = algorithm)
             loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values, algorithm = algorithm)
             pullback(1.0)

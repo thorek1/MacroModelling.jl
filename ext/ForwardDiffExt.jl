@@ -19,6 +19,8 @@ import MacroModelling:
     # Functions being specialized
     sparse_preallocated!, solve_stochastic_steady_state_newton,
     get_NSSS_and_parameters, calculate_first_order_solution,
+    calculate_jacobian, calculate_hessian, calculate_third_order_derivatives,
+    jacobian_functions, hessian_functions, third_order_derivatives_functions,
     solve_quadratic_matrix_equation, solve_sylvester_equation,
     solve_lyapunov_equation, calculate_loglikelihood, primal,
     # Internal helpers
@@ -46,6 +48,115 @@ import SparseArrays: SparseMatrixCSC, SparseVector, AbstractSparseMatrix, sparse
 
 # ── Extend primal() for ForwardDiff.Dual ──
 MacroModelling.primal(x::ℱ.Dual) = ℱ.value(x)
+
+
+# ── model derivatives (Jacobian, Hessian, third-order derivatives) ──
+# The generated derivative functions are only compiled for Float64. Evaluating
+# them on Dual numbers would compile a second, much larger specialisation for
+# every chunk size (about 15 s for the SW07 Jacobian). The partials follow from
+# the chain rule with the Float64 sensitivity functions that the rrules use:
+#   d∇ = ∂∇/∂parameters ⋅ dparameters + ∂∇/∂SS_and_pars ⋅ dSS_and_pars.
+
+# Add the partials of one sensitivity matrix to D (stored entry × partial).
+# `lin_rows`: the sensitivity rows are linear indices into ∇ (else its columns are).
+function _fd_add_sensitivity_partials!(D::Matrix{Float64}, sens::SparseMatrixCSC{Float64, Int},
+                                        P::Matrix{Float64}, lin_rows::Bool, lin_idx::Vector{Int})
+    rows = SparseArrays.rowvals(sens)
+    vals = SparseArrays.nonzeros(sens)
+    N = size(D, 2)
+    @inbounds for c in axes(sens, 2), k in SparseArrays.nzrange(sens, c)
+        a = vals[k]
+        iszero(a) && continue
+        l, p = lin_rows ? (rows[k], c) : (c, rows[k])
+        pos = searchsortedfirst(lin_idx, l)
+        (pos <= length(lin_idx) && lin_idx[pos] == l) || continue
+        for j in 1:N
+            D[pos, j] += a * P[p, j]
+        end
+    end
+    return D
+end
+
+# Linear indices of the entries that the generated function writes.
+_fd_written_linear_indices(buffer::SparseMatrixCSC) = Int[(j - 1) * size(buffer, 1) + SparseArrays.rowvals(buffer)[k] for j in axes(buffer, 2) for k in SparseArrays.nzrange(buffer, j)]
+_fd_written_linear_indices(buffer::AbstractMatrix) = collect(1:length(buffer))
+
+function _fd_partials_matrix(x::Vector{ℱ.Dual{Z,Float64,N}}) where {Z,N}
+    P = Matrix{Float64}(undef, length(x), N)
+    @inbounds for i in eachindex(x), j in 1:N
+        P[i, j] = ℱ.partials(x[i], j)
+    end
+    return P
+end
+
+function _fd_derivative_duals(f, f_parameters, f_SS_and_pars, buffer, parameters_buffer, SS_and_pars_buffer,
+                              lin_rows::Bool,
+                              parameters::Vector{ℱ.Dual{Z,Float64,N}},
+                              SS_and_pars::Vector{ℱ.Dual{Z,Float64,N}}) where {Z,N}
+    pv = ℱ.value.(parameters)
+    sv = ℱ.value.(SS_and_pars)
+    vals = copy(buffer)
+    f(vals, pv, sv)
+    f_parameters(parameters_buffer, pv, sv)
+    f_SS_and_pars(SS_and_pars_buffer, pv, sv)
+    lin_idx = _fd_written_linear_indices(vals)
+    D = zeros(length(lin_idx), N)
+    _fd_add_sensitivity_partials!(D, parameters_buffer, _fd_partials_matrix(parameters), lin_rows, lin_idx)
+    _fd_add_sensitivity_partials!(D, SS_and_pars_buffer, _fd_partials_matrix(SS_and_pars), lin_rows, lin_idx)
+    DT = ℱ.Dual{Z,Float64,N}
+    if vals isa SparseMatrixCSC
+        nz = SparseArrays.nonzeros(vals)
+        out_nz = DT[DT(nz[k], ℱ.Partials(ntuple(j -> D[k, j], Val(N)))) for k in eachindex(nz)]
+        return SparseMatrixCSC(size(vals, 1), size(vals, 2), copy(vals.colptr), copy(SparseArrays.rowvals(vals)), out_nz)
+    else
+        out = Matrix{DT}(undef, size(vals))
+        @inbounds for k in eachindex(vals)
+            out[k] = DT(vals[k], ℱ.Partials(ntuple(j -> D[k, j], Val(N))))
+        end
+        return out
+    end
+end
+
+function MacroModelling.calculate_jacobian(parameters::Vector{ℱ.Dual{Z,Float64,N}},
+                                            SS_and_pars::Vector{ℱ.Dual{Z,Float64,N}},
+                                            caches_obj::caches,
+                                            jacobian_funcs::jacobian_functions,
+                                            workspaces::workspaces;
+                                            caching::Bool = true)::Matrix{ℱ.Dual{Z,Float64,N}} where {Z,N}
+    return _fd_derivative_duals(jacobian_funcs.f, jacobian_funcs.f_parameters, jacobian_funcs.f_SS_and_pars,
+                                caches_obj.jacobian, caches_obj.jacobian_parameters, caches_obj.jacobian_SS_and_pars,
+                                false, parameters, SS_and_pars)
+end
+
+function MacroModelling.calculate_hessian(parameters::Vector{ℱ.Dual{Z,Float64,N}},
+                                           SS_and_pars::Vector{ℱ.Dual{Z,Float64,N}},
+                                           caches_obj::caches,
+                                           hessian_funcs::hessian_functions,
+                                           workspaces::workspaces;
+                                           caching::Bool = true)::SparseMatrixCSC{ℱ.Dual{Z,Float64,N}, Int} where {Z,N}
+    S = ℱ.Dual{Z,Float64,N}
+    if eltype(workspaces.second_order.Ŝ) != S
+        workspaces.second_order = Higher_order_workspace(S)
+    end
+    return _fd_derivative_duals(hessian_funcs.f, hessian_funcs.f_parameters, hessian_funcs.f_SS_and_pars,
+                                caches_obj.hessian, caches_obj.hessian_parameters, caches_obj.hessian_SS_and_pars,
+                                true, parameters, SS_and_pars)
+end
+
+function MacroModelling.calculate_third_order_derivatives(parameters::Vector{ℱ.Dual{Z,Float64,N}},
+                                                           SS_and_pars::Vector{ℱ.Dual{Z,Float64,N}},
+                                                           caches_obj::caches,
+                                                           third_order_derivatives_funcs::third_order_derivatives_functions,
+                                                           workspaces::workspaces;
+                                                           caching::Bool = true)::SparseMatrixCSC{ℱ.Dual{Z,Float64,N}, Int} where {Z,N}
+    S = ℱ.Dual{Z,Float64,N}
+    if eltype(workspaces.third_order.Ŝ) != S
+        workspaces.third_order = Higher_order_workspace(S)
+    end
+    return _fd_derivative_duals(third_order_derivatives_funcs.f, third_order_derivatives_funcs.f_parameters, third_order_derivatives_funcs.f_SS_and_pars,
+                                caches_obj.third_order_derivatives, caches_obj.third_order_derivatives_parameters, caches_obj.third_order_derivatives_SS_and_pars,
+                                true, parameters, SS_and_pars)
+end
 
 
 # ── state-block Schur solve at second and third order ──
