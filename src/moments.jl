@@ -2380,10 +2380,9 @@ function third_order_moments_core(parameters::Vector{T},
                                                           𝓂.workspaces, opts,
                                                           n₃ˢ = n₃ˢ)
 
-            if with_autocorr
-                # Assemble full ŝ_to_ŝ₃ (needed for autocorrelation)
-                ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
-            end
+            # Assemble full ŝ_to_ŝ₃ (needed for autocorrelation only; an empty matrix of the
+            # same type otherwise, so the variable is defined on every path)
+            ŝ_to_ŝ₃ = with_autocorr ? [A_UU spzeros(N_upper, N_lower); A_LU A_LL] : similar(A_UU, 0, 0)
         else
             ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
 

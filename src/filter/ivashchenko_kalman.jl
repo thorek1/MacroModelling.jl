@@ -979,8 +979,9 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
                                                 Σ, nPast)
             mul_dense!(ws.covariance, ws.linear_left, transpose(ws.linear), 1.0, 0.0)
             mul_dense!(ws.covariance, ws.pair_product, transpose(ws.hessian), 0.25, 1.0)
-            ivashchenko_third_order_covariance!(ws.covariance, sys, ws.third_derivative,
-                                                 ws.third_linear, Σ, ws)
+            # The third-order fields of the workspace are `nothing` for lower-order systems.
+            ivashchenko_third_order_covariance!(ws.covariance, sys, ws.third_derivative::AbstractMatrix,
+                                                 ws.third_linear::AbstractMatrix, Σ, ws)
             mul_dense!(ws.third_work, ws.linear, ws.third_cross)
             mul_dense!(ws.third_output, ws.third_work, transpose(ws.third_derivative), 1 / 6, 0.0)
             @inbounds for j in 1:nout, i in 1:nout
