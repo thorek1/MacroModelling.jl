@@ -2838,6 +2838,12 @@ include("./rrules.jl")
             verbose = false,
         )
 
+        # Write the second and third order functions silently: the calls below
+        # have no `silent` argument and would print "Take symbolic derivatives
+        # up to second/third order" while the package precompiles.
+        solve!(RBC_for_precompile, algorithm = :pruned_second_order, silent = true)
+        solve!(RBC_for_precompile, algorithm = :pruned_third_order, silent = true)
+
         # Warm the default-option calls of the common workflows: moments with
         # parameter derivatives, higher-order solutions and moments, and the
         # log-likelihood with its reverse-mode rule (used by Zygote and other
