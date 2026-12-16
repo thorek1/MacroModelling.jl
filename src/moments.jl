@@ -789,22 +789,10 @@ The residual `total_var - sum(per_shock_var; dims = 2)` corresponds to genuine
 cross-shock interaction terms in the centered higher moments — non-zero when
 products of distinct shocks appear in the model equations.
 """
-function calculate_per_shock_variance_second_order(parameters::Vector{R},
-                                                    𝓂::ℳ;
-                                                    opts::CalculationOptions = merge_calculation_options()
-                                                    )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
-    moms = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
-    Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, slvd = moms
-
-    nVars = 𝓂.constants.post_model_macro.nVars
-    nᵉ = 𝓂.constants.post_model_macro.nExo
-
-    if !slvd
-        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
-    end
-
-    ensure_moments_constants!(𝓂.constants)
+# Shock-impact blocks of the pruned second-order system over all variables and states.
+function second_order_shock_impact(𝐒₁::AbstractMatrix{R}, 𝐒₂_raw::AbstractMatrix{R}, 𝓂::ℳ) where R <: Real
     so = 𝓂.constants.second_order
+    nᵉ = 𝓂.constants.post_model_macro.nExo
     nˢ = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
     iˢ = 𝓂.constants.post_model_macro.past_not_future_and_mixed_idx
     sub_idx = ensure_moments_substate_indices!(𝓂, nˢ)
@@ -834,6 +822,27 @@ function calculate_per_shock_variance_second_order(parameters::Vector{R},
                 spzeros(R, n₂ˢ, nᵉ)  L₂ˢ * e_to_s₁_by_e_to_s₁  L₂ˢ * I_plus_s_s * s_to_s₁_by_e_to_s₁]
 
     ê_to_y₂ = [e_to_y₁  e_e_to_y₂ / 2   s_e_to_y₂]
+    return ê_to_ŝ₂::SparseMatrixCSC{R, Int}, ê_to_y₂::SparseMatrixCSC{R, Int}
+end
+
+function calculate_per_shock_variance_second_order(parameters::Vector{R},
+                                                    𝓂::ℳ;
+                                                    opts::CalculationOptions = merge_calculation_options()
+                                                    )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
+    moms = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
+    Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, slvd = moms
+
+    nVars = 𝓂.constants.post_model_macro.nVars
+    nᵉ = 𝓂.constants.post_model_macro.nExo
+
+    if !slvd
+        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
+    end
+
+    ensure_moments_constants!(𝓂.constants)
+    so = 𝓂.constants.second_order
+    nˢ = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
+    ê_to_ŝ₂, ê_to_y₂ = second_order_shock_impact(𝐒₁, 𝐒₂_raw, 𝓂)
 
     n_ŝ₂ = size(ŝ_to_ŝ₂, 1)
     lyap_ws = ensure_lyapunov_workspace!(𝓂.workspaces, n_ŝ₂, :second_order)
@@ -865,8 +874,8 @@ function calculate_per_shock_variance_second_order(parameters::Vector{R},
         end
 
         # Cᵢ = ê_to_ŝ₂ * Γᵢ * ê_to_ŝ₂' (in-place via tmp_ŝ)
-        ℒ.mul!(tmp_ŝ, ê_to_ŝ₂_dense, Γᵢ_buf)
-        ℒ.mul!(Cᵢ_buf, tmp_ŝ, ê_to_ŝ₂_dense')
+        mul_dense!(tmp_ŝ, ê_to_ŝ₂_dense, Γᵢ_buf)
+        mul_dense!(Cᵢ_buf, tmp_ŝ, ê_to_ŝ₂_dense')
 
         Σᶻᵢ, info = solve_lyapunov_equation(ŝ_to_ŝ₂, Cᵢ_buf, lyap_ws,
                                             lyapunov_algorithm = opts.lyapunov_algorithm,
@@ -881,8 +890,8 @@ function calculate_per_shock_variance_second_order(parameters::Vector{R},
         end
 
         # Σʸᵢ = ŝ_to_y₂ * Σᶻᵢ * ŝ_to_y₂' + ê_to_y₂ * Γᵢ * ê_to_y₂'
-        ℒ.mul!(tmp_y, ê_to_y₂_dense, Γᵢ_buf)
-        ℒ.mul!(Σʸᵢ_buf, tmp_y, ê_to_y₂_dense')
+        mul_dense!(tmp_y, ê_to_y₂_dense, Γᵢ_buf)
+        mul_dense!(Σʸᵢ_buf, tmp_y, ê_to_y₂_dense')
         Σʸᵢ_buf .+= ŝ_to_y₂ * Σᶻᵢ * ŝ_to_y₂'
         @inbounds for j in 1:nVars
             per_shock_var[j, i] = Σʸᵢ_buf[j, j]
@@ -919,26 +928,18 @@ full-shock values, so the per-shock share captures the contribution of shock
 `total_var - sum(per_shock_var; dims = 2)` corresponds to genuine cross-shock
 interaction terms in the higher centered moments.
 """
-function calculate_per_shock_variance_third_order(parameters::Vector{R},
-                                                    𝓂::ℳ;
-                                                    opts::CalculationOptions = merge_calculation_options()
-                                                    )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
-    # Get the full third-order variance to use as denominator and to warm caches/derivatives
-    Σʸ₃_total, _μʸ₂, _SS_and_pars, slvd_total = calculate_third_order_moments(parameters, :full_covar, 𝓂; opts = opts)
-
+# Pruned third-order state-space system over all variables and all states
+# (`:full_covar`), as used by the per-shock variance and Aumann-Shapley shares.
+# Returns `nothing` if the second- or third-order solution fails.
+function third_order_full_covar_system(parameters::Vector{R}, 𝓂::ℳ, opts::CalculationOptions) where R <: Real
     nVars = 𝓂.constants.post_model_macro.nVars
     nᵉ = 𝓂.constants.post_model_macro.nExo
 
-    if !slvd_total
-        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
-    end
-
-    # Recompute the same intermediates calculate_third_order_moments uses (cheap: cached).
     second = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
     Σʸ₂, Σᶻ₂_compressed, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, slvd2 = second
 
     if !slvd2
-        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
+        return nothing
     end
 
     𝐒₂ = sparse(𝐒₂_raw * 𝓂.constants.second_order.𝐔₂)::SparseMatrixCSC{R, Int}  # was: dense_to_sparse
@@ -957,7 +958,7 @@ function calculate_per_shock_variance_third_order(parameters::Vector{R},
                                                 opts = opts, parameter_values = parameters)
 
     if !solved3
-        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
+        return nothing
     end
 
     𝐒₃ = sparse(𝐒₃ * 𝓂.constants.third_order.𝐔₃)
@@ -998,7 +999,6 @@ function calculate_per_shock_variance_third_order(parameters::Vector{R},
     # Single-block (:full_covar): all variables, all states.
     obs_in_y = collect(1:nVars)
     dependencies_in_states_idx = collect(1:nˢ)
-    dependencies_in_var_idx = iˢ
 
     Σ̂ᶻ₁ = Σʸ₁[iˢ, iˢ]
     Σ̂ᶻ₂ = Σᶻ₂
@@ -1105,6 +1105,32 @@ function calculate_per_shock_variance_third_order(parameters::Vector{R},
     droptol!(Eᴸᶻ, eps())
     droptol!(Γ₃, eps())
 
+    return (ŝ_to_ŝ₃ = ŝ_to_ŝ₃::SparseMatrixCSC{R, Int}, ê_to_ŝ₃ = ê_to_ŝ₃::SparseMatrixCSC{R, Int},
+            ŝ_to_y₃ = ŝ_to_y₃::SparseMatrixCSC{R, Int}, ê_to_y₃ = ê_to_y₃::SparseMatrixCSC{R, Int},
+            Γ₃ = Γ₃::SparseMatrixCSC{R, Int}, Eᴸᶻ = Eᴸᶻ::SparseMatrixCSC{R, Int}, nˢ = nˢ)
+end
+
+function calculate_per_shock_variance_third_order(parameters::Vector{R},
+                                                    𝓂::ℳ;
+                                                    opts::CalculationOptions = merge_calculation_options()
+                                                    )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
+    # Get the full third-order variance to use as denominator and to warm caches/derivatives
+    Σʸ₃_total, _μʸ₂, _SS_and_pars, slvd_total = calculate_third_order_moments(parameters, :full_covar, 𝓂; opts = opts)
+
+    nVars = 𝓂.constants.post_model_macro.nVars
+    nᵉ = 𝓂.constants.post_model_macro.nExo
+
+    if !slvd_total
+        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
+    end
+
+    # Recompute the same intermediates calculate_third_order_moments uses (cheap: cached).
+    sys = third_order_full_covar_system(parameters, 𝓂, opts)
+    if sys === nothing
+        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
+    end
+    (; ŝ_to_ŝ₃, ê_to_ŝ₃, ŝ_to_y₃, ê_to_y₃, Γ₃, Eᴸᶻ, nˢ) = sys
+
     # Per-shock mask construction. ê has 7 blocks with sizes:
     #   (nᵉ, nᵉ², nˢ·nᵉ, nˢ·nᵉ, nˢ²·nᵉ, nˢ·nᵉ², nᵉ³).
     # All blocks except 1, 2, 7 carry "s outer, e inner" Kronecker layouts; block 6 carries
@@ -1209,29 +1235,35 @@ The production path starts from the 2-node Gauss–Legendre rule and
 incrementally reruns with up to 7 nodes when the relative
 Shapley-efficiency closure error exceeds `1e-3`.
 """
-function calculate_aumann_shapley_second_order(parameters::Vector{R},
-                                                𝓂::ℳ;
-                                                opts::CalculationOptions = merge_calculation_options()
-                                                )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
-    n_nodes = 2
-    shares, total_var, max_error = calculate_aumann_shapley_second_order_at_nodes(parameters, 𝓂, n_nodes; opts = opts)
+# Rerun the Aumann-Shapley quadrature with more nodes until the shares add up to the
+# total variance (closure error below AUMANN_SHAPLEY_REFINEMENT_RTOL).
+function aumann_shapley_refine(at_nodes::F, label::String, n_nodes::Int,
+                               parameters::Vector{R}, 𝓂::ℳ, opts::CalculationOptions)::Tuple{Matrix{R}, Vector{R}, Bool} where {F, R <: Real}
+    shares, total_var, max_error = at_nodes(parameters, 𝓂, n_nodes; opts = opts)
     ok = isfinite(max_error)
     if ok && opts.verbose
-        println("Aumann-Shapley second-order variance closure error with ", n_nodes, " nodes: ", max_error)
+        println("Aumann-Shapley ", label, "-order variance closure error with ", n_nodes, " nodes: ", max_error)
     end
     while ok && max_error > AUMANN_SHAPLEY_REFINEMENT_RTOL && n_nodes < AUMANN_SHAPLEY_REFINEMENT_MAX_NODES
         next_nodes = min(n_nodes + 1, AUMANN_SHAPLEY_REFINEMENT_MAX_NODES)
         if opts.verbose
-            println("Aumann-Shapley second-order variance rerunning with ", next_nodes, " nodes after closure error ", max_error, " at ", n_nodes, " nodes")
+            println("Aumann-Shapley ", label, "-order variance rerunning with ", next_nodes, " nodes after closure error ", max_error, " at ", n_nodes, " nodes")
         end
         n_nodes = next_nodes
-        shares, total_var, max_error = calculate_aumann_shapley_second_order_at_nodes(parameters, 𝓂, n_nodes; opts = opts)
+        shares, total_var, max_error = at_nodes(parameters, 𝓂, n_nodes; opts = opts)
         ok = isfinite(max_error)
         if ok && opts.verbose
-            println("Aumann-Shapley second-order variance closure error with ", n_nodes, " nodes: ", max_error)
+            println("Aumann-Shapley ", label, "-order variance closure error with ", n_nodes, " nodes: ", max_error)
         end
     end
     return shares, total_var, ok
+end
+
+function calculate_aumann_shapley_second_order(parameters::Vector{R},
+                                                𝓂::ℳ;
+                                                opts::CalculationOptions = merge_calculation_options()
+                                                )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
+    return aumann_shapley_refine(calculate_aumann_shapley_second_order_at_nodes, "second", 2, parameters, 𝓂, opts)
 end
 function calculate_aumann_shapley_second_order_at_nodes(parameters::Vector{R},
                                                 𝓂::ℳ,
@@ -1257,34 +1289,7 @@ function calculate_aumann_shapley_second_order_at_nodes(parameters::Vector{R},
     ensure_moments_constants!(𝓂.constants)
     so = 𝓂.constants.second_order
     nˢ = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
-    iˢ = 𝓂.constants.post_model_macro.past_not_future_and_mixed_idx
-    sub_idx = ensure_moments_substate_indices!(𝓂, nˢ)
-    D₂ˢ = sub_idx.D₂ˢ
-    L₂ˢ = sub_idx.L₂ˢ
-    n₂ˢ = size(D₂ˢ, 2)
-
-    𝐒₂ = sparse(𝐒₂_raw * 𝓂.constants.second_order.𝐔₂)::SparseMatrixCSC{R, Int}  # was: dense_to_sparse
-
-    kron_e_e = so.kron_e_e
-    kron_s_e = so.kron_s_e
-
-    e_to_y₁ = 𝐒₁[:, (nˢ + 1):end]
-    e_to_s₁ = 𝐒₁[iˢ, (nˢ + 1):end]
-
-    e_e_to_y₂ = 𝐒₂[:, kron_e_e]
-    s_e_to_y₂ = 𝐒₂[:, kron_s_e]
-    e_e_to_s₂ = 𝐒₂[iˢ, kron_e_e]
-    s_e_to_s₂ = 𝐒₂[iˢ, kron_s_e]
-
-    I_plus_s_s = so.I_plus_s_s
-    e_to_s₁_by_e_to_s₁ = ℒ.kron(e_to_s₁, e_to_s₁)
-    s_to_s₁_by_e_to_s₁ = ℒ.kron(𝐒₁[iˢ, 1:nˢ], e_to_s₁)
-
-    ê_to_ŝ₂ = [ e_to_s₁          spzeros(R, nˢ, nᵉ^2 + nᵉ * nˢ)
-                spzeros(R, nˢ, nᵉ)   e_e_to_s₂ / 2       s_e_to_s₂
-                spzeros(R, n₂ˢ, nᵉ)  L₂ˢ * e_to_s₁_by_e_to_s₁  L₂ˢ * I_plus_s_s * s_to_s₁_by_e_to_s₁]
-
-    ê_to_y₂ = [e_to_y₁  e_e_to_y₂ / 2   s_e_to_y₂]
+    ê_to_ŝ₂, ê_to_y₂ = second_order_shock_impact(𝐒₁, 𝐒₂_raw, 𝓂)
 
     n_ŝ₂ = size(ŝ_to_ŝ₂, 1)
     lyap_ws = ensure_lyapunov_workspace!(𝓂.workspaces, n_ŝ₂, :second_order)
@@ -1362,25 +1367,7 @@ function calculate_aumann_shapley_third_order(parameters::Vector{R},
                                               𝓂::ℳ;
                                               opts::CalculationOptions = merge_calculation_options()
                                               )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
-    n_nodes = 3
-    shares, total_var, max_error = calculate_aumann_shapley_third_order_at_nodes(parameters, 𝓂, n_nodes; opts = opts)
-    ok = isfinite(max_error)
-    if ok && opts.verbose
-        println("Aumann-Shapley third-order variance closure error with ", n_nodes, " nodes: ", max_error)
-    end
-    while ok && max_error > AUMANN_SHAPLEY_REFINEMENT_RTOL && n_nodes < AUMANN_SHAPLEY_REFINEMENT_MAX_NODES
-        next_nodes = min(n_nodes + 1, AUMANN_SHAPLEY_REFINEMENT_MAX_NODES)
-        if opts.verbose
-            println("Aumann-Shapley third-order variance rerunning with ", next_nodes, " nodes after closure error ", max_error, " at ", n_nodes, " nodes")
-        end
-        n_nodes = next_nodes
-        shares, total_var, max_error = calculate_aumann_shapley_third_order_at_nodes(parameters, 𝓂, n_nodes; opts = opts)
-        ok = isfinite(max_error)
-        if ok && opts.verbose
-            println("Aumann-Shapley third-order variance closure error with ", n_nodes, " nodes: ", max_error)
-        end
-    end
-    return shares, total_var, ok
+    return aumann_shapley_refine(calculate_aumann_shapley_third_order_at_nodes, "third", 3, parameters, 𝓂, opts)
 end
 
 function calculate_aumann_shapley_third_order_at_nodes(parameters::Vector{R},
@@ -1403,170 +1390,11 @@ function calculate_aumann_shapley_third_order_at_nodes(parameters::Vector{R},
         return reshape(copy(total_var), nVars, 1), total_var, zero(R)
     end
 
-    second = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
-    Σʸ₂, Σᶻ₂_compressed, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, slvd2 = second
-
-    if !slvd2
+    sys = third_order_full_covar_system(parameters, 𝓂, opts)
+    if sys === nothing
         return fill(R(NaN), nVars, nᵉ), total_var, R(NaN)
     end
-
-    𝐒₂ = sparse(𝐒₂_raw * 𝓂.constants.second_order.𝐔₂)::SparseMatrixCSC{R, Int}  # was: dense_to_sparse
-
-    ensure_moments_constants!(𝓂.constants)
-    so = 𝓂.constants.second_order
-    to = 𝓂.constants.third_order
-
-    ∇₃ = calculate_third_order_derivatives(parameters, SS_and_pars, 𝓂.caches, 𝓂.functions.third_order_derivatives, 𝓂.workspaces)
-
-    𝐒₃, solved3 = calculate_third_order_solution(∇₁, ∇₂, ∇₃, 𝐒₁, 𝐒₂_raw,
-                                                𝓂.constants,
-                                                𝓂.workspaces,
-                                                𝓂.caches;
-                                                initial_guess = 𝓂.caches.third_order_solution,
-                                                opts = opts, parameter_values = parameters)
-
-    if !solved3
-        return fill(R(NaN), nVars, nᵉ), total_var, R(NaN)
-    end
-
-    𝐒₃ = sparse(𝐒₃ * 𝓂.constants.third_order.𝐔₃)
-
-    nˢ = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
-    iˢ = 𝓂.constants.post_model_macro.past_not_future_and_mixed_idx
-
-    sub_idx = ensure_moments_substate_indices!(𝓂, nˢ)
-    D₂ˢ = sub_idx.D₂ˢ
-    L₂ˢ = sub_idx.L₂ˢ
-    D₃ˢ = sub_idx.D₃ˢ
-    L₃ˢ = sub_idx.L₃ˢ
-    I_plus_s_s = sub_idx.I_plus_s_s
-    e_es = sub_idx.e_es
-    e_ss = sub_idx.e_ss
-    ss_s = sub_idx.ss_s
-    s_s = sub_idx.s_s
-    n₂ˢ = size(D₂ˢ, 2)
-    n₃ˢ = size(D₃ˢ, 2)
-
-    E₂_exp = [sparse(ℒ.I, 2*nˢ, 2*nˢ)  spzeros(2*nˢ, n₂ˢ)
-              spzeros(nˢ^2, 2*nˢ)        D₂ˢ]
-    Σᶻ₂ = E₂_exp * Σᶻ₂_compressed * E₂_exp'
-
-    kron_e_e = so.kron_e_e
-    kron_v_v = so.kron_v_v
-    kron_e_v = to.kron_e_v
-    e_in_s⁺ = so.e_in_s⁺
-    v_in_s⁺ = so.v_in_s⁺
-
-    vec_Iₑ = so.vec_Iₑ
-    e4_nᵉ²_nᵉ² = so.e4_nᵉ²_nᵉ²
-    e4_nᵉ_nᵉ³ = so.e4_nᵉ_nᵉ³
-    e4_minus_vecIₑ_outer = so.e4_minus_vecIₑ_outer
-    e6_nᵉ³_nᵉ³ = to.e6_nᵉ³_nᵉ³
-
-    obs_in_y = collect(1:nVars)
-    dependencies_in_states_idx = collect(1:nˢ)
-
-    Σ̂ᶻ₁ = Σʸ₁[iˢ, iˢ]
-    Σ̂ᶻ₂ = Σᶻ₂
-    Δ̂μˢ₂ = Δμˢ₂
-
-    s_in_s⁺ = BitVector(vcat(trues(nˢ), zeros(Bool, nᵉ + 1)))
-
-    s_to_y₁ = 𝐒₁[obs_in_y, dependencies_in_states_idx]
-    e_to_y₁ = 𝐒₁[obs_in_y, (nˢ + 1):end]
-    s_to_s₁ = 𝐒₁[iˢ, dependencies_in_states_idx]
-    e_to_s₁ = 𝐒₁[iˢ, (nˢ + 1):end]
-
-    dep_kron = ensure_moments_dependency_kron_indices!(𝓂, 𝓂.constants.post_model_macro.past_not_future_and_mixed, s_in_s⁺)
-    kron_s_s = dep_kron.kron_s_s
-    kron_s_e = dep_kron.kron_s_e
-    kron_s_v = dep_kron.kron_s_v
-
-    s_s_to_y₂ = 𝐒₂[obs_in_y, kron_s_s]
-    e_e_to_y₂ = 𝐒₂[obs_in_y, kron_e_e]
-    s_e_to_y₂ = 𝐒₂[obs_in_y, kron_s_e]
-
-    s_s_to_s₂ = 𝐒₂[iˢ, kron_s_s] |> collect
-    e_e_to_s₂ = 𝐒₂[iˢ, kron_e_e]
-    v_v_to_s₂ = 𝐒₂[iˢ, kron_v_v] |> collect
-    s_e_to_s₂ = 𝐒₂[iˢ, kron_s_e]
-
-    s_to_s₁_by_s_to_s₁ = ℒ.kron(s_to_s₁, s_to_s₁) |> collect
-    e_to_s₁_by_e_to_s₁ = ℒ.kron(e_to_s₁, e_to_s₁)
-    s_to_s₁_by_e_to_s₁ = ℒ.kron(s_to_s₁, e_to_s₁)
-    s_to_s₁_by_s_to_s₁_c = L₂ˢ * s_to_s₁_by_s_to_s₁ * D₂ˢ
-
-    s_s_s_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_s_s, s_in_s⁺)]
-    s_s_e_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_s_s, e_in_s⁺)]
-    s_e_e_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_s_e, e_in_s⁺)]
-    e_e_e_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_e_e, e_in_s⁺)]
-    s_v_v_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_s_v, v_in_s⁺)]
-    e_v_v_to_y₃ = 𝐒₃[obs_in_y, ℒ.kron(kron_e_v, v_in_s⁺)]
-
-    s_s_s_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_s_s, s_in_s⁺)]
-    s_s_e_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_s_s, e_in_s⁺)]
-    s_e_e_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_s_e, e_in_s⁺)]
-    e_e_e_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_e_e, e_in_s⁺)]
-    s_v_v_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_s_v, v_in_s⁺)]
-    e_v_v_to_s₃ = 𝐒₃[iˢ, ℒ.kron(kron_e_v, v_in_s⁺)]
-
-    N_upper = 2 * nˢ + n₂ˢ
-    N_lower = nˢ + nˢ^2 + n₃ˢ
-
-    A_UU = [s_to_s₁                spzeros(nˢ, nˢ + n₂ˢ)
-            spzeros(nˢ, nˢ) s_to_s₁   s_s_to_s₂ / 2 * D₂ˢ
-            spzeros(n₂ˢ, 2 * nˢ)               s_to_s₁_by_s_to_s₁_c]
-
-    A_LU = [s_v_v_to_s₃ / 2                    spzeros(nˢ, nˢ + n₂ˢ)
-            ℒ.kron(s_to_s₁,v_v_to_s₂ / 2)    spzeros(nˢ^2, nˢ + n₂ˢ)
-            spzeros(n₃ˢ, 2 * nˢ + n₂ˢ)]
-
-    A_LL = [s_to_s₁           s_s_to_s₂             s_s_s_to_s₃ / 6 * D₃ˢ
-            spzeros(nˢ^2, nˢ) s_to_s₁_by_s_to_s₁  ℒ.kron(s_to_s₁,s_s_to_s₂ / 2) * D₃ˢ
-            spzeros(n₃ˢ, nˢ + nˢ^2)               L₃ˢ * ℒ.kron(s_to_s₁,s_to_s₁_by_s_to_s₁) * D₃ˢ]
-
-    ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
-
-    ê_to_ŝ₃ = [ e_to_s₁   spzeros(nˢ,nᵉ^2 + 2*nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                        spzeros(nˢ,nᵉ)  e_e_to_s₂ / 2   s_e_to_s₂   spzeros(nˢ,nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                        spzeros(n₂ˢ,nᵉ)  L₂ˢ * e_to_s₁_by_e_to_s₁  L₂ˢ * I_plus_s_s * s_to_s₁_by_e_to_s₁  spzeros(n₂ˢ, nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                        e_v_v_to_s₃ / 2    spzeros(nˢ,nᵉ^2 + nᵉ * nˢ)  s_e_to_s₂    s_s_e_to_s₃ / 2    s_e_e_to_s₃ / 2    e_e_e_to_s₃ / 6
-                                        ℒ.kron(e_to_s₁, v_v_to_s₂ / 2)    spzeros(nˢ^2, nᵉ^2 + nᵉ * nˢ)      s_s * s_to_s₁_by_e_to_s₁    ℒ.kron(s_to_s₁, s_e_to_s₂) + s_s * ℒ.kron(s_s_to_s₂ / 2, e_to_s₁)  ℒ.kron(s_to_s₁, e_e_to_s₂ / 2) + s_s * ℒ.kron(s_e_to_s₂, e_to_s₁)  ℒ.kron(e_to_s₁, e_e_to_s₂ / 2)
-                                        spzeros(n₃ˢ, nᵉ + nᵉ^2 + 2*nᵉ * nˢ) L₃ˢ * (ℒ.kron(s_to_s₁_by_s_to_s₁,e_to_s₁) + ℒ.kron(s_to_s₁, s_s * s_to_s₁_by_e_to_s₁) + ℒ.kron(e_to_s₁,s_to_s₁_by_s_to_s₁) * e_ss)   L₃ˢ * (ℒ.kron(s_to_s₁_by_e_to_s₁,e_to_s₁) + ℒ.kron(e_to_s₁,s_to_s₁_by_e_to_s₁) * e_es + ℒ.kron(e_to_s₁, s_s * s_to_s₁_by_e_to_s₁) * e_es)  L₃ˢ * ℒ.kron(e_to_s₁,e_to_s₁_by_e_to_s₁)]
-
-    ŝ_to_y₃ = [s_to_y₁ + s_v_v_to_y₃ / 2  s_to_y₁  s_s_to_y₂ / 2 * D₂ˢ   s_to_y₁    s_s_to_y₂     s_s_s_to_y₃ / 6 * D₃ˢ]
-
-    ê_to_y₃ = [e_to_y₁ + e_v_v_to_y₃ / 2  e_e_to_y₂ / 2  s_e_to_y₂   s_e_to_y₂     s_s_e_to_y₃ / 2    s_e_e_to_y₃ / 2    e_e_e_to_y₃ / 6]
-
-    μˢ₃δμˢ₁ = reshape((ℒ.I(size(s_to_s₁_by_s_to_s₁, 1)) - s_to_s₁_by_s_to_s₁) \ vec(
-                                (s_s_to_s₂  * reshape(ss_s * vec(Σ̂ᶻ₂[2 * nˢ + 1 : end, nˢ + 1:2*nˢ] + vec(Σ̂ᶻ₁) * Δ̂μˢ₂'),nˢ^2, nˢ) +
-                                s_s_s_to_s₃ * reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end , 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ^3, nˢ) / 6 +
-                                s_e_e_to_s₃ * ℒ.kron(Σ̂ᶻ₁, vec_Iₑ) / 2 +
-                                s_v_v_to_s₃ * Σ̂ᶻ₁ / 2) * s_to_s₁' +
-                                (s_e_to_s₂  * ℒ.kron(Δ̂μˢ₂,ℒ.I(nᵉ)) +
-                                e_e_e_to_s₃ * e4_nᵉ_nᵉ³' / 6 +
-                                s_s_e_to_s₃ * ℒ.kron(vec(Σ̂ᶻ₁), ℒ.I(nᵉ)) / 2 +
-                                e_v_v_to_s₃ * ℒ.I(nᵉ) / 2) * e_to_s₁'
-                                ), nˢ, nˢ)
-
-    Γ₃ = [ ℒ.I(nᵉ)             spzeros(nᵉ, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Δ̂μˢ₂', ℒ.I(nᵉ))  ℒ.kron(vec(Σ̂ᶻ₁)', ℒ.I(nᵉ)) spzeros(nᵉ, nˢ * nᵉ^2)    e4_nᵉ_nᵉ³
-            spzeros(nᵉ^2, nᵉ)    e4_minus_vecIₑ_outer     spzeros(nᵉ^2, 2*nˢ*nᵉ + nˢ^2*nᵉ + nˢ*nᵉ^2 + nᵉ^3)
-            spzeros(nˢ * nᵉ, nᵉ + nᵉ^2)    ℒ.kron(Σ̂ᶻ₁, ℒ.I(nᵉ))   spzeros(nˢ * nᵉ, nˢ*nᵉ + nˢ^2*nᵉ + nˢ*nᵉ^2 + nᵉ^3)
-            ℒ.kron(Δ̂μˢ₂,ℒ.I(nᵉ))    spzeros(nᵉ * nˢ, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Σ̂ᶻ₂[nˢ + 1:2*nˢ,nˢ + 1:2*nˢ] + Δ̂μˢ₂ * Δ̂μˢ₂',ℒ.I(nᵉ)) ℒ.kron(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)',ℒ.I(nᵉ))   spzeros(nᵉ * nˢ, nˢ * nᵉ^2) ℒ.kron(Δ̂μˢ₂, e4_nᵉ_nᵉ³)
-            ℒ.kron(vec(Σ̂ᶻ₁), ℒ.I(nᵉ))  spzeros(nᵉ * nˢ^2, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Σ̂ᶻ₂[2 * nˢ + 1 : end, nˢ + 1:2*nˢ] + vec(Σ̂ᶻ₁) * Δ̂μˢ₂', ℒ.I(nᵉ))  ℒ.kron(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', ℒ.I(nᵉ))   spzeros(nᵉ * nˢ^2, nˢ * nᵉ^2)  ℒ.kron(vec(Σ̂ᶻ₁), e4_nᵉ_nᵉ³)
-            spzeros(nˢ*nᵉ^2, nᵉ + nᵉ^2 + 2*nᵉ * nˢ + nˢ^2*nᵉ)   ℒ.kron(Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)    spzeros(nˢ*nᵉ^2,nᵉ^3)
-            e4_nᵉ_nᵉ³'  spzeros(nᵉ^3, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Δ̂μˢ₂', e4_nᵉ_nᵉ³')     ℒ.kron(vec(Σ̂ᶻ₁)', e4_nᵉ_nᵉ³')  spzeros(nᵉ^3, nˢ*nᵉ^2)     e6_nᵉ³_nᵉ³]
-
-    Eᴸᶻ = [ spzeros(nᵉ + nᵉ^2 + 2*nᵉ*nˢ + nᵉ*nˢ^2, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)
-            ℒ.kron(Σ̂ᶻ₁,vec_Iₑ)   spzeros(nˢ*nᵉ^2, nˢ + n₂ˢ)  ℒ.kron(μˢ₃δμˢ₁',vec_Iₑ)    ℒ.kron(reshape(ss_s * vec(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)'), nˢ, nˢ^2), vec_Iₑ)  ℒ.kron(reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ, nˢ^3) * L₃ˢ', vec_Iₑ)
-            spzeros(nᵉ^3, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)]
-
-    droptol!(A_UU, eps())
-    droptol!(A_LU, eps())
-    droptol!(A_LL, eps())
-    droptol!(ê_to_ŝ₃, eps())
-    droptol!(Eᴸᶻ, eps())
-    droptol!(Γ₃, eps())
+    (; ŝ_to_ŝ₃, ê_to_ŝ₃, ŝ_to_y₃, ê_to_y₃, Γ₃, Eᴸᶻ, nˢ) = sys
 
     n_ŝ₃ = size(ŝ_to_ŝ₃, 1)
     lyap_ws_3rd = ensure_lyapunov_workspace!(𝓂.workspaces, n_ŝ₃, :third_order)
@@ -1763,7 +1591,7 @@ function apply_kron_power_right(W::Matrix{Float64}, S::Matrix{Float64}, n::Int, 
             rng = ((r - 1) * blk + 1):(r * blk)
             src = reshape(view(x, rng), left, n)
             dst = reshape(view(y, rng), left, n)
-            ℒ.mul!(dst, src, St)
+            mul_dense!(dst, src, St)
         end
         X, Y = Y, X
         x, y = y, x
@@ -1786,7 +1614,7 @@ function apply_kron_modes_right(W::Matrix{Float64}, mats::Vector{Matrix{Float64}
         blk = left * n
         for r in 1:right
             rng = ((r - 1) * blk + 1):(r * blk)
-            ℒ.mul!(reshape(view(y, rng), left, n), reshape(view(x, rng), left, n), Mt)
+            mul_dense!(reshape(view(y, rng), left, n), reshape(view(x, rng), left, n), Mt)
         end
         X, Y = Y, X
         x, y = y, x
@@ -2264,45 +2092,51 @@ function solve_pruned_third_order_covariance_structured_with_pullback(ŝ_to_ŝ�
 end
 
 
-function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T}, 
-                                            observables::Union{Symbol_input,String_input},
-                                            𝓂::ℳ; 
-                                            autocorrelation_periods::U = 1:5,
-                                            third_order_block_lyapunov_method::Bool = false,
-                                            covariance::Union{Symbol_input,String_input} = Symbol[],
-                                            opts::CalculationOptions = merge_calculation_options())::Tuple{Matrix{T}, Vector{T}, Matrix{T}, Vector{T}, Bool} where {U, T <: Real}
+# Shared body of `calculate_third_order_moments` and
+# `calculate_third_order_moments_with_autocorrelation`. With
+# `autocorrelation_periods === nothing` no autocorrelation is computed and only the
+# covariance cache is used. Returns `nothing` when a solve fails before the covariance
+# is complete, so that each wrapper keeps its own failure output.
+function third_order_moments_core(parameters::Vector{T},
+                                    observables::Union{Symbol_input,String_input},
+                                    𝓂::ℳ,
+                                    autocorrelation_periods::U,
+                                    covariance::Union{Symbol_input,String_input},
+                                    third_order_block_lyapunov_method::Bool,
+                                    opts::CalculationOptions) where {U, T <: Real}
+    with_autocorr = !(autocorrelation_periods === nothing)
 
     second_order_moments = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
 
     Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, solved = second_order_moments
 
     if !solved
-        return zeros(T,0,0), zeros(T,0), zeros(T,0,0), zeros(T,0), false
+        return nothing
     end
 
-    # Check 3rd-order autocorrelation cache
-    nVars_ac = 𝓂.constants.post_model_macro.nVars
-    obs_key_ac = if observables == :full_covar
-        collect(1:nVars_ac)
-    else
-        obs_idx_ac = parse_variables_input_to_index(observables, 𝓂.constants) |> sort
-        if covariance == Symbol[]
-            collect(obs_idx_ac)
-        else
-            covar_idx_ac = parse_variables_input_to_index(covariance, 𝓂.constants) |> sort
-            sort(union(obs_idx_ac, covar_idx_ac))
+    nVars = 𝓂.constants.post_model_macro.nVars
+    obs_key = moments_observables_key(observables, covariance, 𝓂)
+    cached_covar_3rd = 𝓂.caches.covariance_third_order
+    if with_autocorr
+        # Check 3rd-order autocorrelation cache
+        ac_periods = collect(Int, autocorrelation_periods)
+        cached_autocorr = 𝓂.caches.covariance_third_order_autocorr
+        if T === Float64 && !isempty(parameters) &&
+           cache_valid_for_parameters(𝓂.caches.valid_for.covariance_third_order_autocorr, parameters) &&
+           !isempty(cached_covar_3rd) && size(cached_covar_3rd) == (nVars, nVars) &&
+           !isempty(cached_autocorr) && size(cached_autocorr, 1) == nVars &&
+           𝓂.caches.valid_for.covariance_third_order_autocorr_obs_key == obs_key &&
+           𝓂.caches.valid_for.covariance_third_order_autocorr_periods == ac_periods
+            return cached_covar_3rd, μʸ₂, cached_autocorr, SS_and_pars, true
         end
-    end
-    ac_periods = collect(Int, autocorrelation_periods)
-    cached_covar_ac = 𝓂.caches.covariance_third_order
-    cached_autocorr = 𝓂.caches.covariance_third_order_autocorr
-    if T === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.covariance_third_order_autocorr, parameters) &&
-       !isempty(cached_covar_ac) && size(cached_covar_ac) == (nVars_ac, nVars_ac) &&
-       !isempty(cached_autocorr) && size(cached_autocorr, 1) == nVars_ac &&
-       𝓂.caches.valid_for.covariance_third_order_autocorr_obs_key == obs_key_ac &&
-       𝓂.caches.valid_for.covariance_third_order_autocorr_periods == ac_periods
-        return cached_covar_ac, μʸ₂, cached_autocorr, SS_and_pars, true
+    else
+        # Check 3rd-order covariance cache: if valid for current parameters AND same observables/covariance, skip
+        if T === Float64 && !isempty(parameters) &&
+           cache_valid_for_parameters(𝓂.caches.valid_for.covariance_third_order, parameters) &&
+           !isempty(cached_covar_3rd) && size(cached_covar_3rd) == (nVars, nVars) &&
+           𝓂.caches.valid_for.covariance_third_order_obs_key == obs_key
+            return cached_covar_3rd, μʸ₂, zeros(T, 0, 0), SS_and_pars, true
+        end
     end
 
     # Expand compressed 𝐒₂_raw to full for moments computation
@@ -2324,7 +2158,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
     update_perturbation_counter!(𝓂.counters, solved3, order = 3)
 
     if !solved3
-        return zeros(T,0,0), zeros(T,0), zeros(T,0,0), zeros(T,0), false
+        return nothing
     end
 
     𝐒₃ *= 𝓂.constants.third_order.𝐔₃
@@ -2366,7 +2200,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
 
     Σʸ₃ = zeros(T, size(Σʸ₂))
 
-    autocorr = zeros(T, size(Σʸ₂,1), length(autocorrelation_periods))
+    autocorr = zeros(T, size(Σʸ₂,1), with_autocorr ? length(autocorrelation_periods) : 0)
 
     solved_lyapunov = true
 
@@ -2546,8 +2380,9 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
                                                           𝓂.workspaces, opts,
                                                           n₃ˢ = n₃ˢ)
 
-            # Assemble full ŝ_to_ŝ₃ (needed for autocorrelation)
-            ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
+            # Assemble full ŝ_to_ŝ₃ (needed for autocorrelation only; an empty matrix of the
+            # same type otherwise, so the variable is defined on every path)
+            ŝ_to_ŝ₃ = with_autocorr ? [A_UU spzeros(N_upper, N_lower); A_LU A_LL] : similar(A_UU, 0, 0)
         else
             ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
 
@@ -2577,7 +2412,7 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
         end
 
         if !info
-            return zeros(T,0,0), zeros(T,0), zeros(T,0,0), zeros(T,0), false
+            return nothing
         end
 
         solved_lyapunov = solved_lyapunov && info
@@ -2588,70 +2423,82 @@ function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T
             Σʸ₃[indexin([obs], 𝓂.constants.post_model_macro.var), indexin(variance_observable, 𝓂.constants.post_model_macro.var)] = Σʸ₃tmp[indexin([obs], variance_observable), :]
         end
 
-        autocorr_tmp = ŝ_to_ŝ₃ * Eᴸᶻ' * ê_to_y₃' + ê_to_ŝ₃ * Γ₃ * ê_to_y₃'
+        with_autocorr || continue
 
-        s_to_s₁ⁱ = zero(s_to_s₁)
-        s_to_s₁ⁱ += ℒ.diagm(ones(nˢ))
+            autocorr_tmp = ŝ_to_ŝ₃ * Eᴸᶻ' * ê_to_y₃' + ê_to_ŝ₃ * Γ₃ * ê_to_y₃'
 
-        ŝ_to_ŝ₃ⁱ = zero(ŝ_to_ŝ₃)
-        ŝ_to_ŝ₃ⁱ += ℒ.diagm(ones(size(Σᶻ₃,1)))
+            s_to_s₁ⁱ = zero(s_to_s₁)
+            s_to_s₁ⁱ += ℒ.diagm(ones(nˢ))
 
-        Σᶻ₃ⁱ = Σᶻ₃
+            ŝ_to_ŝ₃ⁱ = zero(ŝ_to_ŝ₃)
+            ŝ_to_ŝ₃ⁱ += ℒ.diagm(ones(size(Σᶻ₃,1)))
 
-        for i in autocorrelation_periods
-            Σᶻ₃ⁱ .= ŝ_to_ŝ₃ * Σᶻ₃ⁱ + ê_to_ŝ₃ * Eᴸᶻ
-            s_to_s₁ⁱ *= s_to_s₁
+            Σᶻ₃ⁱ = Σᶻ₃
 
-            Eᴸᶻ = [ spzeros(nᵉ + nᵉ^2 + 2*nᵉ*nˢ + nᵉ*nˢ^2, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)
-            ℒ.kron(s_to_s₁ⁱ * Σ̂ᶻ₁,vec_Iₑ)   spzeros(nˢ*nᵉ^2, nˢ + n₂ˢ)  ℒ.kron(s_to_s₁ⁱ * μˢ₃δμˢ₁',vec_Iₑ)    ℒ.kron(s_to_s₁ⁱ * reshape(ss_s * vec(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)'), nˢ, nˢ^2), vec_Iₑ)  ℒ.kron(s_to_s₁ⁱ * reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ, nˢ^3) * L₃ˢ', vec_Iₑ)
-            spzeros(nᵉ^3, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)]
+            for i in autocorrelation_periods
+                Σᶻ₃ⁱ .= ŝ_to_ŝ₃ * Σᶻ₃ⁱ + ê_to_ŝ₃ * Eᴸᶻ
+                s_to_s₁ⁱ *= s_to_s₁
 
-            for obs in variance_observable
-                autocorr[indexin([obs], 𝓂.constants.post_model_macro.var), i] .= ℒ.diag(ŝ_to_y₃ * Σᶻ₃ⁱ * ŝ_to_y₃' + ŝ_to_y₃ * ŝ_to_ŝ₃ⁱ * autocorr_tmp + ê_to_y₃ * Eᴸᶻ * ŝ_to_y₃')[indexin([obs], variance_observable)] ./ max.(ℒ.diag(Σʸ₃tmp), eps(Float64))[indexin([obs], variance_observable)]
+                Eᴸᶻ = [ spzeros(nᵉ + nᵉ^2 + 2*nᵉ*nˢ + nᵉ*nˢ^2, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)
+                ℒ.kron(s_to_s₁ⁱ * Σ̂ᶻ₁,vec_Iₑ)   spzeros(nˢ*nᵉ^2, nˢ + n₂ˢ)  ℒ.kron(s_to_s₁ⁱ * μˢ₃δμˢ₁',vec_Iₑ)    ℒ.kron(s_to_s₁ⁱ * reshape(ss_s * vec(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)'), nˢ, nˢ^2), vec_Iₑ)  ℒ.kron(s_to_s₁ⁱ * reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ, nˢ^3) * L₃ˢ', vec_Iₑ)
+                spzeros(nᵉ^3, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)]
 
-                autocorr[indexin([obs], 𝓂.constants.post_model_macro.var), i][ℒ.diag(Σʸ₃tmp)[indexin([obs], variance_observable)] .< opts.tol.third_order.lyapunov.acceptance_tol] .= 0
+                for obs in variance_observable
+                    autocorr[indexin([obs], 𝓂.constants.post_model_macro.var), i] .= ℒ.diag(ŝ_to_y₃ * Σᶻ₃ⁱ * ŝ_to_y₃' + ŝ_to_y₃ * ŝ_to_ŝ₃ⁱ * autocorr_tmp + ê_to_y₃ * Eᴸᶻ * ŝ_to_y₃')[indexin([obs], variance_observable)] ./ max.(ℒ.diag(Σʸ₃tmp), eps(Float64))[indexin([obs], variance_observable)]
+
+                    autocorr[indexin([obs], 𝓂.constants.post_model_macro.var), i][ℒ.diag(Σʸ₃tmp)[indexin([obs], variance_observable)] .< opts.tol.third_order.lyapunov.acceptance_tol] .= 0
+                end
+
+                ŝ_to_ŝ₃ⁱ *= ŝ_to_ŝ₃
             end
 
-            ŝ_to_ŝ₃ⁱ *= ŝ_to_ŝ₃
-        end
-
-    end
-
-    # Compute obs_key for cache storage
-    nVars_autocorr = 𝓂.constants.post_model_macro.nVars
-    obs_key_autocorr = if observables == :full_covar
-        collect(1:nVars_autocorr)
-    else
-        obs_idx = parse_variables_input_to_index(observables, 𝓂.constants) |> sort
-        if covariance == Symbol[]
-            collect(obs_idx)
-        else
-            covar_idx = parse_variables_input_to_index(covariance, 𝓂.constants) |> sort
-            sort(union(obs_idx, covar_idx))
-        end
     end
 
     # Cache the 3rd-order covariance for reuse (also benefits calculate_third_order_moments)
-    all_solved = solved && solved3 && solved_lyapunov
+    all_solved = (solved && solved3 && solved_lyapunov)::Bool
     if T === Float64 && all_solved
         if size(𝓂.caches.covariance_third_order) != size(Σʸ₃)
             𝓂.caches.covariance_third_order = Matrix{Float64}(undef, size(Σʸ₃)...)
         end
         copyto!(𝓂.caches.covariance_third_order, Σʸ₃)
         𝓂.caches.valid_for.covariance_third_order = Float64.(parameters)
-        𝓂.caches.valid_for.covariance_third_order_obs_key = obs_key_autocorr
+        𝓂.caches.valid_for.covariance_third_order_obs_key = obs_key
 
-        # Cache autocorrelation
-        if size(𝓂.caches.covariance_third_order_autocorr) != size(autocorr)
-            𝓂.caches.covariance_third_order_autocorr = Matrix{Float64}(undef, size(autocorr)...)
+        if with_autocorr
+            # Cache autocorrelation
+            if size(𝓂.caches.covariance_third_order_autocorr) != size(autocorr)
+                𝓂.caches.covariance_third_order_autocorr = Matrix{Float64}(undef, size(autocorr)...)
+            end
+            copyto!(𝓂.caches.covariance_third_order_autocorr, autocorr)
+            𝓂.caches.valid_for.covariance_third_order_autocorr = Float64.(parameters)
+            𝓂.caches.valid_for.covariance_third_order_autocorr_obs_key = obs_key
+            𝓂.caches.valid_for.covariance_third_order_autocorr_periods = collect(Int, autocorrelation_periods)
         end
-        copyto!(𝓂.caches.covariance_third_order_autocorr, autocorr)
-        𝓂.caches.valid_for.covariance_third_order_autocorr = Float64.(parameters)
-        𝓂.caches.valid_for.covariance_third_order_autocorr_obs_key = obs_key_autocorr
-        𝓂.caches.valid_for.covariance_third_order_autocorr_periods = collect(Int, autocorrelation_periods)
     end
 
     return Σʸ₃, μʸ₂, autocorr, SS_and_pars, all_solved
+end
+
+# Sorted indices of the variables whose moments are requested (cache key).
+function moments_observables_key(observables, covariance, 𝓂::ℳ)::Vector{Int}
+    observables == :full_covar && return collect(1:𝓂.constants.post_model_macro.nVars)
+    obs_idx = parse_variables_input_to_index(observables, 𝓂.constants) |> sort
+    covariance == Symbol[] && return collect(obs_idx)
+    covar_idx = parse_variables_input_to_index(covariance, 𝓂.constants) |> sort
+    return sort(union(obs_idx, covar_idx))
+end
+
+
+function calculate_third_order_moments_with_autocorrelation(parameters::Vector{T}, 
+                                            observables::Union{Symbol_input,String_input},
+                                            𝓂::ℳ; 
+                                            autocorrelation_periods::U = 1:5,
+                                            third_order_block_lyapunov_method::Bool = false,
+                                            covariance::Union{Symbol_input,String_input} = Symbol[],
+                                            opts::CalculationOptions = merge_calculation_options())::Tuple{Matrix{T}, Vector{T}, Matrix{T}, Vector{T}, Bool} where {U, T <: Real}
+    out = third_order_moments_core(parameters, observables, 𝓂, autocorrelation_periods, covariance, third_order_block_lyapunov_method, opts)
+    out === nothing && return zeros(T,0,0), zeros(T,0), zeros(T,0,0), zeros(T,0), false
+    return out
 end
 
 function calculate_third_order_moments(parameters::Vector{T}, 
@@ -2660,328 +2507,13 @@ function calculate_third_order_moments(parameters::Vector{T},
                                             covariance::Union{Symbol_input,String_input} = Symbol[],
                                             third_order_block_lyapunov_method::Bool = false,
                                             opts::CalculationOptions = merge_calculation_options())::Tuple{Matrix{T}, Vector{T}, Vector{T}, Bool} where T <: Real
-    second_order_moments = calculate_second_order_moments_with_covariance(parameters, 𝓂; opts = opts)
-
-    Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr_tmp, ŝ_to_ŝ₂, ŝ_to_y₂, Σʸ₁, Σᶻ₁, SS_and_pars, 𝐒₁, ∇₁, 𝐒₂_raw, ∇₂, solved = second_order_moments
-
-    if !solved
+    out = third_order_moments_core(parameters, observables, 𝓂, nothing, covariance, third_order_block_lyapunov_method, opts)
+    if out === nothing
         nVars = 𝓂.constants.post_model_macro.nVars
         return fill(T(NaN), nVars, nVars), fill(T(NaN), nVars), fill(T(NaN), nVars), false
     end
-
-    # Check 3rd-order covariance cache: if valid for current parameters AND same observables/covariance, skip
-    nVars_check = 𝓂.constants.post_model_macro.nVars
-    obs_key = if observables == :full_covar
-        collect(1:nVars_check)
-    else
-        obs_idx = parse_variables_input_to_index(observables, 𝓂.constants) |> sort
-        if covariance == Symbol[]
-            collect(obs_idx)
-        else
-            covar_idx = parse_variables_input_to_index(covariance, 𝓂.constants) |> sort
-            sort(union(obs_idx, covar_idx))
-        end
-    end
-    cached_covar_3rd = 𝓂.caches.covariance_third_order
-    if T === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.covariance_third_order, parameters) &&
-       !isempty(cached_covar_3rd) && size(cached_covar_3rd) == (nVars_check, nVars_check) &&
-       𝓂.caches.valid_for.covariance_third_order_obs_key == obs_key
-        return cached_covar_3rd, μʸ₂, SS_and_pars, true
-    end
-
-    # Expand compressed 𝐒₂_raw to full for moments computation
-    𝐒₂ = (sparse(𝐒₂_raw) * 𝓂.constants.second_order.𝐔₂)::SparseMatrixCSC{T, Int}  # was: dense_to_sparse
-
-    ensure_moments_constants!(𝓂.constants)
-    so = 𝓂.constants.second_order
-    to = 𝓂.constants.third_order
-
-    ∇₃ = calculate_third_order_derivatives(parameters, SS_and_pars, 𝓂.caches, 𝓂.functions.third_order_derivatives, 𝓂.workspaces)# * 𝓂.constants.third_order.𝐔∇₃
-
-    𝐒₃, solved3 = calculate_third_order_solution(∇₁, ∇₂, ∇₃, 𝐒₁, 𝐒₂_raw, 
-                                                𝓂.constants,
-                                                𝓂.workspaces,
-                                                𝓂.caches;
-                                                initial_guess = 𝓂.caches.third_order_solution,
-                                                opts = opts, parameter_values = parameters)
-
-    update_perturbation_counter!(𝓂.counters, solved3, order = 3)
-    
-    if !solved3
-        nVars = 𝓂.constants.post_model_macro.nVars
-        return fill(T(NaN), nVars, nVars), fill(T(NaN), nVars), fill(T(NaN), nVars), false
-    end
-
-    𝐒₃ *= 𝓂.constants.third_order.𝐔₃
-
-    𝐒₃ = sparse(𝐒₃) # ensure stable sparse type
-    
-    orders = determine_efficient_order(𝐒₁, 𝐒₂, 𝐒₃, 𝓂.constants, observables, covariance = covariance, tol = opts.tol.third_order.dependencies_tol)
-
-    nᵉ = 𝓂.constants.post_model_macro.nExo
-
-    kron_e_e = so.kron_e_e
-    kron_v_v = so.kron_v_v
-    kron_e_v = to.kron_e_v
-    e_in_s⁺ = so.e_in_s⁺
-    v_in_s⁺ = so.v_in_s⁺
-
-    # precalc second order
-    ## covariance
-    e⁴ = so.e4
-
-    # precalc third order
-    e⁶ = to.e6
-
-    # cached reshaped matrices and vec(I)
-    vec_Iₑ = so.vec_Iₑ
-    e4_nᵉ²_nᵉ² = so.e4_nᵉ²_nᵉ²
-    e4_nᵉ_nᵉ³ = so.e4_nᵉ_nᵉ³
-    e4_minus_vecIₑ_outer = so.e4_minus_vecIₑ_outer
-    e6_nᵉ³_nᵉ³ = to.e6_nᵉ³_nᵉ³
-
-    # Expand compressed Σᶻ₂ (block 3 is vech-compressed) back to full form for third-order indexing
-    nˢ_full = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
-    sub_idx_full = ensure_moments_substate_indices!(𝓂, nˢ_full)
-    D₂ˢ_full = sub_idx_full.D₂ˢ
-    n₂ˢ_full = size(D₂ˢ_full, 2)
-    E₂_exp = [sparse(ℒ.I, 2*nˢ_full, 2*nˢ_full)  spzeros(2*nˢ_full, n₂ˢ_full)
-              spzeros(nˢ_full^2, 2*nˢ_full)        D₂ˢ_full]
-    Σᶻ₂ = E₂_exp * Σᶻ₂ * E₂_exp'
-
-    Σʸ₃ = zeros(T, size(Σʸ₂))
-
-    solved_lyapunov = true
-
-    # Threads.@threads for ords in orders 
-    for ords in orders 
-        variance_observable, dependencies_all_vars = ords
-
-        sort!(variance_observable)
-
-        sort!(dependencies_all_vars)
-
-        dependencies = intersect(𝓂.constants.post_model_macro.past_not_future_and_mixed, dependencies_all_vars)
-
-        obs_in_y = indexin(variance_observable, 𝓂.constants.post_model_macro.var)
-
-        dependencies_in_states_idx = indexin(dependencies, 𝓂.constants.post_model_macro.past_not_future_and_mixed)
-
-        dependencies_in_var_idx = Int.(indexin(dependencies, 𝓂.constants.post_model_macro.var))
-
-        nˢ = length(dependencies)
-
-        iˢ = dependencies_in_var_idx
-
-        Σ̂ᶻ₁ = Σʸ₁[iˢ, iˢ]
-
-        dependencies_extended_idx = vcat(dependencies_in_states_idx, 
-                dependencies_in_states_idx .+ 𝓂.constants.post_model_macro.nPast_not_future_and_mixed, 
-                findall(ℒ.kron(𝓂.constants.post_model_macro.past_not_future_and_mixed .∈ (intersect(𝓂.constants.post_model_macro.past_not_future_and_mixed,dependencies),), 𝓂.constants.post_model_macro.past_not_future_and_mixed .∈ (intersect(𝓂.constants.post_model_macro.past_not_future_and_mixed,dependencies),))) .+ 2*𝓂.constants.post_model_macro.nPast_not_future_and_mixed)
-        
-        Σ̂ᶻ₂ = Σᶻ₂[dependencies_extended_idx, dependencies_extended_idx]
-        
-        Δ̂μˢ₂ = Δμˢ₂[dependencies_in_states_idx]
-
-        s_in_s⁺ = BitVector(vcat(𝓂.constants.post_model_macro.past_not_future_and_mixed .∈ (dependencies,), zeros(Bool, nᵉ + 1)))
-
-        substate_indices = ensure_moments_substate_indices!(𝓂, nˢ)
-        I_plus_s_s = substate_indices.I_plus_s_s
-        e_es = substate_indices.e_es
-        e_ss = substate_indices.e_ss
-        ss_s = substate_indices.ss_s
-        s_s = substate_indices.s_s
-        D₂ˢ = substate_indices.D₂ˢ
-        L₂ˢ = substate_indices.L₂ˢ
-        D₃ˢ = substate_indices.D₃ˢ
-        L₃ˢ = substate_indices.L₃ˢ
-        n₂ˢ = size(D₂ˢ, 2)
-        n₃ˢ = size(D₃ˢ, 2)
-
-        # first order
-        s_to_y₁ = 𝐒₁[obs_in_y,:][:,dependencies_in_states_idx]
-        e_to_y₁ = 𝐒₁[obs_in_y,:][:, (𝓂.constants.post_model_macro.nPast_not_future_and_mixed + 1):end]
-        
-        s_to_s₁ = 𝐒₁[iˢ, dependencies_in_states_idx]
-        e_to_s₁ = 𝐒₁[iˢ, (𝓂.constants.post_model_macro.nPast_not_future_and_mixed + 1):end]
-
-        # second order
-        dep_kron = ensure_moments_dependency_kron_indices!(𝓂, dependencies, s_in_s⁺)
-        kron_s_s = dep_kron.kron_s_s
-        kron_s_e = dep_kron.kron_s_e
-
-        s_s_to_y₂ = 𝐒₂[obs_in_y,:][:, kron_s_s]
-        e_e_to_y₂ = 𝐒₂[obs_in_y,:][:, kron_e_e]
-        s_e_to_y₂ = 𝐒₂[obs_in_y,:][:, kron_s_e]
-
-        s_s_to_s₂ = 𝐒₂[iˢ, kron_s_s] |> collect
-        e_e_to_s₂ = 𝐒₂[iˢ, kron_e_e]
-        v_v_to_s₂ = 𝐒₂[iˢ, kron_v_v] |> collect
-        s_e_to_s₂ = 𝐒₂[iˢ, kron_s_e]
-
-        s_to_s₁_by_s_to_s₁ = ℒ.kron(s_to_s₁, s_to_s₁) |> collect
-        e_to_s₁_by_e_to_s₁ = ℒ.kron(e_to_s₁, e_to_s₁)
-        s_to_s₁_by_e_to_s₁ = ℒ.kron(s_to_s₁, e_to_s₁)
-        s_to_s₁_by_s_to_s₁_c = L₂ˢ * s_to_s₁_by_s_to_s₁ * D₂ˢ
-
-        # third order
-        kron_s_v = dep_kron.kron_s_v
-
-        𝐒₃_y = 𝐒₃[obs_in_y, :]
-        𝐒₃_s = 𝐒₃[iˢ, :]
-
-        s_s_s_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_s_s, s_in_s⁺)]
-        s_s_e_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_s_s, e_in_s⁺)]
-        s_e_e_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_s_e, e_in_s⁺)]
-        e_e_e_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_e_e, e_in_s⁺)]
-        s_v_v_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_s_v, v_in_s⁺)]
-        e_v_v_to_y₃ = 𝐒₃_y[:, ℒ.kron(kron_e_v, v_in_s⁺)]
-
-        s_s_s_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_s_s, s_in_s⁺)]
-        s_s_e_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_s_s, e_in_s⁺)]
-        s_e_e_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_s_e, e_in_s⁺)]
-        e_e_e_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_e_e, e_in_s⁺)]
-        s_v_v_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_s_v, v_in_s⁺)]
-        e_v_v_to_s₃ = 𝐒₃_s[:, ℒ.kron(kron_e_v, v_in_s⁺)]
-
-        # Set up pruned state transition sub-blocks
-        N_upper = 2 * nˢ + n₂ˢ
-        N_lower = nˢ + nˢ^2 + n₃ˢ
-
-        A_UU = [s_to_s₁                spzeros(nˢ, nˢ + n₂ˢ)
-                spzeros(nˢ, nˢ) s_to_s₁   s_s_to_s₂ / 2 * D₂ˢ
-                spzeros(n₂ˢ, 2 * nˢ)               s_to_s₁_by_s_to_s₁_c]
-
-        A_LU = [s_v_v_to_s₃ / 2                    spzeros(nˢ, nˢ + n₂ˢ)
-                ℒ.kron(s_to_s₁,v_v_to_s₂ / 2)    spzeros(nˢ^2, nˢ + n₂ˢ)
-                spzeros(n₃ˢ, 2 * nˢ + n₂ˢ)]
-
-        A_LL = [s_to_s₁           s_s_to_s₂             s_s_s_to_s₃ / 6 * D₃ˢ
-                spzeros(nˢ^2, nˢ) s_to_s₁_by_s_to_s₁  ℒ.kron(s_to_s₁,s_s_to_s₂ / 2) * D₃ˢ
-                spzeros(n₃ˢ, nˢ + nˢ^2)               eliminated_kron(L₃ˢ, s_to_s₁, s_to_s₁_by_s_to_s₁) * D₃ˢ]
-
-        ê_to_ŝ₃ = [ e_to_s₁   spzeros(nˢ,nᵉ^2 + 2*nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                            spzeros(nˢ,nᵉ)  e_e_to_s₂ / 2   s_e_to_s₂   spzeros(nˢ,nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                            spzeros(n₂ˢ,nᵉ)  L₂ˢ * e_to_s₁_by_e_to_s₁  L₂ˢ * I_plus_s_s * s_to_s₁_by_e_to_s₁  spzeros(n₂ˢ, nᵉ * nˢ + nᵉ * nˢ^2 + nᵉ^2 * nˢ + nᵉ^3)
-                                            e_v_v_to_s₃ / 2    spzeros(nˢ,nᵉ^2 + nᵉ * nˢ)  s_e_to_s₂    s_s_e_to_s₃ / 2    s_e_e_to_s₃ / 2    e_e_e_to_s₃ / 6
-                                            ℒ.kron(e_to_s₁, v_v_to_s₂ / 2)    spzeros(nˢ^2, nᵉ^2 + nᵉ * nˢ)      s_s * s_to_s₁_by_e_to_s₁    ℒ.kron(s_to_s₁, s_e_to_s₂) + s_s * ℒ.kron(s_s_to_s₂ / 2, e_to_s₁)  ℒ.kron(s_to_s₁, e_e_to_s₂ / 2) + s_s * ℒ.kron(s_e_to_s₂, e_to_s₁)  ℒ.kron(e_to_s₁, e_e_to_s₂ / 2)
-                                            spzeros(n₃ˢ, nᵉ + nᵉ^2 + 2*nᵉ * nˢ) (eliminated_kron(L₃ˢ, s_to_s₁_by_s_to_s₁, e_to_s₁) + eliminated_kron(L₃ˢ, s_to_s₁, s_s * s_to_s₁_by_e_to_s₁) + eliminated_kron(L₃ˢ, e_to_s₁, s_to_s₁_by_s_to_s₁) * e_ss)   (eliminated_kron(L₃ˢ, s_to_s₁_by_e_to_s₁, e_to_s₁) + eliminated_kron(L₃ˢ, e_to_s₁, s_to_s₁_by_e_to_s₁) * e_es + eliminated_kron(L₃ˢ, e_to_s₁, s_s * s_to_s₁_by_e_to_s₁) * e_es)  eliminated_kron(L₃ˢ, e_to_s₁, e_to_s₁_by_e_to_s₁)]
-
-        ŝ_to_y₃ = [s_to_y₁ + s_v_v_to_y₃ / 2  s_to_y₁  s_s_to_y₂ / 2 * D₂ˢ   s_to_y₁    s_s_to_y₂     s_s_s_to_y₃ / 6 * D₃ˢ]
-
-        ê_to_y₃ = [e_to_y₁ + e_v_v_to_y₃ / 2  e_e_to_y₂ / 2  s_e_to_y₂   s_e_to_y₂     s_s_e_to_y₃ / 2    s_e_e_to_y₃ / 2    e_e_e_to_y₃ / 6]
-
-        μˢ₃δμˢ₁ = reshape((ℒ.I(size(s_to_s₁_by_s_to_s₁, 1)) - s_to_s₁_by_s_to_s₁) \ vec( 
-                                    (s_s_to_s₂  * reshape(ss_s * vec(Σ̂ᶻ₂[2 * nˢ + 1 : end, nˢ + 1:2*nˢ] + vec(Σ̂ᶻ₁) * Δ̂μˢ₂'),nˢ^2, nˢ) +
-                                    s_s_s_to_s₃ * reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end , 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ^3, nˢ) / 6 +
-                                    s_e_e_to_s₃ * ℒ.kron(Σ̂ᶻ₁, vec_Iₑ) / 2 +
-                                    s_v_v_to_s₃ * Σ̂ᶻ₁ / 2) * s_to_s₁' +
-                                    (s_e_to_s₂  * ℒ.kron(Δ̂μˢ₂,ℒ.I(nᵉ)) +
-                                    e_e_e_to_s₃ * e4_nᵉ_nᵉ³' / 6 +
-                                    s_s_e_to_s₃ * ℒ.kron(vec(Σ̂ᶻ₁), ℒ.I(nᵉ)) / 2 +
-                                    e_v_v_to_s₃ * ℒ.I(nᵉ) / 2) * e_to_s₁'
-                                    ), nˢ, nˢ)
-
-        Γ₃ = [ ℒ.I(nᵉ)             spzeros(nᵉ, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Δ̂μˢ₂', ℒ.I(nᵉ))  ℒ.kron(vec(Σ̂ᶻ₁)', ℒ.I(nᵉ)) spzeros(nᵉ, nˢ * nᵉ^2)    e4_nᵉ_nᵉ³
-                spzeros(nᵉ^2, nᵉ)    e4_minus_vecIₑ_outer     spzeros(nᵉ^2, 2*nˢ*nᵉ + nˢ^2*nᵉ + nˢ*nᵉ^2 + nᵉ^3)
-                spzeros(nˢ * nᵉ, nᵉ + nᵉ^2)    ℒ.kron(Σ̂ᶻ₁, ℒ.I(nᵉ))   spzeros(nˢ * nᵉ, nˢ*nᵉ + nˢ^2*nᵉ + nˢ*nᵉ^2 + nᵉ^3)
-                ℒ.kron(Δ̂μˢ₂,ℒ.I(nᵉ))    spzeros(nᵉ * nˢ, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Σ̂ᶻ₂[nˢ + 1:2*nˢ,nˢ + 1:2*nˢ] + Δ̂μˢ₂ * Δ̂μˢ₂',ℒ.I(nᵉ)) ℒ.kron(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)',ℒ.I(nᵉ))   spzeros(nᵉ * nˢ, nˢ * nᵉ^2) ℒ.kron(Δ̂μˢ₂, e4_nᵉ_nᵉ³)
-                ℒ.kron(vec(Σ̂ᶻ₁), ℒ.I(nᵉ))  spzeros(nᵉ * nˢ^2, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Σ̂ᶻ₂[2 * nˢ + 1 : end, nˢ + 1:2*nˢ] + vec(Σ̂ᶻ₁) * Δ̂μˢ₂', ℒ.I(nᵉ))  ℒ.kron(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', ℒ.I(nᵉ))   spzeros(nᵉ * nˢ^2, nˢ * nᵉ^2)  ℒ.kron(vec(Σ̂ᶻ₁), e4_nᵉ_nᵉ³)
-                spzeros(nˢ*nᵉ^2, nᵉ + nᵉ^2 + 2*nᵉ * nˢ + nˢ^2*nᵉ)   ℒ.kron(Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)    spzeros(nˢ*nᵉ^2,nᵉ^3)
-                e4_nᵉ_nᵉ³'  spzeros(nᵉ^3, nᵉ^2 + nᵉ * nˢ)    ℒ.kron(Δ̂μˢ₂', e4_nᵉ_nᵉ³')     ℒ.kron(vec(Σ̂ᶻ₁)', e4_nᵉ_nᵉ³')  spzeros(nᵉ^3, nˢ*nᵉ^2)     e6_nᵉ³_nᵉ³]
-
-
-        Eᴸᶻ = [ spzeros(nᵉ + nᵉ^2 + 2*nᵉ*nˢ + nᵉ*nˢ^2, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)
-                ℒ.kron(Σ̂ᶻ₁,vec_Iₑ)   spzeros(nˢ*nᵉ^2, nˢ + n₂ˢ)  ℒ.kron(μˢ₃δμˢ₁',vec_Iₑ)    ℒ.kron(reshape(ss_s * vec(Σ̂ᶻ₂[nˢ + 1:2*nˢ,2 * nˢ + 1 : end] + Δ̂μˢ₂ * vec(Σ̂ᶻ₁)'), nˢ, nˢ^2), vec_Iₑ)  ℒ.kron(reshape(Σ̂ᶻ₂[2 * nˢ + 1 : end, 2 * nˢ + 1 : end] + vec(Σ̂ᶻ₁) * vec(Σ̂ᶻ₁)', nˢ, nˢ^3) * L₃ˢ', vec_Iₑ)
-                spzeros(nᵉ^3, 3*nˢ + n₂ˢ + nˢ^2 + n₃ˢ)]
-        
-        droptol!(A_UU, eps())
-        droptol!(A_LU, eps())
-        droptol!(A_LL, eps())
-        droptol!(ê_to_ŝ₃, eps())
-        droptol!(Eᴸᶻ, eps())
-        droptol!(Γ₃, eps())
-
-        # Third-order Lyapunov solve
-        if third_order_block_lyapunov_method
-            # Block-triangular: reuse second-order covariance
-            E₂_comp = [sparse(ℒ.I, 2*nˢ, 2*nˢ)  spzeros(2*nˢ, nˢ^2)
-                        spzeros(n₂ˢ, 2*nˢ)       L₂ˢ]
-            Σ̂ᶻ₂_compressed = E₂_comp * Σ̂ᶻ₂ * E₂_comp'
-
-            # Compute C sub-blocks directly (avoid building full N×N matrix)
-            ê_U = ê_to_ŝ₃[1:N_upper, :]
-            ê_L = ê_to_ŝ₃[(N_upper+1):end, :]
-            E_cU = Eᴸᶻ[:, 1:N_upper]
-            E_cL = Eᴸᶻ[:, (N_upper+1):end]
-
-            Q = E_cU * A_LU' + E_cL * A_LL'
-            R = E_cU * A_UU'
-            C_LU = ê_L * (Γ₃ * ê_U' + R) + Q' * ê_U'
-            eQ = ê_L * Q
-            C_LL = sparse_ABAt(ê_L, Γ₃) + eQ + eQ'
-            droptol!(C_LU, eps())
-            droptol!(C_LL, eps())
-
-            Σᶻ₃, info = solve_block_triangular_lyapunov(float64_matrix_if(T, A_UU), float64_matrix_if(T, A_LU), float64_matrix_if(T, A_LL),
-                                                          float64_matrix_if(T, C_LU), float64_matrix_if(T, C_LL),
-                                                          float64_matrix_if(T, Σ̂ᶻ₂_compressed),
-                                                          𝓂.workspaces, opts,
-                                                          n₃ˢ = n₃ˢ)
-        else
-            ŝ_to_ŝ₃ = [A_UU spzeros(N_upper, N_lower); A_LU A_LL]
-
-            info = false
-            Σᶻ₃ = zeros(T, 0, 0)   # placeholder, overwritten whenever `info` is false
-            if PRUNED_THIRD_ORDER_STRUCTURED_COVARIANCE[]
-                Σᶻ₃, info = solve_pruned_third_order_covariance_structured(float64_matrix_if(T, ŝ_to_ŝ₃), ê_to_ŝ₃, Γ₃, Eᴸᶻ,
-                                        s_to_s₁, Σ̂ᶻ₁, Σ̂ᶻ₂, nˢ, D₂ˢ, L₂ˢ, D₃ˢ, L₃ˢ,
-                                        𝓂.workspaces, opts,
-                                        has_unit_roots = 𝓂.caches.has_unit_roots)
-            end
-
-            if !info
-                A = ê_to_ŝ₃ * Eᴸᶻ * ŝ_to_ŝ₃'
-                droptol!(A, eps())
-
-                C = sparse_ABAt(ê_to_ŝ₃, Γ₃) + A + A'
-                droptol!(C, eps())
-
-                lyap_ws_3rd = ensure_lyapunov_workspace!(𝓂.workspaces, size(ŝ_to_ŝ₃, 1), :third_order)
-                Σᶻ₃, info = solve_lyapunov_equation(float64_matrix_if(T, ŝ_to_ŝ₃), float64_matrix_if(T, C), lyap_ws_3rd,
-                                            lyapunov_algorithm = opts.lyapunov_algorithm,
-                                            tol = opts.tol.third_order.lyapunov,
-                                            verbose = opts.verbose,
-                                            has_unit_roots = 𝓂.caches.has_unit_roots)
-            end
-        end
-
-        if !info
-            nVars = 𝓂.constants.post_model_macro.nVars
-            return fill(T(NaN), nVars, nVars), fill(T(NaN), nVars), fill(T(NaN), nVars), false
-        end
-    
-        solved_lyapunov = solved_lyapunov && info
-
-        Σʸ₃tmp = ŝ_to_y₃ * Σᶻ₃ * ŝ_to_y₃' + sparse_ABAt(ê_to_y₃, Γ₃) + ê_to_y₃ * Eᴸᶻ * ŝ_to_y₃' + ŝ_to_y₃ * Eᴸᶻ' * ê_to_y₃'
-        for obs in variance_observable
-            Σʸ₃[indexin([obs], 𝓂.constants.post_model_macro.var), indexin(variance_observable, 𝓂.constants.post_model_macro.var)] = Σʸ₃tmp[indexin([obs], variance_observable), :]
-        end
-    end
-
-    # Cache the 3rd-order result for reuse
-    all_solved = solved && solved3 && solved_lyapunov
-    if T === Float64 && all_solved
-        if size(𝓂.caches.covariance_third_order) != size(Σʸ₃)
-            𝓂.caches.covariance_third_order = Matrix{Float64}(undef, size(Σʸ₃)...)
-        end
-        copyto!(𝓂.caches.covariance_third_order, Σʸ₃)
-        𝓂.caches.valid_for.covariance_third_order = Float64.(parameters)
-        𝓂.caches.valid_for.covariance_third_order_obs_key = obs_key
-    end
-
-    return Σʸ₃, μʸ₂, SS_and_pars, all_solved
+    Σʸ₃, μʸ₂, _, SS_and_pars, solved = out
+    return Σʸ₃, μʸ₂, SS_and_pars, solved
 end
 
 

@@ -47,7 +47,7 @@ function apply_qr_transpose_left!(dest::AbstractMatrix{R},
                                   qr_orm_dims::NTuple{3, Int},
                                   qr_ws;
                                   use_fastlapack_qr::Bool = true) where {R <: AbstractFloat}
-    ℒ.mul!(dest, Q.Q', src) # dest = Q' * src
+    mul_dense!(dest, Q.Q', src) # dest = Q' * src
     return qr_orm_ws, qr_orm_dims
 end
 

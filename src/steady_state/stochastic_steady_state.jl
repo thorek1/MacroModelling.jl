@@ -548,7 +548,7 @@ end
 function third_order_sss_map!(x̂::AbstractVector{Float64}, ∂x::AbstractMatrix{Float64},
                               A::AbstractMatrix{Float64}, B::SparseMatrixCSC{Float64},
                               C::SparseMatrixCSC{Float64}, x_aug::AbstractVector{Float64}, nPast::Int)
-    ℒ.mul!(x̂, A, view(x_aug, 1:nPast))
+    mul_dense!(x̂, A, view(x_aug, 1:nPast))
     copyto!(∂x, A)
     packed_quadratic_value_jacobian!(x̂, ∂x, B, x_aug, nPast)
     packed_cubic_value_jacobian!(x̂, ∂x, C, x_aug, nPast)

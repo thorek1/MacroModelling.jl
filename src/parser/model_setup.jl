@@ -995,7 +995,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             ∇₂_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,1:nps], transpose = false)
 
 
-            func_∇₂_parameters = build_symbolic_function(∇₂_parameters_mat, [𝔓, 𝔙])
+            func_∇₂_parameters = build_interpreted_symbolic_function(∇₂_parameters_mat, [𝔓, 𝔙])
 
             𝓂.caches.hessian_parameters = buffer_parameters
         
@@ -1003,7 +1003,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             ∇₂_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[2][2][:,nps+1:end], transpose = false)
 
 
-            func_∇₂_SS_and_pars = build_symbolic_function(∇₂_SS_and_pars_mat, [𝔓, 𝔙])
+            func_∇₂_SS_and_pars = build_interpreted_symbolic_function(∇₂_SS_and_pars_mat, [𝔓, 𝔙])
 
             𝓂.caches.hessian_SS_and_pars = buffer_SS_and_pars
             
@@ -1041,7 +1041,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             ∇₃_parameters_mat, buffer_parameters, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,1:nps], transpose = false)
 
 
-            func_∇₃_parameters = build_symbolic_function(∇₃_parameters_mat, [𝔓, 𝔙])
+            func_∇₃_parameters = build_interpreted_symbolic_function(∇₃_parameters_mat, [𝔓, 𝔙])
 
             𝓂.caches.third_order_derivatives_parameters = buffer_parameters
         
@@ -1049,7 +1049,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
             ∇₃_SS_and_pars_mat, buffer_SS_and_pars, lennz = prepare_sensitivity_buffer(derivatives[3][2][:,nps+1:end], transpose = false)
 
 
-            func_∇₃_SS_and_pars = build_symbolic_function(∇₃_SS_and_pars_mat, [𝔓, 𝔙])
+            func_∇₃_SS_and_pars = build_interpreted_symbolic_function(∇₃_SS_and_pars_mat, [𝔓, 𝔙])
 
             𝓂.caches.third_order_derivatives_SS_and_pars = buffer_SS_and_pars
             

@@ -53,9 +53,9 @@ function pruned_state_update_2nd_order!(
     aug2[n_past + 1] = 0.0
     copyto!(aug2, n_past + 2, zero_dir, 1, length(zero_dir))
     compressed_kron²_power!(kk, aug1)
-    ℒ.mul!(new_s1, 𝐒[1], aug1)
-    ℒ.mul!(new_s2, 𝐒[1], aug2)
-    ℒ.mul!(new_s2, 𝐒[2], kk, 0.5, 1.0)
+    mul_dense!(new_s1, 𝐒[1], aug1)
+    mul_dense!(new_s2, 𝐒[1], aug2)
+    mul_dense!(new_s2, 𝐒[2], kk, 0.5, 1.0)
     return nothing
 end
 
@@ -80,12 +80,12 @@ function pruned_state_update_3rd_order!(
     compressed_kron²_power!(k11, aug1)
     compressed_kron²!(k12̂, aug1̂, aug2)
     compressed_kron³_power!(k111, aug1)
-    ℒ.mul!(new_s1, 𝐒[1], aug1)
-    ℒ.mul!(new_s2, 𝐒[1], aug2)
-    ℒ.mul!(new_s2, 𝐒[2], k11, 0.5, 1.0)
-    ℒ.mul!(new_s3, 𝐒[1], aug3)
-    ℒ.mul!(new_s3, 𝐒[2], k12̂, 1.0, 1.0)
-    ℒ.mul!(new_s3, 𝐒[3], k111, 1/6, 1.0)
+    mul_dense!(new_s1, 𝐒[1], aug1)
+    mul_dense!(new_s2, 𝐒[1], aug2)
+    mul_dense!(new_s2, 𝐒[2], k11, 0.5, 1.0)
+    mul_dense!(new_s3, 𝐒[1], aug3)
+    mul_dense!(new_s3, 𝐒[2], k12̂, 1.0, 1.0)
+    mul_dense!(new_s3, 𝐒[3], k111, 1/6, 1.0)
     return nothing
 end
 
@@ -121,10 +121,10 @@ function advance_aumann_shapley_pruned_2nd_warmup!(
             # C₂ is symmetric, so d C₂(a₁, a₁) = 2 C₂(da₁, a₁).
             compressed_kron²!(dk₁₁, da₁, a₁)
 
-            ℒ.mul!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
-            ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
+            mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+            mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
             # The outer 1/2 cancels the derivative's factor of 2.
-            ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+            mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
 
             copyto!(ds₁ᵢ[i], ds₁ᵢ⁺[i])
             copyto!(ds₂ᵢ[i], ds₂ᵢ⁺[i])
@@ -182,14 +182,14 @@ function advance_aumann_shapley_pruned_3rd_warmup!(
             # C₃ is symmetric, so d C₃(a₁, a₁, a₁) = 3 C₃(da₁, a₁, a₁).
             compressed_kron³!(dk₁₁₁, da₁, a₁, a₁)
 
-            ℒ.mul!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
-            ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
+            mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+            mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
             # The outer 1/2 cancels the pair derivative's factor of 2.
-            ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
-            ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[1], da₃)
-            ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[2], dk₁₂⁰, 1.0, 1.0)
+            mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+            mul_dense!(ds₃ᵢ⁺[i], 𝐒[1], da₃)
+            mul_dense!(ds₃ᵢ⁺[i], 𝐒[2], dk₁₂⁰, 1.0, 1.0)
             # The outer 1/6 times the cubic derivative's factor of 3 is 1/2.
-            ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[3], dk₁₁₁, 1/2, 1.0)
+            mul_dense!(ds₃ᵢ⁺[i], 𝐒[3], dk₁₁₁, 1/2, 1.0)
 
             copyto!(ds₁ᵢ[i], ds₁ᵢ⁺[i])
             copyto!(ds₂ᵢ[i], ds₂ᵢ⁺[i])
@@ -365,10 +365,10 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
                 compressed_kron²!(dk₁₁, da₁, a₁)
 
                 # Plain form: ds₁ᵢ⁺ = S1 * da₁
-                ℒ.mul!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+                mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
                 # The outer 1/2 cancels the derivative's factor of 2.
-                ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
-                ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
 
                 @inbounds for v in 1:nᵥ
                     decomposition[v, i, t] += wₖ * (ds₁ᵢ⁺[i][v] + ds₂ᵢ⁺[i][v])
@@ -602,16 +602,16 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
                 compressed_kron³!(dk₁₁₁, da₁, a₁, a₁)
 
                 # Plain form: ds₁ᵢ⁺ = S1 * da₁
-                ℒ.mul!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+                mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
                 # Plain form: ds₂ᵢ⁺ = S1 * da₂ + 0.5 * S2 * d(a₁⊗a₁)
-                ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
                 # The outer 1/2 cancels the pair derivative's factor of 2.
-                ℒ.mul!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
                 # Plain form: ds₃ᵢ⁺ = S1 * da₃ + S2 * d(a₁⁰⊗a₂) + (1/6) * S3 * d(a₁⊗a₁⊗a₁)
-                ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[1], da₃)
-                ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[2], dk₁₂⁰, 1.0, 1.0)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒[1], da₃)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒[2], dk₁₂⁰, 1.0, 1.0)
                 # The outer 1/6 times the cubic derivative's factor of 3 is 1/2.
-                ℒ.mul!(ds₃ᵢ⁺[i], 𝐒[3], dk₁₁₁, 1/2, 1.0)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒[3], dk₁₁₁, 1/2, 1.0)
 
                 @inbounds for v in 1:nᵥ
                     decomposition[v, i, t] += wₖ * (

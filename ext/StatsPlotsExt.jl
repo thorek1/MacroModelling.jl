@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, decompose_name, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -3974,172 +3974,34 @@ function plot_solution(𝓂::ℳ,
                         lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
                         caching::Bool = DEFAULT_CACHING,
                         use_workspaces::Bool = DEFAULT_USE_WORKSPACES)
-    # @nospecialize # reduce compile time                    
-    
-    if !caching invalidate_cache_validity!(𝓂) end
-    orig_ws = 𝓂.workspaces
-    if !use_workspaces 𝓂.workspaces = fresh_workspaces(orig_ws) end
-
-    opts = merge_calculation_options(tol = tol, verbose = verbose,
-                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
-                        sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
-                        sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
-                        lyapunov_algorithm = lyapunov_algorithm)
-
-    warn_irrelevant_tol(tol, algorithm; needs_covariance = true)
-    gr_back, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
-
-    state = state isa Symbol ? state : state |> Meta.parse |> replace_indices
-
-    @assert state ∈ 𝓂.constants.post_model_macro.past_not_future_and_mixed "Invalid state. Choose one from:"*repr(replace_indices_in_symbol.(𝓂.constants.post_model_macro.past_not_future_and_mixed))
-
-    @assert algorithm ∈ [:third_order, :pruned_third_order, :second_order, :pruned_second_order, :first_order] "Invalid algorithm. Choose one of: :third_order, :pruned_third_order, :second_order, :pruned_second_order, :first_order"
-
-    ignore_obc, occasionally_binding_constraints, _ = process_ignore_obc_flag(:all_excluding_obc, ignore_obc, 𝓂)
-    
-    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters, obc = occasionally_binding_constraints)
-
-    SS_and_std = get_moments(𝓂, 
-                            derivatives = false,
-                            parameters = parameters,
-                            steady_state_function = steady_state_function,
-                            variables = :all,
-                            quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
-                            sylvester_algorithm = sylvester_algorithm,
-                            lyapunov_algorithm = lyapunov_algorithm,
-                            tol = tol,
-                            verbose = verbose,
-                            caching = caching,
-                            use_workspaces = use_workspaces)
-
-    SS_and_std[:non_stochastic_steady_state] = SS_and_std[:non_stochastic_steady_state] isa KeyedArray ? axiskeys(SS_and_std[:non_stochastic_steady_state],1) isa Vector{String} ? rekey(SS_and_std[:non_stochastic_steady_state], 1 => axiskeys(SS_and_std[:non_stochastic_steady_state],1).|> x->Symbol.(replace.(x, "{" => "◖", "}" => "◗"))) : SS_and_std[:non_stochastic_steady_state] : SS_and_std[:non_stochastic_steady_state]
-    
-    SS_and_std[:standard_deviation] = SS_and_std[:standard_deviation] isa KeyedArray ? axiskeys(SS_and_std[:standard_deviation],1) isa Vector{String} ? rekey(SS_and_std[:standard_deviation], 1 => axiskeys(SS_and_std[:standard_deviation],1).|> x->Symbol.(replace.(x, "{" => "◖", "}" => "◗"))) : SS_and_std[:standard_deviation] : SS_and_std[:standard_deviation]
-
-    full_NSSS = sort(union(𝓂.constants.post_model_macro.var,𝓂.constants.post_model_macro.aux,𝓂.constants.post_model_macro.exo_present))
-
-    full_NSSS[indexin(𝓂.constants.post_model_macro.aux,full_NSSS)] = map(x -> Symbol(replace(string(x), r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")),  𝓂.constants.post_model_macro.aux)
-
-    full_SS = [s ∈ 𝓂.constants.post_model_macro.exo_present ? 0.0 : SS_and_std[:non_stochastic_steady_state](s) for s in full_NSSS]
-
-    variables = variables isa String_input ? variables .|> Meta.parse .|> replace_indices : variables
-
-    var_idx = parse_variables_input_to_index(variables, 𝓂.constants) |> unique |> sort
-
-    vars_to_plot = intersect(axiskeys(SS_and_std[:non_stochastic_steady_state])[1],𝓂.constants.post_model_macro.var[var_idx])
-
-    # Sort variables alphabetically by display name
-    variable_names_display = [replace_indices_in_symbol.(apply_custom_name(v, rename_dictionary)) for v in vars_to_plot]
-    vars_sort_perm = sortperm(variable_names_display, by = normalize_superscript)
-    vars_to_plot = vars_to_plot[vars_sort_perm]
-
-    processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
-
-    state_range = collect(range(-SS_and_std[:standard_deviation](state), SS_and_std[:standard_deviation](state), 100)) * σ
-    
-    state_selector = state .== 𝓂.constants.post_model_macro.var
-
-    # Clear container for new plot
+    # Start from an empty container, then plot as `plot_solution!` does.
     while length(solution_active_plot_container) > 0
         pop!(solution_active_plot_container)
     end
 
-    if any(x -> contains(string(x), "◖"), full_NSSS)
-        full_NSSS_decomposed = decompose_name.(full_NSSS)
-        full_NSSS = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in full_NSSS_decomposed]
-    end
-
-    # Get steady state for the algorithm
-    relevant_SS = get_steady_state(𝓂, algorithm = algorithm, stochastic = algorithm != :first_order, return_variables_only = true, derivatives = false,
-                                    tol = opts.tol,
-                                    verbose = opts.verbose,
-                                    quadratic_matrix_equation_algorithm = opts.quadratic_matrix_equation_algorithm,
-                                    sylvester_algorithm = [opts.sylvester_algorithm², opts.sylvester_algorithm³],
-                                    caching = caching,
-                                    use_workspaces = use_workspaces)
-
-    full_SS_current = [s ∈ 𝓂.constants.post_model_macro.exo_present ? 0.0 : relevant_SS(s) for s in full_NSSS]
-
-    # Get NSSS (first order steady state) for reference
-    NSSS_SS = algorithm == :first_order ? relevant_SS : get_steady_state(𝓂, algorithm = :first_order, return_variables_only = true, derivatives = false,
-                                    tol = opts.tol,
-                                    verbose = opts.verbose,
-                                    quadratic_matrix_equation_algorithm = opts.quadratic_matrix_equation_algorithm,
-                                    sylvester_algorithm = [opts.sylvester_algorithm², opts.sylvester_algorithm³],
-                                    caching = caching,
-                                    use_workspaces = use_workspaces)
-
-    NSSS = [s ∈ 𝓂.constants.post_model_macro.exo_present ? 0.0 : NSSS_SS(s) for s in full_NSSS]
-
-    SSS_delta = collect(NSSS - full_SS_current)
-
-    # Compute variable responses across state range
-    var_state_range = []
-
-    for x in state_range
-        if algorithm == :pruned_second_order
-            initial_state = [state_selector * x, -SSS_delta]
-        elseif algorithm == :pruned_third_order
-            initial_state = [state_selector * x, -SSS_delta, zero(SSS_delta)]
-        else
-            initial_state = collect(full_SS_current) .+ state_selector * x
-        end
-
-        push!(var_state_range, get_irf(𝓂, algorithm = algorithm, periods = 1, ignore_obc = ignore_obc, initial_state = initial_state, shocks = :none, levels = true, variables = :all, caching = caching, use_workspaces = use_workspaces)[:,1,1] |> collect)
-    end
-
-    var_state_range = hcat(var_state_range...)
-
-    variable_output = []
-    has_impact = []
-
-    for k in vars_to_plot
-        idx = indexin([k], 𝓂.constants.post_model_macro.var)
-
-        push!(variable_output,  k => var_state_range[idx,:]) 
-        
-        push!(has_impact,    k => any(abs.(sum(var_state_range[idx,:]) / size(var_state_range, 2) .- var_state_range[idx,:]) .> eps(Float32)))
-    end
-
-    # Store data in container
-    labels = Dict(  :first_order            => ["1st order perturbation",           "Non-stochastic Steady State"],
-                    :second_order           => ["2nd order perturbation",           "Stochastic Steady State (2nd order)"],
-                    :pruned_second_order    => ["Pruned 2nd order perturbation",    "Stochastic Steady State (Pruned 2nd order)"],
-                    :third_order            => ["3rd order perturbation",           "Stochastic Steady State (3rd order)"],
-                    :pruned_third_order     => ["Pruned 3rd order perturbation",    "Stochastic Steady State (Pruned 3rd order)"])
-
-    args_and_kwargs = Dict(:run_id => length(solution_active_plot_container) + 1,
-                           :model_name => 𝓂.model_name,
-                           :label => label,
-                           :state => state,
-                           :state_range => state_range,
-                           :variables => variables,
-                           :algorithm => algorithm,
-                           :σ => σ,
-                           :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
-                           :ignore_obc => ignore_obc,
-                           :tol => tol_to_dict(tol, algorithm; needs_covariance = true),
-                           :variable_output => variable_output,
-                           :has_impact => has_impact,
-                           :vars_to_plot => vars_to_plot,
-                           :full_SS_current => full_SS_current[indexin(sort(vcat(state, vars_to_plot)), 𝓂.constants.post_model_macro.var)],
-                           :algorithm_label => labels[algorithm][1],
-                           :ss_label => labels[algorithm][2],
-                           :rename_dictionary => processed_rename_dictionary)
-
-    push!(solution_active_plot_container, args_and_kwargs)
-
-    # Generate plots from container
-    if !use_workspaces 𝓂.workspaces = orig_ws end
-
-    return plot_solution_from_container(;
-                                         show_plots = show_plots,
-                                         save_plots = save_plots,
-                                         save_plots_format = save_plots_format,
-                                         save_plots_name = save_plots_name,
-                                         save_plots_path = save_plots_path,
-                                         plots_per_page = plots_per_page,
-                                         plot_attributes = plot_attributes)
+    return plot_solution!(𝓂, state;
+                        variables = variables,
+                        algorithm = algorithm,
+                        σ = σ,
+                        parameters = parameters,
+                        steady_state_function = steady_state_function,
+                        ignore_obc = ignore_obc,
+                        label = label,
+                        show_plots = show_plots,
+                        save_plots = save_plots,
+                        save_plots_format = save_plots_format,
+                        save_plots_name = save_plots_name,
+                        save_plots_path = save_plots_path,
+                        plots_per_page = plots_per_page,
+                        rename_dictionary = rename_dictionary,
+                        plot_attributes = plot_attributes,
+                        verbose = verbose,
+                        tol = tol,
+                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                        sylvester_algorithm = sylvester_algorithm,
+                        lyapunov_algorithm = lyapunov_algorithm,
+                        caching = caching,
+                        use_workspaces = use_workspaces)
 end
 
 
@@ -4621,10 +4483,7 @@ function plot_solution!(𝓂::ℳ,
     
     state_selector = state .== 𝓂.constants.post_model_macro.var
 
-    if any(x -> contains(string(x), "◖"), full_NSSS)
-        full_NSSS_decomposed = decompose_name.(full_NSSS)
-        full_NSSS = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in full_NSSS_decomposed]
-    end
+    full_NSSS = display_names(full_NSSS)
 
     # Get steady state for the algorithm
     relevant_SS = get_steady_state(𝓂, algorithm = algorithm, stochastic = algorithm != :first_order, return_variables_only = true, derivatives = false,

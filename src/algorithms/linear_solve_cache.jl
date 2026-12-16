@@ -46,7 +46,9 @@ end
 
 const linear_solve_cache = Union{dense_lu_cache, sparse_lu_cache, dense_cholesky_cache, sparse_cholesky_cache}
 
-function Base.setproperty!(cache::linear_solve_cache, name::Symbol, x)
+# Inlined with constant propagation so `cache.A = X` resolves the field type at
+# compile time (otherwise `fieldtype` / `convert` / `setfield!` dispatch at runtime).
+Base.@constprop :aggressive @inline function Base.setproperty!(cache::linear_solve_cache, name::Symbol, x)
     name === :A && setfield!(cache, :isfresh, true)
     return setfield!(cache, name, convert(fieldtype(typeof(cache), name), x))
 end
@@ -123,8 +125,9 @@ function same_sparsity_pattern(F::SparseArrays.UMFPACK.UmfpackLU, A::SparseMatri
 end
 
 function solve_linear_cache!(cache::sparse_lu_cache)::Bool
+    local factors::SparseArrays.UMFPACK.UmfpackLU{Float64, Int}
+    F = cache.factors
     if cache.isfresh
-        F = cache.factors
         # same pattern: numeric refactorization on the stored symbolic analysis
         factors = F !== nothing && same_sparsity_pattern(F, cache.A) ?
             ℒ.lu!(F, cache.A, check = false) :
@@ -132,9 +135,12 @@ function solve_linear_cache!(cache::sparse_lu_cache)::Bool
         ℒ.issuccess(factors) || return false
         cache.factors = factors
         cache.isfresh = false
+    else
+        F === nothing && return false
+        factors = F
     end
     # u = A⁻¹ b
-    ℒ.ldiv!(cache.u, cache.factors, cache.b)
+    ℒ.ldiv!(cache.u, factors, cache.b)
     return true
 end
 

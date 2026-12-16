@@ -11,6 +11,24 @@ function levenberg_marquardt(
     parameters::solver_parameters;
     tol::Tolerances = Tolerances()
     )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat}
+    # Function barrier: the workspace stores the Jacobian buffer as an abstract
+    # matrix and the factorization cache as a Union, so the iteration runs in a
+    # kernel specialized on their concrete types.
+    ws = fnj.workspace
+    return levenberg_marquardt_kernel(fnj, ws.jac_buffer, ws.chol_buffer, initial_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, parameters, tol)
+end
+
+function levenberg_marquardt_kernel(
+    fnj::function_and_jacobian,
+    ∇::M,
+    sol_cache::C,
+    initial_guess::Array{T,1}, 
+    parameters_and_solved_vars::Array{T,1},
+    lower_bounds::Array{T,1}, 
+    upper_bounds::Array{T,1},
+    parameters::solver_parameters,
+    tol::Tolerances
+    )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat, M <: AbstractMatrix{T}, C}
     # issues with optimization: https://www.gurobi.com/documentation/8.1/refman/numerics_gurobi_guidelines.html
 
     xtol = tol.nsss.xtol
@@ -72,10 +90,7 @@ function levenberg_marquardt(
         current_guess .= asinh.(current_guess)
     end
 
-    sol_cache = ws.chol_buffer
-
     copy!(current_guess_untransformed, current_guess)
-    ∇ = ws.jac_buffer
     ∇̂ = sol_cache.A
     # ∇̄ = similar(fnj.jac_buffer)
 
@@ -134,7 +149,7 @@ function levenberg_marquardt(
             #         end
             #     end
             # else
-            #     # ℒ.mul!(∇̄, ∇, factor')
+            #     # mul_dense!(∇̄, ∇, factor')
             #     @. ∇̄ = ∇ * factor'
             #     # ∇ .*= factor'
             # end
@@ -148,7 +163,7 @@ function levenberg_marquardt(
         if ∇̂ isa SparseMatrixCSC
             ∇̂ = ∇' * ∇
         else
-            ℒ.mul!(∇̂, ∇', ∇)
+            mul_dense!(∇̂, ∇', ∇)
         end
 
         fnj.func(ws.func_buffer::Vector{T}, current_guess_untransformed::Vector{T}, parameters_and_solved_vars::Vector{T})
@@ -176,7 +191,7 @@ function levenberg_marquardt(
 
         # fnj.func(fnj.func_buffer, current_guess_untransformed, parameters_and_solved_vars)
 
-        ℒ.mul!(guess_update, ∇', factor)
+        mul_dense!(guess_update, ∇', factor)
 
         # X = ℒ.Symmetric(∇̂, :U)
         # sol_cache.A = X
@@ -431,6 +446,21 @@ function newton(
     parameters::solver_parameters;
     tol::Tolerances = Tolerances()
     )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat}
+    # Function barrier on the concrete Jacobian buffer and LU cache types.
+    ws = fnj.workspace
+    return newton_kernel(fnj, ws.jac_buffer, ws.lu_buffer, initial_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, tol)
+end
+
+function newton_kernel(
+    fnj::function_and_jacobian, 
+    ∇::M,
+    sol_cache::C,
+    initial_guess::Array{T,1}, 
+    parameters_and_solved_vars::Array{T,1},
+    lower_bounds::Array{T,1}, 
+    upper_bounds::Array{T,1},
+    tol::Tolerances
+    )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat, M <: AbstractMatrix{T}, C}
     # issues with optimization: https://www.gurobi.com/documentation/8.1/refman/numerics_gurobi_guidelines.html
 
     xtol = tol.nsss.xtol
@@ -448,16 +478,12 @@ function newton(
     new_guess = ws.current_guess
     copy!(new_guess, initial_guess)
     
-    guess_update = ws.lu_buffer.b
+    guess_update = sol_cache.b
 
     fnj.func(ws.func_buffer, new_guess, parameters_and_solved_vars)
 
     new_residuals = ws.func_buffer
     # new_residuals = f(new_guess)
-
-    ∇ = ws.jac_buffer
-
-    sol_cache = ws.lu_buffer
 
     rel_xtol_reached = 1.0
     rel_ftol_reached = 1.0

@@ -52,7 +52,7 @@ function modemul(X::Array{Float64, N}, A::AbstractMatrix{Float64}, m::Int) where
         out = Array{Float64}(undef, pre, r, post)
         At = transpose(A)
         @inbounds for k in 1:post
-            ℒ.mul!(view(out, :, :, k), view(X3, :, :, k), At)
+            mul_dense!(view(out, :, :, k), view(X3, :, :, k), At)
         end
         return reshape(out, ntuple(k -> k == m ? r : sz[k], N))
     end
@@ -73,7 +73,7 @@ function modemul_gradA(Λ::Array{Float64, N}, X::Array{Float64, N}, m::Int) wher
         X3 = reshape(X, pre, sz[m], post)
         out = zeros(szΛ[m], sz[m])
         @inbounds for k in 1:post
-            ℒ.mul!(out, transpose(view(Λ3, :, :, k)), view(X3, :, :, k), 1.0, 1.0)
+            mul_dense!(out, transpose(view(Λ3, :, :, k)), view(X3, :, :, k), 1.0, 1.0)
         end
         return out
     end
@@ -303,7 +303,7 @@ function pruned_third_core_impl(gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::M
     # ── chaos 1 ──
     Em = zeros(n, ns)
     @inbounds for i in 1:n
-        ℒ.mul!(view(Em, i, :), view(E, :, :, i), m)
+        mul_dense!(view(Em, i, :), view(E, :, :, i), m)
     end
     G3Γ = Matrix(reshape(reshape(G3, ns * ns, ns * n)' * vec(Γ), ns, n)')
     α = hcat(gx, ge) + 0.5 .* Γy' + Em + 0.5 .* G3Γ
@@ -396,7 +396,7 @@ function pruned_third_core_impl(gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::M
     Zt = zeros(nx, nx, nx, nx)                                # [a, b, d, j]
     hVhm = reshape(hVh, nx2, nx)
     @inbounds for j in 1:nx
-        ℒ.mul!(reshape(view(Zt, :, :, :, j), nx, nx2), view(PΓE, :, :, j), hVhm')
+        mul_dense!(reshape(view(Zt, :, :, :, j), nx, nx2), view(PΓE, :, :, j), hVhm')
     end
     κ0 = κG + Zt + permutedims(Zt, (2, 1, 3, 4)) + permutedims(Zt, (2, 3, 1, 4))
     κ, res5 = hx_stein_solve(hs, κ0)
@@ -410,7 +410,7 @@ function pruned_third_core_impl(gx::Matrix{Float64}, ge::Matrix{Float64}, Σx::M
     HΓE = zeros(nx, nx, nx, nx)                               # [β, c'', c, j]
     ΓEm = reshape(ΓE, ns, nx * nx)
     @inbounds for c2 in 1:nx
-        ℒ.mul!(reshape(view(HΓE, :, c2, :, :), nx, nx * nx), view(H3, 1:nx, :, c2), ΓEm)
+        mul_dense!(reshape(view(HΓE, :, c2, :, :), nx, nx * nx), view(H3, 1:nx, :, c2), ΓEm)
     end
     HP = reshape(permutedims(HΓE, (1, 3, 2, 4)), nx2, nx * nx)
     JB .+= reshape(reshape(hV, nx, nx2) * HP, nx, nx, nx)
@@ -537,7 +537,7 @@ function pruned_third_core_pullback_impl(∂out::Matrix{Float64}, tp,
     @inbounds for c2 in 1:nx
         ∂Hc = reshape(∂HΓE[:, c2, :, :], nx, nx * nx)
         ∂H3[1:nx, :, c2] .+= ∂Hc * tp.ΓEm'
-        ℒ.mul!(∂ΓEm, view(H3, 1:nx, :, c2)', ∂Hc, 1.0, 1.0)
+        mul_dense!(∂ΓEm, view(H3, 1:nx, :, c2)', ∂Hc, 1.0, 1.0)
     end
     Esm = reshape(Es, ns, nx * nx)
     ∂Γ .+= ∂ΓEm * Esm'
@@ -565,8 +565,8 @@ function pruned_third_core_pullback_impl(∂out::Matrix{Float64}, tp,
     ∂hVhm = zeros(nx2, nx)
     @inbounds for j in 1:nx
         ∂Ztj = reshape(view(∂Zt, :, :, :, j), nx, nx2)
-        ℒ.mul!(view(∂PΓE, :, :, j), ∂Ztj, tp.hVhm, 1.0, 1.0)
-        ℒ.mul!(∂hVhm, ∂Ztj', view(tp.PΓE, :, :, j), 1.0, 1.0)
+        mul_dense!(view(∂PΓE, :, :, j), ∂Ztj, tp.hVhm, 1.0, 1.0)
+        mul_dense!(∂hVhm, ∂Ztj', view(tp.PΓE, :, :, j), 1.0, 1.0)
     end
     ∂hVh = reshape(∂hVhm, nx, nx, nx)
     ∂hV .+= modemul(∂hVh, hxᵗ, 2)
@@ -773,7 +773,7 @@ function pruned_third_core_pullback_impl(∂out::Matrix{Float64}, tp,
     @inbounds for i in 1:n
         ∂ai = view(∂α, i, :)
         ∂E[:, :, i] .+= ∂ai * m'
-        ℒ.mul!(∂m, view(E, :, :, i)', ∂ai, 1.0, 1.0)
+        mul_dense!(∂m, view(E, :, :, i)', ∂ai, 1.0, 1.0)
     end
     ∂G3Γt = 0.5 .* Matrix(∂α')                                # [d, i]
     ∂G3 .+= reshape(vec(Γ) * vec(∂G3Γt)', ns, ns, ns, n)

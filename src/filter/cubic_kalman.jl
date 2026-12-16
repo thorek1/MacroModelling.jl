@@ -565,9 +565,9 @@ function cubic_kalman_step!(out::AbstractVector, sys, z::AbstractVector, ε::Abs
     nP = nPast
     nP2 = nP * nP
 
-    ℒ.mul!(a, Pm, view(z, r1))
-    ℒ.mul!(b, Pm, view(z, r2))
-    ℒ.mul!(p, Pm, view(z, r3))
+    mul_dense!(a, Pm, view(z, r1))
+    mul_dense!(b, Pm, view(z, r2))
+    mul_dense!(p, Pm, view(z, r3))
 
     # The symmetric blocks are stored as unique raw products.
     o11 = first(i11) - 1
@@ -639,15 +639,15 @@ function cubic_kalman_step!(out::AbstractVector, sys, z::AbstractVector, ε::Abs
         K3[r] = q3_aug[sys.k3cols[r]]
     end
 
-    ℒ.mul!(x1n, S1, aug1)
-    ℒ.mul!(x2n, S1, aug2); ℒ.mul!(x2n, sys.S2k2, K2, 0.5, 1.0)
-    ℒ.mul!(x3n, S1, aug3); ℒ.mul!(x3n, sys.S2k12, K12, 1.0, 1.0)
-    ℒ.mul!(x3n, sys.S3k3, K3, 1/6, 1.0)
+    mul_dense!(x1n, S1, aug1)
+    mul_dense!(x2n, S1, aug2); mul_dense!(x2n, sys.S2k2, K2, 0.5, 1.0)
+    mul_dense!(x3n, S1, aug3); mul_dense!(x3n, sys.S2k12, K12, 1.0, 1.0)
+    mul_dense!(x3n, sys.S3k3, K3, 1/6, 1.0)
 
     # New Kronecker blocks, kept affine in z.
-    ℒ.mul!(u, M, a)                    # z-dependent, linear in a
-    copyto!(v, mc); ℒ.mul!(v, V, ε, 1.0, 1.0)   # z-independent
-    ℒ.mul!(bn, Pm, x2n)                # affine in z
+    mul_dense!(u, M, a)                    # z-dependent, linear in a
+    copyto!(v, mc); mul_dense!(v, V, ε, 1.0, 1.0)   # z-independent
+    mul_dense!(bn, Pm, x2n)                # affine in z
 
     @inbounds for j in 1:nP, s in 1:nP
         Q11[j, s] = q11[cubic_pair_index(j, s, nP)]
@@ -660,7 +660,7 @@ function cubic_kalman_step!(out::AbstractVector, sys, z::AbstractVector, ε::Abs
         end
     end
 
-    ℒ.mul!(Tmp, M, Q11); ℒ.mul!(R2, Tmp, M')     # M Q₁₁ M' — its rowvec is u⊗u
+    mul_dense!(Tmp, M, Q11); mul_dense!(R2, Tmp, M')     # M Q₁₁ M' — its rowvec is u⊗u
     @inbounds for (s, (i, r)) in enumerate(can2_ij)
         t2[cubic_pair_index(i, r, nP)] = R2[i, r]
     end
@@ -677,17 +677,17 @@ function cubic_kalman_step!(out::AbstractVector, sys, z::AbstractVector, ε::Abs
         tail_pair += 1
         tt[tail_pair] = i == j ? tail[i] * tail[j] : 2 * tail[i] * tail[j]
     end
-    ℒ.mul!(wc, Bc, tt)
+    mul_dense!(wc, Bc, tt)
 
     # R2 ← M Q₁₂ M' + (M Q₁₁₁) Wq' + (M Q₁₁) Wl'; its rowvec is the z-dependent
     # part of q₁₂', and Tmp still holds M Q₁₁ from above.
-    ℒ.mul!(MQ111, M, Q111)
-    ℒ.mul!(R2, Tmp, Wl')
-    ℒ.mul!(R2, MQ111, Wq', 1.0, 1.0)
-    ℒ.mul!(Tmp, M, Q12)
-    ℒ.mul!(R2, Tmp, M', 1.0, 1.0)
+    mul_dense!(MQ111, M, Q111)
+    mul_dense!(R2, Tmp, Wl')
+    mul_dense!(R2, MQ111, Wq', 1.0, 1.0)
+    mul_dense!(Tmp, M, Q12)
+    mul_dense!(R2, Tmp, M', 1.0, 1.0)
 
-    ℒ.mul!(R3, M3, q111)               # compressed raw u⊗u⊗u
+    mul_dense!(R3, M3, q111)               # compressed raw u⊗u⊗u
 
     @inbounds for i in 1:nr
         out[i] = x1n[i]; out[nr+i] = x2n[i]; out[2nr+i] = x3n[i]
@@ -739,9 +739,9 @@ function cubic_kalman_step_pullback!(∂, sys, z::AbstractVector, ε::AbstractVe
     (; a, b, p, q11, q12, q111, tail, tt, aug1, aug2, aug3, K2, K12, K3,
        x2n, u, v, bn, wc, Q11, Q12, Q111, Wl, t2, vv) = ws
     MQ11, MQ12, MQ111 = ws.pull_MQ11, ws.pull_MQ12, ws.pull_MQ111
-    ℒ.mul!(MQ11, M, Q11)
-    ℒ.mul!(MQ12, M, Q12)
-    ℒ.mul!(MQ111, M, Q111)
+    mul_dense!(MQ11, M, Q11)
+    mul_dense!(MQ12, M, Q12)
+    mul_dense!(MQ111, M, Q111)
 
     o11 = first(i11) - 1
     o12 = first(i12) - 1
@@ -789,18 +789,18 @@ function cubic_kalman_step_pullback!(∂, sys, z::AbstractVector, ε::AbstractVe
     end
 
     # R3 = M₃ q₁₁₁ in the compressed raw-product basis.
-    ℒ.mul!(∂.M3, ∂R3, q111', one(eltype(∂.M3)), one(eltype(∂.M3)))
+    mul_dense!(∂.M3, ∂R3, q111', one(eltype(∂.M3)), one(eltype(∂.M3)))
 
     # R2 = MQ11 Wl' + MQ111 Wq' + MQ12 M'
     ∂MQ11, ∂MQ111, ∂MQ12 = ws.pull_grad_MQ11, ws.pull_grad_MQ111, ws.pull_grad_MQ12
     ∂Wq, ∂Wl, ∂M = ws.pull_Wq, ws.pull_Wl, ws.pull_M
-    ℒ.mul!(∂MQ11, ∂R2, Wl)
-    ℒ.mul!(∂Wl, ∂R2', MQ11)
-    ℒ.mul!(∂MQ111, ∂R2, Wq)
-    ℒ.mul!(∂Wq, ∂R2', MQ111)
+    mul_dense!(∂MQ11, ∂R2, Wl)
+    mul_dense!(∂Wl, ∂R2', MQ11)
+    mul_dense!(∂MQ111, ∂R2, Wq)
+    mul_dense!(∂Wq, ∂R2', MQ111)
     ∂.Wq .+= ∂Wq
-    ℒ.mul!(∂MQ12, ∂R2, M)
-    ℒ.mul!(∂M, ∂R2', MQ12)
+    mul_dense!(∂MQ12, ∂R2, M)
+    mul_dense!(∂M, ∂R2', MQ12)
 
     # t2 contains the upper-triangular raw entries of MQ11M'.
     ∂R2t = ws.pull_R2t
@@ -808,16 +808,16 @@ function cubic_kalman_step_pullback!(∂, sys, z::AbstractVector, ε::AbstractVe
     @inbounds for (i, j) in can2_ij
         ∂R2t[i, j] += ∂t2[cubic_pair_index(i, j, nP)]
     end
-    ℒ.mul!(∂MQ11, ∂R2t, M, one(eltype(∂MQ11)), one(eltype(∂MQ11)))
-    ℒ.mul!(∂M, ∂R2t', MQ11, one(eltype(∂M)), one(eltype(∂M)))
+    mul_dense!(∂MQ11, ∂R2t, M, one(eltype(∂MQ11)), one(eltype(∂MQ11)))
+    mul_dense!(∂M, ∂R2t', MQ11, one(eltype(∂M)), one(eltype(∂M)))
 
     # MQ11 = M Q11, MQ12 = M Q12, MQ111 = M Q111.
-    ℒ.mul!(∂M, ∂MQ11, Q11', one(eltype(∂M)), one(eltype(∂M)))
-    ℒ.mul!(∂M, ∂MQ12, Q12', one(eltype(∂M)), one(eltype(∂M)))
-    ℒ.mul!(∂M, ∂MQ111, Q111', one(eltype(∂M)), one(eltype(∂M)))
+    mul_dense!(∂M, ∂MQ11, Q11', one(eltype(∂M)), one(eltype(∂M)))
+    mul_dense!(∂M, ∂MQ12, Q12', one(eltype(∂M)), one(eltype(∂M)))
+    mul_dense!(∂M, ∂MQ111, Q111', one(eltype(∂M)), one(eltype(∂M)))
 
     # wc = Bc tt ; Wl = Σ_t tail[t] Wl_t[t]
-    ℒ.mul!(∂.Bc, ∂wc, tt', one(eltype(∂.Bc)), one(eltype(∂.Bc)))
+    mul_dense!(∂.Bc, ∂wc, tt', one(eltype(∂.Bc)), one(eltype(∂.Bc)))
     @inbounds for t in 1:ntail
         ∂.Wl_t[t] .+= tail[t] .* ∂Wl
     end
@@ -825,14 +825,14 @@ function cubic_kalman_step_pullback!(∂, sys, z::AbstractVector, ε::AbstractVe
     # u = M a ; v = mc + V ε
     cubic_rank_one_add!(∂M, ∂u, a)
     ∂.mc .+= ∂v
-    ℒ.mul!(∂.V, ∂v, ε', one(eltype(∂.V)), one(eltype(∂.V)))
+    mul_dense!(∂.V, ∂v, ε', one(eltype(∂.V)), one(eltype(∂.V)))
     ∂.M .+= ∂M
 
     # bn = Pm x2n, and x2n is itself an output block
     ∂x1n = view(∂out, 1:nr)
     ∂x2n = ws.pull_x2n
     copyto!(∂x2n, view(∂out, nr+1:2nr))
-    ℒ.mul!(∂x2n, Pm', ∂bn, one(eltype(∂x2n)), one(eltype(∂x2n)))
+    mul_dense!(∂x2n, Pm', ∂bn, one(eltype(∂x2n)), one(eltype(∂x2n)))
     ∂x3n = view(∂out, 2nr+1:3nr)
 
     # x1n = S1 aug1 ; x2n = S1 aug2 + ½ S2 K2 ; x3n = S1 aug3 + S2 K12 + ⅙ S3 K3.
@@ -841,9 +841,9 @@ function cubic_kalman_step_pullback!(∂, sys, z::AbstractVector, ε::AbstractVe
     cubic_rank_one_add!(∂.S1, ∂x1n, aug1)
     cubic_rank_one_add!(∂.S1, ∂x2n, aug2)
     cubic_rank_one_add!(∂.S1, ∂x3n, aug3)
-    ℒ.mul!(∂.S2k2, ∂x2n, K2', 0.5, one(eltype(∂.S2k2)))
-    ℒ.mul!(∂.S2k12, ∂x3n, K12', one(eltype(∂.S2k12)), one(eltype(∂.S2k12)))
-    ℒ.mul!(∂.S3k3, ∂x3n, K3', 1 / 6, one(eltype(∂.S3k3)))
+    mul_dense!(∂.S2k2, ∂x2n, K2', 0.5, one(eltype(∂.S2k2)))
+    mul_dense!(∂.S2k12, ∂x3n, K12', one(eltype(∂.S2k12)), one(eltype(∂.S2k12)))
+    mul_dense!(∂.S3k3, ∂x3n, K3', 1 / 6, one(eltype(∂.S3k3)))
 
     return ∂
 end
@@ -878,7 +878,7 @@ function cubic_kalman_moments(sys, z, nodes, wts; buf = nothing, ws = cubic_kalm
     end
     m = Fm * wts
     S = (Fm .* wts') * Fm'
-    ℒ.mul!(S, m, m', -one(eltype(S)), one(eltype(S)))
+    mul_dense!(S, m, m', -one(eltype(S)), one(eltype(S)))
     return m, (S + S') / 2
 end
 
@@ -937,7 +937,7 @@ function build_cubic_kalman_system(sys, basis; ws = cubic_kalman_workspace(sys))
         ΔC .-= C0
         Λ[:, j] = vec(ΔC)
         # E[f] = C(z) m is affine in z, so column j of 𝒜 is ΔC·m.
-        ℒ.mul!(view(𝒜, :, j), ΔC, basis.m)
+        mul_dense!(view(𝒜, :, j), ΔC, basis.m)
     end
     return 𝒜, c, c₀, Λ
 end
@@ -955,20 +955,20 @@ function cubic_kalman_noise_covariance!(Q, C, Λnoise, Ψ, Pc, noise_state_indic
                                         mixAll = nothing)
     nI = length(noise_state_indices)
     nz, N = size(C)
-    ℒ.mul!(CΨ, C, Ψ)
-    ℒ.mul!(Q, CΨ, C')
+    mul_dense!(CΨ, C, Ψ)
+    mul_dense!(Q, CΨ, C')
     @inbounds for j in 1:nI, i in 1:nI
         Pnoise[i, j] = Pc[noise_state_indices[i], noise_state_indices[j]]
     end
     if mixAll === nothing
         @inbounds for i in 1:nI
             # mixvec = Λnoise[:,i] * Pnoise[:,i].
-            ℒ.mul!(mixvec, Λnoise, view(Pnoise, :, i))
+            mul_dense!(mixvec, Λnoise, view(Pnoise, :, i))
             mix = reshape(mixvec, nz, N)
-            ℒ.mul!(mixΨ, mix, Ψ)
+            mul_dense!(mixΨ, mix, Ψ)
             Di = reshape(view(Λnoise, :, i), nz, N)
             # Q += (Λnoise[:,i] * Pnoise[:,i]) Ψ Di'.
-            ℒ.mul!(Q, mixΨ, Di', one(eltype(Q)), one(eltype(Q)))
+            mul_dense!(Q, mixΨ, Di', one(eltype(Q)), one(eltype(Q)))
         end
     else
         batch_width = size(mixAll, 2)
@@ -977,14 +977,14 @@ function cubic_kalman_noise_covariance!(Q, C, Λnoise, Ψ, Pc, noise_state_indic
             width = last - first + 1
             mixes = view(mixAll, :, 1:width)
             # mixes = Λnoise[:,first:last] * Pnoise[:,first:last].
-            ℒ.mul!(mixes, Λnoise, view(Pnoise, :, first:last))
+            mul_dense!(mixes, Λnoise, view(Pnoise, :, first:last))
             for local_index in 1:width
                 i = first + local_index - 1
                 mix = reshape(view(mixes, :, local_index), nz, N)
-                ℒ.mul!(mixΨ, mix, Ψ)
+                mul_dense!(mixΨ, mix, Ψ)
                 Di = reshape(view(Λnoise, :, i), nz, N)
                 # Q += mixes[:,local] Ψ Di'.
-                ℒ.mul!(Q, mixΨ, Di', one(eltype(Q)), one(eltype(Q)))
+                mul_dense!(Q, mixΨ, Di', one(eltype(Q)), one(eltype(Q)))
             end
         end
     end
@@ -1012,8 +1012,8 @@ function cubic_kalman_initial_covariance(𝒜, Cbar, Λnoise, Ψ, noise_state_in
     Tv = promote_type(eltype(𝒜), eltype(Cbar), eltype(Λnoise), eltype(Ψ))
     Qbase = Matrix{Tv}(undef, nz, nz)
     CΨ = Matrix{Tv}(undef, nz, N)
-    ℒ.mul!(CΨ, Cbar, Ψ)
-    ℒ.mul!(Qbase, CΨ, Cbar')
+    mul_dense!(CΨ, Cbar, Ψ)
+    mul_dense!(Qbase, CΨ, Cbar')
     Qbase = (Qbase + Qbase') / 2
 
     Pnoise = Matrix{Tv}(undef, length(noise_state_indices), length(noise_state_indices))
@@ -1040,14 +1040,14 @@ function cubic_kalman_initial_covariance(𝒜, Cbar, Λnoise, Ψ, noise_state_in
             width = last - first + 1
             mixes = view(mixAll, :, 1:width)
             # mixes = Λnoise[:,first:last] * Pnoise[:,first:last].
-            ℒ.mul!(mixes, Λnoise, view(Pnoise, :, first:last))
+            mul_dense!(mixes, Λnoise, view(Pnoise, :, first:last))
             for local_index in 1:width
                 i = first + local_index - 1
                 mix = reshape(view(mixes, :, local_index), nz, N)
-                ℒ.mul!(mixΨ, mix, Ψ)
+                mul_dense!(mixΨ, mix, Ψ)
                 Di = reshape(view(Λnoise, :, i), nz, N)
                 # Q += mixes[:,local] Ψ Di'.
-                ℒ.mul!(Q, mixΨ, Di', one(Tv), one(Tv))
+                mul_dense!(Q, mixΨ, Di', one(Tv), one(Tv))
             end
         end
         @inbounds for j in 1:nz, i in 1:j
@@ -1097,8 +1097,8 @@ function cubic_kalman_stationary_adjoint(𝒜, Λnoise, Ψ, noise_state_indices,
         fill!(P̄noise, zero(eltype(P̄noise)))
         @inbounds for i in 1:nI
             Di = reshape(view(Λnoise, :, i), nz, coefficient_count)
-            ℒ.mul!(E, X, Di)
-            ℒ.mul!(EΨ, E, Ψ)
+            mul_dense!(E, X, Di)
+            mul_dense!(EΨ, E, Ψ)
             for j in 1:nI
                 Dj = reshape(view(Λnoise, :, j), nz, coefficient_count)
                 P̄noise[i, j] = ℒ.dot(EΨ, Dj)
@@ -1155,14 +1155,14 @@ function build_cubic_kalman_system_pullback!(∂, sys, basis, ∂𝒜, ∂c, ∂
     ∂F = Matrix{eltype(∂𝒜)}(undef, nz, N)
     zj = zeros(nz)
 
-    ℒ.mul!(∂F, ∂C0, W')
+    mul_dense!(∂F, ∂C0, W')
     @inbounds for (p, ε) in enumerate(basis.pts)
         cubic_kalman_step_pullback!(∂, sys, zj, ε, view(∂F, :, p), ws)
     end
 
     @inbounds for j in 1:nz
-        ℒ.mul!(∂F, reshape(view(∂Λ, :, j), nz, N), W')
-        ℒ.mul!(∂F, view(∂𝒜, :, j), Wm', one(eltype(∂F)), one(eltype(∂F)))
+        mul_dense!(∂F, reshape(view(∂Λ, :, j), nz, N), W')
+        mul_dense!(∂F, view(∂𝒜, :, j), Wm', one(eltype(∂F)), one(eltype(∂F)))
         fill!(zj, 0.0); zj[j] = 1.0
         for (p, ε) in enumerate(basis.pts)
             cubic_kalman_step_pullback!(∂, sys, zj, ε, view(∂F, :, p), ws)
@@ -1223,7 +1223,7 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
     # Q(z) = C(z) Ψ C(z)' with vec(C) = c₀ + Λz.
     noise_covariance! = function (Q, z, Pc)
         copyto!(cvec, c₀)
-        ℒ.mul!(cvec, Λ, z, one(Tv), one(Tv))
+        mul_dense!(cvec, Λ, z, one(Tv), one(Tv))
         C = reshape(cvec, nz, N)
         cubic_kalman_noise_covariance!(Q, C, Λnoise, Ψ, Pc, noise_state_indices,
                                        Pnoise, mixvec, mixΨ, CΨ;
@@ -1261,15 +1261,15 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
         noise_covariance!(Q, z, Pc)
 
         # Pp = 𝒜 Pc 𝒜' + Q
-        ℒ.mul!(Tm, 𝒜, Pc)
-        ℒ.mul!(Pp, Tm, 𝒜')
+        mul_dense!(Tm, 𝒜, Pc)
+        mul_dense!(Pp, Tm, 𝒜')
         Pp .+= Q
         for j in 1:nz, i in 1:j
             m = (Pp[i, j] + Pp[j, i]) / 2
             Pp[i, j] = m; Pp[j, i] = m
         end
 
-        ℒ.mul!(zp, 𝒜, z); zp .+= c
+        mul_dense!(zp, 𝒜, z); zp .+= c
 
         # yₜ = (x₁ + x₂ + x₃)[observables] — three selected rows, so index rather
         # than multiply by C.
@@ -1314,8 +1314,8 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
             copyto!(Kg, CP')
             ℒ.rdiv!(Kg, Fc)
         end
-        copyto!(z, zp); ℒ.mul!(z, Kg, v, one(Tv), one(Tv))
-        copyto!(Pc, Pp); ℒ.mul!(Pc, Kg, CP, -one(Tv), one(Tv))
+        copyto!(z, zp); mul_dense!(z, Kg, v, one(Tv), one(Tv))
+        copyto!(Pc, Pp); mul_dense!(Pc, Kg, CP, -one(Tv), one(Tv))
         for j in 1:nz, i in 1:j
             m = (Pc[i, j] + Pc[j, i]) / 2
             Pc[i, j] = m; Pc[j, i] = m
@@ -1418,24 +1418,24 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
 
     for t in 1:nT
         copyto!(cvec, c₀)
-        ℒ.mul!(cvec, Λ, z, 1.0, 1.0)
+        mul_dense!(cvec, Λ, z, 1.0, 1.0)
         C = reshape(cvec, sys.nz, N)
-        ℒ.mul!(shock_loading, C, shock_moment_cross)
+        mul_dense!(shock_loading, C, shock_moment_cross)
         cubic_kalman_noise_covariance!(Q, C, Λnoise, basis.Ψ, Pc,
                                        sys.noise_state_indices, Pnoise, mixvec,
                                        mixΨ, CΨ; mixAll = mixAll)
-        ℒ.mul!(Tm, 𝒜, Pc)
-        ℒ.mul!(Pp, Tm, 𝒜')
+        mul_dense!(Tm, 𝒜, Pc)
+        mul_dense!(Pp, Tm, 𝒜')
         Pp .+= Q
         for j in 1:sys.nz, i in 1:j
             value = (Pp[i, j] + Pp[j, i]) / 2
             Pp[i, j] = value
             Pp[j, i] = value
         end
-        ℒ.mul!(zp, 𝒜, z)
+        mul_dense!(zp, 𝒜, z)
         zp .+= c
-        ℒ.mul!(CP, sys.C, Pp)
-        ℒ.mul!(F, CP, sys.C')
+        mul_dense!(CP, sys.C, Pp)
+        mul_dense!(F, CP, sys.C')
         F .+= Hm
         for j in 1:n_obs, i in 1:j-1
             value = (F[i, j] + F[j, i]) / 2
@@ -1453,9 +1453,9 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
         # higher-order shock terms are projected onto ε analytically.
         shocks[:, t] .= shock_loading' * sys.C' * Fv
         copyto!(z, zp)
-        ℒ.mul!(z, Kg, v, 1.0, 1.0)
+        mul_dense!(z, Kg, v, 1.0, 1.0)
         copyto!(Pc, Pp)
-        ℒ.mul!(Pc, Kg, CP, -1.0, 1.0)
+        mul_dense!(Pc, Kg, CP, -1.0, 1.0)
         for j in 1:sys.nz, i in 1:j
             value = (Pc[i, j] + Pc[j, i]) / 2
             Pc[i, j] = value
@@ -1545,25 +1545,25 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
     for t in 1:nT
         copyto!(zs[t], z); copyto!(Ps[t], Pc)
         copyto!(cvec, c₀)
-        ℒ.mul!(cvec, Λ, z, 1.0, 1.0)
+        mul_dense!(cvec, Λ, z, 1.0, 1.0)
         cubic_kalman_noise_covariance!(Q, C, Λnoise, Ψ, Pc, noise_state_indices,
                                        Pnoise, mixvec, mixΨ, CΨ;
                                        mixAll = mixAll)
         copyto!(Pas[t], Pnoise)
-        ℒ.mul!(zp, 𝒜, z); zp .+= c
-        ℒ.mul!(Tm, 𝒜, Pc)
-        ℒ.mul!(Pp, Tm, 𝒜')
+        mul_dense!(zp, 𝒜, z); zp .+= c
+        mul_dense!(Tm, 𝒜, Pc)
+        mul_dense!(Pp, Tm, 𝒜')
         Pp .+= Q
         @inbounds for j in 1:nz, i in 1:j
             value = (Pp[i, j] + Pp[j, i]) / 2
             Pp[i, j] = value; Pp[j, i] = value
         end
-        ℒ.mul!(v, 𝒞, zp, -1.0, 0.0)
+        mul_dense!(v, 𝒞, zp, -1.0, 0.0)
         @inbounds for i in 1:n_obs
             v[i] += Y[i, t]
         end
-        ℒ.mul!(CP, 𝒞, Pp)
-        ℒ.mul!(F, CP, 𝒞')
+        mul_dense!(CP, 𝒞, Pp)
+        mul_dense!(F, CP, 𝒞')
         F .+= Hm
         @inbounds for j in 1:n_obs, i in 1:j-1
             value = (F[i, j] + F[j, i]) / 2
@@ -1586,8 +1586,8 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
         end
         copyto!(K, CP')
         solve_linear_cache_lu_right!(linear_cache, K, rhs_t)
-        copyto!(z, zp); ℒ.mul!(z, K, v, 1.0, 1.0)
-        copyto!(Pc, Pp); ℒ.mul!(Pc, K, CP, -1.0, 1.0)
+        copyto!(z, zp); mul_dense!(z, K, v, 1.0, 1.0)
+        copyto!(Pc, Pp); mul_dense!(Pc, K, CP, -1.0, 1.0)
         @inbounds for j in 1:nz, i in 1:j
             value = (Pc[i, j] + Pc[j, i]) / 2
             Pc[i, j] = value; Pc[j, i] = value
@@ -1640,44 +1640,44 @@ function cubic_kalman_recursion_pullback(tape, 𝒜, c, c₀, Λ, Ψ, 𝒞, nz, 
     for t in nT:-1:1
         z_, P_, C, v, CP, Fi, K = zs[t], Ps[t], Cs[t], vs[t], CPs[t], Fis[t], Ks[t]
         copyto!(P̄p, P̄)
-        ℒ.mul!(K̄, P̄, CP'); K̄ .*= -1
-        ℒ.mul!(C̄P, K', P̄); C̄P .*= -1
+        mul_dense!(K̄, P̄, CP'); K̄ .*= -1
+        mul_dense!(C̄P, K', P̄); C̄P .*= -1
         copyto!(z̄p, z̄)
         rank_one_add!(K̄, z̄, v, 1.0)
-        ℒ.mul!(v̄, K', z̄)
-        ℒ.mul!(tmp_obsnz, Fi, K̄'); C̄P .+= tmp_obsnz
-        ℒ.mul!(tmp_obsobs, CP, K̄)
-        ℒ.mul!(F̄, Fi, tmp_obsobs)
-        ℒ.mul!(tmp_obsobs₂, F̄, Fi); F̄ .= -tmp_obsobs₂
+        mul_dense!(v̄, K', z̄)
+        mul_dense!(tmp_obsnz, Fi, K̄'); C̄P .+= tmp_obsnz
+        mul_dense!(tmp_obsobs, CP, K̄)
+        mul_dense!(F̄, Fi, tmp_obsobs)
+        mul_dense!(tmp_obsobs₂, F̄, Fi); F̄ .= -tmp_obsobs₂
         if t > presample_periods
-            ℒ.mul!(Fv, Fi, v)
+            mul_dense!(Fv, Fi, v)
             v̄ .-= ∂ll .* Fv
             rank_one_add!(F̄, Fv, Fv, ∂ll / 2)
             add_scaled!(F̄, Fi, -∂ll / 2)
         end
         symmetrize!(F̄)
-        ℒ.mul!(tmp_obsnz, F̄, 𝒞); C̄P .+= tmp_obsnz
+        mul_dense!(tmp_obsnz, F̄, 𝒞); C̄P .+= tmp_obsnz
         H̄m .+= F̄
-        ℒ.mul!(tmp_nzn, 𝒞', C̄P); P̄p .+= tmp_nzn
-        ℒ.mul!(tmp_nz, 𝒞', v̄); z̄p .-= tmp_nz
+        mul_dense!(tmp_nzn, 𝒞', C̄P); P̄p .+= tmp_nzn
+        mul_dense!(tmp_nz, 𝒞', v̄); z̄p .-= tmp_nz
         copyto!(view(Ȳ, :, t), v̄)
         symmetrize!(P̄p)
-        ℒ.mul!(tmp_nzn, P̄p, 𝒜)
-        ℒ.mul!(tmp_nzn₂, tmp_nzn, P_)
+        mul_dense!(tmp_nzn, P̄p, 𝒜)
+        mul_dense!(tmp_nzn₂, tmp_nzn, P_)
         add_scaled!(𝒜̄, tmp_nzn₂, 2.0)
-        ℒ.mul!(tmp_nzn, 𝒜', P̄p)
-        ℒ.mul!(P̄, tmp_nzn, 𝒜)
+        mul_dense!(tmp_nzn, 𝒜', P̄p)
+        mul_dense!(P̄, tmp_nzn, 𝒜)
         Q̄ = P̄p
-        ℒ.mul!(E, Q̄, C)
-        ℒ.mul!(C̄, E, Ψ, 2.0, 0.0)
+        mul_dense!(E, Q̄, C)
+        mul_dense!(C̄, E, Ψ, 2.0, 0.0)
         vC̄ = vec(C̄)
         c̄₀ .+= vC̄
         rank_one_add!(Λ̄, vC̄, z_, 1.0)
         fill!(P̄noise, zero(eltype(P̄noise)))
         @inbounds for i in 1:nI
             Di = reshape(view(Λnoise, :, i), nz, N)
-            ℒ.mul!(E, Q̄, Di)
-            ℒ.mul!(EΨ, E, Ψ)
+            mul_dense!(E, Q̄, Di)
+            mul_dense!(EΨ, E, Ψ)
             for j in 1:nI
                 Dj = reshape(view(Λnoise, :, j), nz, N)
                 P̄noise[i, j] = ℒ.dot(EΨ, Dj)
@@ -1689,12 +1689,12 @@ function cubic_kalman_recursion_pullback(tape, 𝒜, c, c₀, Λ, Ψ, 𝒞, nz, 
             width = last - first + 1
             mixes = view(mixAll, :, 1:width)
             # mixes = Λnoise * Pas[t][:,first:last].
-            ℒ.mul!(mixes, Λnoise, view(Pas[t], :, first:last))
+            mul_dense!(mixes, Λnoise, view(Pas[t], :, first:last))
             for local_index in 1:width
                 i = first + local_index - 1
                 Dmix = reshape(view(mixes, :, local_index), nz, N)
-                ℒ.mul!(D̄, Q̄, Dmix)
-                ℒ.mul!(E, D̄, Ψ)
+                mul_dense!(D̄, Q̄, Dmix)
+                mul_dense!(E, D̄, Ψ)
                 column = noise_state_indices[i]
                 for k in eachindex(E)
                     Λ̄[k, column] += 2 * E[k]
@@ -1706,8 +1706,8 @@ function cubic_kalman_recursion_pullback(tape, 𝒜, c, c₀, Λ, Ψ, 𝒞, nz, 
         end
         rank_one_add!(𝒜̄, z̄p, z_, 1.0)
         c̄ .+= z̄p
-        ℒ.mul!(z̄, 𝒜', z̄p)
-        ℒ.mul!(tmp_nz, Λ', vC̄)
+        mul_dense!(z̄, 𝒜', z̄p)
+        mul_dense!(tmp_nz, Λ', vC̄)
         z̄ .+= tmp_nz
     end
     return 𝒜̄, c̄, c̄₀, Λ̄, H̄m, Ȳ, z̄, P̄

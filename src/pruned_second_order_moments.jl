@@ -88,10 +88,10 @@ function congruence_hx_gradient(Δᵗ::Matrix{Float64}, Zᵗ::Matrix{Float64}, h
     @inbounds for c in 1:nx
         Δc = view(Δ3, :, :, c)
         Zc = view(Z3, :, :, c)
-        ℒ.mul!(tmp, hx, Zc, 1.0, 0.0)          # hx Z_c
-        ℒ.mul!(out, Δc', tmp, 1.0, 1.0)        # Δ_cᵀ hx Z_c
-        ℒ.mul!(tmp, hx, Zc', 1.0, 0.0)         # hx Z_cᵀ
-        ℒ.mul!(out, Δc, tmp, 1.0, 1.0)         # Δ_c hx Z_cᵀ
+        mul_dense!(tmp, hx, Zc, 1.0, 0.0)          # hx Z_c
+        mul_dense!(out, Δc', tmp, 1.0, 1.0)        # Δ_cᵀ hx Z_c
+        mul_dense!(tmp, hx, Zc', 1.0, 0.0)         # hx Z_cᵀ
+        mul_dense!(out, Δc, tmp, 1.0, 1.0)         # Δ_c hx Z_cᵀ
     end
     return out
 end
@@ -185,7 +185,7 @@ function pruned_second_moments_closed_form(Σʸ₁::AbstractMatrix{Float64},
     ΠH = reshape(Π * reshape(H, ns, ns * nx), nx, ns, nx)
     V⁰ = Array{Float64}(undef, nx, nx, nx)
     @inbounds for c in 1:nx
-        ℒ.mul!(view(V⁰, :, :, c), view(ΠH, :, :, c), Π')
+        mul_dense!(view(V⁰, :, :, c), view(ΠH, :, :, c), Π')
     end
     V⁰ᵗ = Matrix(reshape(V⁰, nx * nx, nx)')
     Yᵗ = hx * V⁰ᵗ
@@ -321,11 +321,11 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
     @inbounds for c in 1:nx
         ∂V⁰c = view(∂V⁰, :, :, c)
         Hc = view(G, :, :, iˢ[c])
-        ℒ.mul!(tmp, Π, Hc)                              # Π H_c
-        ℒ.mul!(∂Π, ∂V⁰c, tmp, 1.0, 1.0)
-        ℒ.mul!(∂Π, ∂V⁰c', tmp, 1.0, 1.0)
-        ℒ.mul!(tmp, ∂V⁰c, Π)                            # ∂V⁰_c Π
-        ℒ.mul!(∂Hc, Π', tmp)                            # Πᵀ ∂V⁰_c Π
+        mul_dense!(tmp, Π, Hc)                              # Π H_c
+        mul_dense!(∂Π, ∂V⁰c, tmp, 1.0, 1.0)
+        mul_dense!(∂Π, ∂V⁰c', tmp, 1.0, 1.0)
+        mul_dense!(tmp, ∂V⁰c, Π)                            # ∂V⁰_c Π
+        mul_dense!(∂Hc, Π', tmp)                            # Πᵀ ∂V⁰_c Π
         view(∂G, :, :, iˢ[c]) .+= ∂Hc
     end
 
@@ -364,7 +364,7 @@ function pruned_second_moments_closed_form_pullback(∂Σʸ₂::AbstractMatrix{F
     Gw = reshape(reshape(G, ns * ns, n) * Ts, ns, ns, n)
     ΓGw = reshape(m.Γ * reshape(Gw, ns, ns * n), ns, ns, n)
     @inbounds for i in 1:n
-        ℒ.mul!(view(∂G, :, :, i), view(ΓGw, :, :, i), m.Γ, 1.0, 1.0)
+        mul_dense!(view(∂G, :, :, i), view(ΓGw, :, :, i), m.Γ, 1.0, 1.0)
     end
     GΓ = reshape(permutedims(reshape(m.Γ * reshape(G, ns, ns * n), ns, ns, n), (2, 1, 3)), ns, ns * n)
     ∂Γ .+= GΓ * reshape(permutedims(Gw, (1, 3, 2)), ns * n, ns)

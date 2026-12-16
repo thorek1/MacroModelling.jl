@@ -12,6 +12,11 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
 # :iterative    - slow
 # :speedmapping - slow
 
+# Matrix types returned by the Sylvester dispatcher. The asserts on its returns keep
+# the inferred return type concrete: the solvers are reached through `Val(...)`
+# dispatch (and `fallback_algorithm`), which infers as `Any`.
+const SylvesterSolution = Union{Matrix{Float64}, SparseMatrixCSC{Float64, Int}, ThreadedSparseArrays.ThreadedSparseMatrixCSC{Float64, Int, SparseMatrixCSC{Float64, Int}}}
+
 # solves: A * X * B + C = X for X
 @unstable function solve_sylvester_equation(A::M,
                                     B::N,
@@ -88,8 +93,8 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         
         tmp_buf = 𝕊ℂ.tmp
         res_buf = 𝕊ℂ.𝐂
-        ℒ.mul!(tmp_buf, guess, b)
-        ℒ.mul!(res_buf, a, tmp_buf)
+        mul_dense!(tmp_buf, guess, b)
+        mul_dense!(res_buf, a, tmp_buf)
         ℒ.axpy!(1, c, res_buf)
         ℒ.axpy!(-1, guess, res_buf)
         
@@ -99,7 +104,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         if reached_tol < initial_guess_acceptance_tol
             if verbose println("Sylvester equation - $guess_name achieves relative tol of $reached_tol (initial guess tol: $initial_guess_acceptance_tol)") end
 
-            return choose_matrix_format(guess), true
+            return choose_matrix_format(guess)::SylvesterSolution, true
         end
     end
     
@@ -125,7 +130,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         cc = collect(C)
 
         x, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            Val(:doubling), 𝕊ℂ,
+                                                            fallback_algorithm(Val(:doubling)), 𝕊ℂ,
                                                             initial_guess = zeros(0,0), 
                                                             preconditioner = preconditioner,
                                                             tol = tol, 
@@ -148,7 +153,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         copyto!(cc, C)
 
         x, i, reached_tol = solve_sylvester_equation(aa, bb, cc, 
-                                                            Val(:bartels_stewart), 𝕊ℂ,
+                                                            fallback_algorithm(Val(:bartels_stewart)), 𝕊ℂ,
                                                             initial_guess = zeros(0,0), 
                                                             preconditioner = preconditioner,
                                                             tol = tol, 
@@ -169,7 +174,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         copyto!(cc, C)
 
         X, i, Reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            Val(:dqgmres), 𝕊ℂ,
+                                                            fallback_algorithm(Val(:dqgmres)), 𝕊ℂ,
                                                             initial_guess = x, 
                                                             preconditioner = preconditioner,
                                                             tol = tol, 
@@ -193,7 +198,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         copyto!(cc, C)
 
         x, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            Val(:gmres), 𝕊ℂ,
+                                                            fallback_algorithm(Val(:gmres)), 𝕊ℂ,
                                                             initial_guess = zeros(0,0), 
                                                             preconditioner = preconditioner,
                                                             tol = tol, 
@@ -214,7 +219,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
         copyto!(cc, C)
 
         X, i, Reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            Val(:dqgmres), 𝕊ℂ,
+                                                            fallback_algorithm(Val(:dqgmres)), 𝕊ℂ,
                                                             initial_guess = x, 
                                                             preconditioner = preconditioner,
                                                             tol = tol, 
@@ -287,7 +292,7 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
 
     # end # timeit_debug
 
-    X = choose_matrix_format(x)# |> sparse
+    X = choose_matrix_format(x)::SylvesterSolution# |> sparse
 
     # if (reached_tol > tol) println("Sylvester failed: $reached_tol") end
 
@@ -318,8 +323,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     tmp̄ = 𝕊ℂ.tmp
 
     # 𝐂¹  = A * initial_guess * B + C - initial_guess
-    ℒ.mul!(tmp̄, initial_guess, B)
-    ℒ.mul!(𝐂¹, A, tmp̄)
+    mul_dense!(tmp̄, initial_guess, B)
+    mul_dense!(𝐂¹, A, tmp̄)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, initial_guess, 𝐂¹)
 
@@ -332,8 +337,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     𝐂 += initial_guess
 
     # 𝐂¹ = A * 𝐂 * B + C - 𝐂
-    ℒ.mul!(tmp̄, 𝐂, B)
-    ℒ.mul!(𝐂¹, A, tmp̄)
+    mul_dense!(tmp̄, 𝐂, B)
+    mul_dense!(𝐂¹, A, tmp̄)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
 
@@ -480,15 +485,15 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
 
     # 𝐂  = A * initial_guess * B + C - initial_guess
     fill!(𝐂B, 0)
-    # ℒ.mul!(𝐂B, initial_guess, B)
-    ℒ.mul!(𝐂, A, 𝐂B)
+    # mul_dense!(𝐂B, initial_guess, B)
+    mul_dense!(𝐂, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂)
     # ℒ.axpy!(-1, initial_guess, 𝐂)
     iters = max_iter
 
     for i in 1:max_iter
-        ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        mul_dense!(𝐂B, 𝐂, 𝐁)
+        mul_dense!(𝐂¹, 𝐀, 𝐂B)
         ℒ.axpy!(1, 𝐂, 𝐂¹)
         # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -506,9 +511,9 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
                 𝐁 = convert(typeof(𝐁), cachedB)
             end
         else
-            ℒ.mul!(𝐀¹,𝐀,𝐀)
+            mul_dense!(𝐀¹,𝐀,𝐀)
             copy!(𝐀,𝐀¹)
-            ℒ.mul!(𝐁¹,𝐁,𝐁)
+            mul_dense!(𝐁¹,𝐁,𝐁)
             copy!(𝐁,𝐁¹)
             # 𝐀 = 𝐀^2
             # 𝐁 = 𝐁^2
@@ -540,8 +545,8 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
 
     # ℒ.axpy!(1, initial_guess, 𝐂)
 
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂¹, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂¹, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
     
@@ -598,8 +603,8 @@ function solve_sylvester_equation(  A::Matrix{T},
     
     # 𝐂  = A * initial_guess * B + C - initial_guess
     fill!(𝐂B, 0)
-    # ℒ.mul!(𝐂B, initial_guess, B)
-    ℒ.mul!(𝐂, A, 𝐂B)
+    # mul_dense!(𝐂B, initial_guess, B)
+    mul_dense!(𝐂, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂)
     # ℒ.axpy!(-1, initial_guess, 𝐂)
     iters = max_iter
@@ -608,8 +613,8 @@ function solve_sylvester_equation(  A::Matrix{T},
 
     for i in 1:max_iter
         # @timeit_debug timer "Update C" begin
-        ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        mul_dense!(𝐂B, 𝐂, 𝐁)
+        mul_dense!(𝐂¹, 𝐀, 𝐂B)
         ℒ.axpy!(1, 𝐂, 𝐂¹)
         # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
         # end # timeit_debug
@@ -629,14 +634,14 @@ function solve_sylvester_equation(  A::Matrix{T},
             end
         else
             # @timeit_debug timer "Square A" begin
-            ℒ.mul!(𝐀¹,𝐀,𝐀)
+            mul_dense!(𝐀¹,𝐀,𝐀)
             copy!(𝐀,𝐀¹)
             # end # timeit_debug
 
             # 𝐀 = 𝐀^2
             # @timeit_debug timer "Square B" begin
             𝐁 = 𝐁^2
-            # ℒ.mul!(𝐁¹,𝐁,𝐁)
+            # mul_dense!(𝐁¹,𝐁,𝐁)
             # copy!(𝐁,𝐁¹)
             # end # timeit_debug
 
@@ -672,8 +677,8 @@ function solve_sylvester_equation(  A::Matrix{T},
 
     # ℒ.axpy!(1, initial_guess, 𝐂)
 
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂¹, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂¹, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
     
@@ -725,15 +730,15 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
     
     # 𝐂  = A * initial_guess * B + C - initial_guess
     fill!(𝐂B, 0)
-    # ℒ.mul!(𝐂B, initial_guess, B)
-    ℒ.mul!(𝐂, A, 𝐂B)
+    # mul_dense!(𝐂B, initial_guess, B)
+    mul_dense!(𝐂, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂)
     # ℒ.axpy!(-1, initial_guess, 𝐂)
     iters = max_iter
 
     for i in 1:max_iter
-        ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        mul_dense!(𝐂B, 𝐂, 𝐁)
+        mul_dense!(𝐂¹, 𝐀, 𝐂B)
         ℒ.axpy!(1, 𝐂, 𝐂¹)
         # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -752,7 +757,7 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
             end
         else
             𝐀 = 𝐀^2
-            ℒ.mul!(𝐁¹,𝐁,𝐁)
+            mul_dense!(𝐁¹,𝐁,𝐁)
             copy!(𝐁,𝐁¹)
             # 𝐁 = 𝐁^2
 
@@ -783,8 +788,8 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
 
     # ℒ.axpy!(1, initial_guess, 𝐂)
 
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂¹, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂¹, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
     
@@ -837,8 +842,8 @@ function solve_sylvester_equation(  A::Matrix{T},
     iters = max_iter
 
     for i in 1:max_iter
-        # ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        # ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        # mul_dense!(𝐂B, 𝐂, 𝐁)
+        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
         # ℒ.axpy!(1, 𝐂, 𝐂¹)
         𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -856,10 +861,10 @@ function solve_sylvester_equation(  A::Matrix{T},
                 copyto!(𝐁, convert(typeof(𝐁), cachedB))
             end
         else
-            ℒ.mul!(𝐀¹,𝐀,𝐀)
+            mul_dense!(𝐀¹,𝐀,𝐀)
             copy!(𝐀,𝐀¹)
             # 𝐀 = 𝐀^2
-            ℒ.mul!(𝐁¹,𝐁,𝐁)
+            mul_dense!(𝐁¹,𝐁,𝐁)
             copy!(𝐁,𝐁¹)
             # 𝐁 = 𝐁^2
 
@@ -894,8 +899,8 @@ function solve_sylvester_equation(  A::Matrix{T},
 
     𝐂B = 𝕊ℂ.𝐂B
     𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂_tmp, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂_tmp, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂_tmp)
     ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
     
@@ -947,8 +952,8 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
     iters = max_iter
 
     for i in 1:max_iter
-        # ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        # ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        # mul_dense!(𝐂B, 𝐂, 𝐁)
+        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
         # ℒ.axpy!(1, 𝐂, 𝐂¹)
         𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -966,10 +971,10 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
                 copyto!(𝐁, convert(typeof(𝐁), cachedB))
             end
         else
-            # ℒ.mul!(𝐀¹,𝐀,𝐀)
+            # mul_dense!(𝐀¹,𝐀,𝐀)
             # copy!(𝐀,𝐀¹)
             𝐀 = 𝐀^2
-            ℒ.mul!(𝐁¹,𝐁,𝐁)
+            mul_dense!(𝐁¹,𝐁,𝐁)
             copy!(𝐁,𝐁¹)
             # 𝐁 = 𝐁^2
 
@@ -1004,8 +1009,8 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
 
     𝐂B = 𝕊ℂ.𝐂B
     𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂_tmp, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂_tmp, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂_tmp)
     ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
     
@@ -1056,8 +1061,8 @@ function solve_sylvester_equation(  A::Matrix{T},
     iters = max_iter
 
     for i in 1:max_iter
-        # ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        # ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        # mul_dense!(𝐂B, 𝐂, 𝐁)
+        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
         # ℒ.axpy!(1, 𝐂, 𝐂¹)
         𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -1075,10 +1080,10 @@ function solve_sylvester_equation(  A::Matrix{T},
                 𝐁 = convert(typeof(𝐁), cachedB)
             end
         else
-            ℒ.mul!(𝐀¹,𝐀,𝐀)
+            mul_dense!(𝐀¹,𝐀,𝐀)
             copy!(𝐀,𝐀¹)
             # 𝐀 = 𝐀^2
-            # ℒ.mul!(𝐁¹,𝐁,𝐁)
+            # mul_dense!(𝐁¹,𝐁,𝐁)
             # copy!(𝐁,𝐁¹)
             𝐁 = 𝐁^2
 
@@ -1113,8 +1118,8 @@ function solve_sylvester_equation(  A::Matrix{T},
 
     𝐂B = 𝕊ℂ.𝐂B
     𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂_tmp, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂_tmp, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂_tmp)
     ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
     
@@ -1173,8 +1178,8 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
     # 𝐂  = A * initial_guess * B + C - initial_guess
     fill!(𝐂B, 0)
-    # ℒ.mul!(𝐂B, initial_guess, B)
-    ℒ.mul!(𝐂, A, 𝐂B)
+    # mul_dense!(𝐂B, initial_guess, B)
+    mul_dense!(𝐂, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂)
     # ℒ.axpy!(-1, initial_guess, 𝐂)
     iters = max_iter
@@ -1183,8 +1188,8 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
     for i in 1:max_iter
         # @timeit_debug timer "Update C" begin
-        ℒ.mul!(𝐂B, 𝐂, 𝐁)
-        ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+        mul_dense!(𝐂B, 𝐂, 𝐁)
+        mul_dense!(𝐂¹, 𝐀, 𝐂B)
         ℒ.axpy!(1, 𝐂, 𝐂¹)
         # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
         # end # timeit_debug
@@ -1208,11 +1213,11 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
             end
         else
             # @timeit_debug timer "Square A" begin
-            ℒ.mul!(𝐀¹,𝐀,𝐀)
+            mul_dense!(𝐀¹,𝐀,𝐀)
             copy!(𝐀,𝐀¹)
             # end # timeit_debug
             # @timeit_debug timer "Square B" begin
-            ℒ.mul!(𝐁¹,𝐁,𝐁)
+            mul_dense!(𝐁¹,𝐁,𝐁)
             copy!(𝐁,𝐁¹)
             # end # timeit_debug
             # 𝐀 = 𝐀^2
@@ -1247,8 +1252,8 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
     # @timeit_debug timer "Finalise" begin
         
-    # ℒ.mul!(𝐂B, 𝐂, 𝐁)
-    # ℒ.mul!(𝐂¹, 𝐀, 𝐂B)
+    # mul_dense!(𝐂B, 𝐂, 𝐁)
+    # mul_dense!(𝐂¹, 𝐀, 𝐂B)
     # ℒ.axpy!(1, 𝐂, 𝐂¹)
     # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
@@ -1260,8 +1265,8 @@ function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMat
 
     # ℒ.axpy!(1, initial_guess, 𝐂)
 
-    ℒ.mul!(𝐂B, 𝐂, B)
-    ℒ.mul!(𝐂¹, A, 𝐂B)
+    mul_dense!(𝐂B, 𝐂, B)
+    mul_dense!(𝐂¹, A, 𝐂B)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐂, 𝐂¹)
     
@@ -1309,8 +1314,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
 
     # end # timeit_debug  
 
-    ℒ.mul!(𝐗, initial_guess, B)
-    ℒ.mul!(tmp̄, A, 𝐗)
+    mul_dense!(𝐗, initial_guess, B)
+    mul_dense!(tmp̄, A, 𝐗)
     ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1331,10 +1336,10 @@ function solve_sylvester_equation(A::DenseMatrix{T},
         # 𝐗 = @view reshape(𝐱, size(𝐗))
         # @timeit_debug timer "Mul1" begin
         # tmp̄ = A * 𝐗 * B 
-        ℒ.mul!(tmp̄, A, 𝐗)
+        mul_dense!(tmp̄, A, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Mul2" begin
-        ℒ.mul!(𝐗, tmp̄, B, -1, 1)
+        mul_dense!(𝐗, tmp̄, B, -1, 1)
         # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Copy2" begin
@@ -1366,7 +1371,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # Define the preconditioner as a LinearOperator
     # function preconditioner!(y, x)
     #     # ℒ.ldiv!(y, 1e4, x)
-    #     # ℒ.mul!(y, inv_diag_J, x)
+    #     # mul_dense!(y, inv_diag_J, x)
     #     @. y = inv_diag_J * x
     # end
 
@@ -1397,7 +1402,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
     copyto!(𝐗, 𝕊ℂ.krylov.bicgstab.x)
 
-    # ℒ.mul!(tmp̄, A, 𝐗 * B)
+    # mul_dense!(tmp̄, A, 𝐗 * B)
     # ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1407,8 +1412,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
     𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
 
-    ℒ.mul!(tmp̄, 𝐗, B)
-    ℒ.mul!(𝐂¹, A, tmp̄)
+    mul_dense!(tmp̄, 𝐗, B)
+    mul_dense!(𝐂¹, A, tmp̄)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐗, 𝐂¹)
     
@@ -1464,8 +1469,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
 
     # end # timeit_debug  
 
-    ℒ.mul!(𝐗, initial_guess, B)
-    ℒ.mul!(tmp̄, A, 𝐗)
+    mul_dense!(𝐗, initial_guess, B)
+    mul_dense!(tmp̄, A, 𝐗)
     ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1486,10 +1491,10 @@ function solve_sylvester_equation(A::DenseMatrix{T},
         # 𝐗 = @view reshape(𝐱, size(𝐗))
         # @timeit_debug timer "Mul1" begin
         # tmp̄ = A * 𝐗 * B 
-        ℒ.mul!(tmp̄, A, 𝐗)
+        mul_dense!(tmp̄, A, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Mul2" begin
-        ℒ.mul!(𝐗, tmp̄, B, -1, 1)
+        mul_dense!(𝐗, tmp̄, B, -1, 1)
         # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Copy2" begin
@@ -1521,7 +1526,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # Define the preconditioner as a LinearOperator
     # function preconditioner!(y, x)
     #     # ℒ.ldiv!(y, 1e4, x)
-    #     # ℒ.mul!(y, inv_diag_J, x)
+    #     # mul_dense!(y, inv_diag_J, x)
     #     @. y = inv_diag_J * x
     # end
 
@@ -1552,7 +1557,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
     copyto!(𝐗, 𝕊ℂ.krylov.dqgmres.x)
 
-    # ℒ.mul!(tmp̄, A, 𝐗 * B)
+    # mul_dense!(tmp̄, A, 𝐗 * B)
     # ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1562,8 +1567,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
     𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
 
-    ℒ.mul!(tmp̄, 𝐗, B)
-    ℒ.mul!(𝐂¹, A, tmp̄)
+    mul_dense!(tmp̄, 𝐗, B)
+    mul_dense!(𝐂¹, A, tmp̄)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐗, 𝐂¹)
     
@@ -1619,8 +1624,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
 
     # end # timeit_debug  
 
-    ℒ.mul!(𝐗, initial_guess, B)
-    ℒ.mul!(tmp̄, A, 𝐗)
+    mul_dense!(𝐗, initial_guess, B)
+    mul_dense!(tmp̄, A, 𝐗)
     ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1641,10 +1646,10 @@ function solve_sylvester_equation(A::DenseMatrix{T},
         # 𝐗 = @view reshape(𝐱, size(𝐗))
         # @timeit_debug timer "Mul1" begin
         # tmp̄ = A * 𝐗 * B 
-        ℒ.mul!(tmp̄, A, 𝐗)
+        mul_dense!(tmp̄, A, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Mul2" begin
-        ℒ.mul!(𝐗, tmp̄, B, -1, 1)
+        mul_dense!(𝐗, tmp̄, B, -1, 1)
         # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
         # end # timeit_debug
         # @timeit_debug timer "Copy2" begin
@@ -1676,7 +1681,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # Define the preconditioner as a LinearOperator
     # function preconditioner!(y, x)
     #     # ℒ.ldiv!(y, 1e4, x)
-    #     # ℒ.mul!(y, inv_diag_J, x)
+    #     # mul_dense!(y, inv_diag_J, x)
     #     @. y = inv_diag_J * x
     # end
 
@@ -1707,7 +1712,7 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
     copyto!(𝐗, 𝕊ℂ.krylov.gmres.x)
 
-    # ℒ.mul!(tmp̄, A, 𝐗 * B)
+    # mul_dense!(tmp̄, A, 𝐗 * B)
     # ℒ.axpy!(1, C, tmp̄)
 
     # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
@@ -1717,8 +1722,8 @@ function solve_sylvester_equation(A::DenseMatrix{T},
     # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
     𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
 
-    ℒ.mul!(tmp̄, 𝐗, B)
-    ℒ.mul!(𝐂¹, A, tmp̄)
+    mul_dense!(tmp̄, 𝐗, B)
+    mul_dense!(𝐂¹, A, tmp̄)
     ℒ.axpy!(1, C, 𝐂¹)
     ℒ.axpy!(-1, 𝐗, 𝐂¹)
     
@@ -1771,8 +1776,8 @@ end
 
 #     for i in 1:max_iter
 #         # @timeit_debug timer "Update" begin
-#         ℒ.mul!(𝐂B, 𝐂, B)
-#         ℒ.mul!(𝐂¹, A, 𝐂B)
+#         mul_dense!(𝐂B, 𝐂, B)
+#         mul_dense!(𝐂¹, A, 𝐂B)
 #         ℒ.axpy!(1, 𝐂⁰, 𝐂¹)
     
 #         if i % 10 == 0
@@ -1788,8 +1793,8 @@ end
 #         # end # timeit_debug
 #     end
 
-#     # ℒ.mul!(𝐂B, 𝐂, B)
-#     # ℒ.mul!(𝐂¹, A, 𝐂B)
+#     # mul_dense!(𝐂B, 𝐂, B)
+#     # mul_dense!(𝐂¹, A, 𝐂B)
 #     # ℒ.axpy!(1, C, 𝐂¹)
 
 #     # denom = max(ℒ.norm(𝐂), ℒ.norm(𝐂¹))
@@ -1836,8 +1841,8 @@ end
 
 #     soll = speedmapping(-𝐂; 
 #             m! = (X, x) -> begin
-#                 ℒ.mul!(CB, x, B)
-#                 ℒ.mul!(X, A, CB)
+#                 mul_dense!(CB, x, B)
+#                 mul_dense!(X, A, CB)
 #                 ℒ.axpy!(1, 𝐂, X)
 #             end, stabilize = false, maps_limit = 10000, tol = tol)
 

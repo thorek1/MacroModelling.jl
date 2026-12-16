@@ -221,11 +221,6 @@ function build_ivashchenko_kalman_system_from_constants(cons, 𝐒,
             curvature_pair_local, curvature_pair_columns)
 end
 
-build_ivashchenko_kalman_system(𝓂::ℳ, 𝐒, oi::Vector{Int}, order::Symbol;
-                                keep_all_rows::Bool = true) =
-    build_ivashchenko_kalman_system_from_constants(𝓂.constants, 𝐒, oi, order;
-                                                   keep_all_rows = keep_all_rows)
-
 const IVASHCHENKO_PRUNED_THIRD_MAX_BYTES = 768 * 1024^2
 
 @inline function pruned_ivashchenko_effective_index(stage::Int, i::Int,
@@ -449,11 +444,6 @@ function build_pruned_ivashchenko_kalman_system_from_constants(cons, 𝐒,
                         effective_solution, effective_dv))
 end
 
-build_pruned_ivashchenko_kalman_system(𝓂::ℳ, 𝐒, oi::Vector{Int}, order::Symbol;
-                                       keep_all_rows::Bool = false) =
-    build_pruned_ivashchenko_kalman_system_from_constants(𝓂.constants, 𝐒, oi, order;
-                                                          keep_all_rows = keep_all_rows)
-
 function pruned_ivashchenko_solution_matrix_pullback(sys, effective_bar, solution_matrices)
     original_bar = [zeros(eltype(effective_bar[1]), size(solution_matrices[1])),
                     zeros(eltype(effective_bar[1]), size(solution_matrices[2]))]
@@ -675,7 +665,7 @@ function ivashchenko_right_input_covariance!(destination::AbstractMatrix,
     d = size(source, 2)
     if nPast > 0
         # destination[:, 1:nPast] = scale * source[:, 1:nPast] * P.
-        ℒ.mul!(view(destination, :, 1:nPast), view(source, :, 1:nPast),
+        mul_dense!(view(destination, :, 1:nPast), view(source, :, 1:nPast),
                view(covariance_input, 1:nPast, 1:nPast), scale, 0.0)
     end
     if nPast < d
@@ -694,7 +684,7 @@ function ivashchenko_left_input_covariance!(destination::AbstractMatrix,
     d = size(source, 1)
     if nPast > 0
         # destination[1:nPast, :] = scale * P * source[1:nPast, :].
-        ℒ.mul!(view(destination, 1:nPast, :),
+        mul_dense!(view(destination, 1:nPast, :),
                view(covariance_input, 1:nPast, 1:nPast),
                view(source, 1:nPast, :), scale, 0.0)
     end
@@ -811,14 +801,14 @@ end
 function ivashchenko_third_order_covariance!(covariance, sys, third_derivative, third_linear, Σ, ws)
     ivashchenko_third_order_transform!(ws.third_cross_compressed, sys,
                                        third_derivative, Σ, ws)
-    ℒ.mul!(ws.third_output, third_derivative, ws.third_cross_compressed, 1 / 6, 0.0)
+    mul_dense!(ws.third_output, third_derivative, ws.third_cross_compressed, 1 / 6, 0.0)
 
     # The remaining nine pairings are the covariance of the cubic Hermite
     # component that is linear in the Gaussian input.
-    ℒ.mul!(ws.third_linear_output, third_derivative, third_linear, 1 / 6, 0.0)
+    mul_dense!(ws.third_linear_output, third_derivative, third_linear, 1 / 6, 0.0)
     ivashchenko_right_input_covariance!(ws.third_linear_left,
                                         ws.third_linear_output, Σ, sys.nPast)
-    ℒ.mul!(ws.third_output, ws.third_linear_left,
+    mul_dense!(ws.third_output, ws.third_linear_left,
            transpose(ws.third_linear_output), 1.0, 1.0)
     covariance .+= ws.third_output
     return covariance
@@ -832,20 +822,20 @@ function ivashchenko_third_order_covariance_pullback!(gΣ, gT, sys, third_deriva
     W = B.third_cross_compressed
 
     # Cross-Hermite term: Vₓ = T·W / 6.
-    ℒ.mul!(B.tmp_nouttriple, covariance_bar, transpose(W), 1 / 6, 0.0)
+    mul_dense!(B.tmp_nouttriple, covariance_bar, transpose(W), 1 / 6, 0.0)
     gT .+= B.tmp_nouttriple
-    ℒ.mul!(B.gW, transpose(third_derivative), covariance_bar, 1 / 6, 0.0)
+    mul_dense!(B.gW, transpose(third_derivative), covariance_bar, 1 / 6, 0.0)
 
     # Cubic Hermite's linear component: Vᵢ = UΣU', U = T·R / 6.
-    ℒ.mul!(B.third_linear_output, third_derivative, third_linear, 1 / 6, 0.0)
+    mul_dense!(B.third_linear_output, third_derivative, third_linear, 1 / 6, 0.0)
     U = B.third_linear_output
-    ℒ.mul!(B.tmp_noutd, covariance_bar, U)
+    mul_dense!(B.tmp_noutd, covariance_bar, U)
     ivashchenko_right_input_covariance!(B.gU, B.tmp_noutd, Σ,
                                         sys.nPast, 2.0)
-    ℒ.mul!(B.tmp_dnout, transpose(U), covariance_bar)
-    ℒ.mul!(gΣ, B.tmp_dnout, U, 1.0, 1.0)
-    ℒ.mul!(gT, B.gU, transpose(third_linear), 1 / 6, 1.0)
-    ℒ.mul!(B.gR_internal, transpose(third_derivative), B.gU, 1 / 6, 0.0)
+    mul_dense!(B.tmp_dnout, transpose(U), covariance_bar)
+    mul_dense!(gΣ, B.tmp_dnout, U, 1.0, 1.0)
+    mul_dense!(gT, B.gU, transpose(third_linear), 1 / 6, 1.0)
+    mul_dense!(B.gR_internal, transpose(third_derivative), B.gU, 1 / 6, 0.0)
 
     @inbounds for triple in eachindex(sys.random_triple_indices)
         i, j, k = sys.random_triple_indices[triple]
@@ -869,7 +859,7 @@ function ivashchenko_third_order_covariance_pullback!(gΣ, gT, sys, third_deriva
             B.gmode_three[compressed_pair_index(i, j, sys.d), k] +=
                 sys.random_triple_multiplicities[triple] * B.gW[triple, output]
         end
-        ℒ.mul!(gΣ, transpose(B.gmode_three), B.third_mode_two, 1.0, 1.0)
+        mul_dense!(gΣ, transpose(B.gmode_three), B.third_mode_two, 1.0, 1.0)
         ivashchenko_right_input_covariance!(B.gmode_two, B.gmode_three, Σ,
                                             sys.nPast)
         fill!(B.gmode_one, zero(eltype(B.gmode_one)))
@@ -882,7 +872,7 @@ function ivashchenko_third_order_covariance_pullback!(gΣ, gT, sys, third_deriva
                 B.gmode_one[i, source_pair] += weight * Σ[j, m]
             end
         end
-        ℒ.mul!(gΣ, B.gmode_one, transpose(B.third_mode_source), 1.0, 1.0)
+        mul_dense!(gΣ, B.gmode_one, transpose(B.third_mode_source), 1.0, 1.0)
         ivashchenko_left_input_covariance!(B.gmode_source, B.gmode_one, Σ,
                                            sys.nPast)
         for l in 1:sys.d, pair in eachindex(sys.random_pair_indices)
@@ -909,11 +899,11 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
     ws.vbar[nPast + 1] = one(eltype(ws.vbar))
 
     compressed_kron²_power!(ws.pair_scratch, ws.vbar)
-    ℒ.mul!(ws.mean, sys.S1, ws.vbar)
-    ℒ.mul!(ws.mean, sys.S2, ws.pair_scratch, 0.5, 1.0)
+    mul_dense!(ws.mean, sys.S1, ws.vbar)
+    mul_dense!(ws.mean, sys.S2, ws.pair_scratch, 0.5, 1.0)
     if sys.order == :third_order
         compressed_kron³_power!(ws.triple_scratch, ws.vbar)
-        ℒ.mul!(ws.mean, sys.S3, ws.triple_scratch, 1 / 6, 1.0)
+        mul_dense!(ws.mean, sys.S3, ws.triple_scratch, 1 / 6, 1.0)
     end
 
     @inbounds for column in 1:d
@@ -926,7 +916,7 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
     if sys.order == :third_order
         ivashchenko_triple_jacobian!(ws.triple_jacobian, sys, ws.vbar, ws.basis)
         # linear += 1/2 * S₃ * D₃(v).
-        ℒ.mul!(ws.linear, sys.S3, ws.triple_jacobian, 0.5, 1.0)
+        mul_dense!(ws.linear, sys.S3, ws.triple_jacobian, 0.5, 1.0)
     end
 
     if sys.order == :third_order
@@ -948,7 +938,7 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
         r, s = sys.random_pair_indices[p]
         ws.pair_mean[p] = sys.random_pair_multiplicities[p] * Σ[r, s]
     end
-    ℒ.mul!(ws.mean, ws.hessian, ws.pair_mean, 0.5, 1.0)
+    mul_dense!(ws.mean, ws.hessian, ws.pair_mean, 0.5, 1.0)
     ws.effective_linear .= ws.linear
 
     if sys.order == :third_order
@@ -969,13 +959,13 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
                     (r == j) * Σ[i, k] + (r == k) * Σ[i, j])
             end
         end
-        ℒ.mul!(ws.effective_linear, ws.third_derivative, ws.third_linear, 1 / 6, 1.0)
+        mul_dense!(ws.effective_linear, ws.third_derivative, ws.third_linear, 1 / 6, 1.0)
         if gaussian_closure == :linearized
             # Keep the exact Gaussian mean and cubic Hermite Jacobian, but
             # Gaussianise the transformed state with its delta covariance.
             ivashchenko_right_input_covariance!(ws.linear_left,
                                                 ws.effective_linear, Σ, nPast)
-            ℒ.mul!(ws.covariance, ws.linear_left, transpose(ws.effective_linear), 1.0, 0.0)
+            mul_dense!(ws.covariance, ws.linear_left, transpose(ws.effective_linear), 1.0, 0.0)
         else
             fill!(ws.pair_covariance, zero(eltype(ws.pair_covariance)))
             @inbounds for p in eachindex(sys.random_pair_indices), q in eachindex(sys.random_pair_indices)
@@ -984,15 +974,16 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
                 ws.pair_covariance[p, q] = sys.random_pair_multiplicities[p] *
                     sys.random_pair_multiplicities[q] * (Σ[i, k] * Σ[j, l] + Σ[i, l] * Σ[j, k])
             end
-            ℒ.mul!(ws.pair_product, ws.hessian, ws.pair_covariance)
+            mul_dense!(ws.pair_product, ws.hessian, ws.pair_covariance)
             ivashchenko_right_input_covariance!(ws.linear_left, ws.linear,
                                                 Σ, nPast)
-            ℒ.mul!(ws.covariance, ws.linear_left, transpose(ws.linear), 1.0, 0.0)
-            ℒ.mul!(ws.covariance, ws.pair_product, transpose(ws.hessian), 0.25, 1.0)
-            ivashchenko_third_order_covariance!(ws.covariance, sys, ws.third_derivative,
-                                                 ws.third_linear, Σ, ws)
-            ℒ.mul!(ws.third_work, ws.linear, ws.third_cross)
-            ℒ.mul!(ws.third_output, ws.third_work, transpose(ws.third_derivative), 1 / 6, 0.0)
+            mul_dense!(ws.covariance, ws.linear_left, transpose(ws.linear), 1.0, 0.0)
+            mul_dense!(ws.covariance, ws.pair_product, transpose(ws.hessian), 0.25, 1.0)
+            # The third-order fields of the workspace are `nothing` for lower-order systems.
+            ivashchenko_third_order_covariance!(ws.covariance, sys, ws.third_derivative::AbstractMatrix,
+                                                 ws.third_linear::AbstractMatrix, Σ, ws)
+            mul_dense!(ws.third_work, ws.linear, ws.third_cross)
+            mul_dense!(ws.third_output, ws.third_work, transpose(ws.third_derivative), 1 / 6, 0.0)
             @inbounds for j in 1:nout, i in 1:nout
                 ws.covariance[i, j] += ws.third_output[i, j]
                 ws.covariance[i, j] += ws.third_output[j, i]
@@ -1000,7 +991,7 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
         end
     else
         ivashchenko_right_input_covariance!(ws.linear_left, ws.linear, Σ, nPast)
-        ℒ.mul!(ws.covariance, ws.linear_left, transpose(ws.linear), 1.0, 0.0)
+        mul_dense!(ws.covariance, ws.linear_left, transpose(ws.linear), 1.0, 0.0)
         if gaussian_closure != :linearized
             # The Hessians live on the curvature block (inputs `cin`, outputs
             # `cout`), so Σ is needed only on cin × cin.
@@ -1012,11 +1003,11 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
             @inbounds for output in 1:sys.nc
                 hessian = reshape(view(ws.quadratic_hessian, :, output), dc, dc)
                 left = reshape(view(ws.quadratic_left, :, output), dc, dc)
-                ℒ.mul!(left, hessian, Σc)
+                mul_dense!(left, hessian, Σc)
                 if gaussian_closure == :exact
                     # (T Σ)' = Σ T for symmetric T and Σ.
                     right = reshape(view(ws.quadratic_right, :, output), dc, dc)
-                    ℒ.mul!(right, Σc, hessian)
+                    mul_dense!(right, Σc, hessian)
                 else
                     # Retain each output's exact curvature variance, but
                     # assume curvature shocks are independent across outputs.
@@ -1030,7 +1021,7 @@ function ivashchenko_polynomial_moments!(sys, mean_state, covariance_state, ws)
             if gaussian_closure == :exact
                 # For symmetric T_r and Σ, the quadratic covariance is
                 # 1/2 tr(T_r Σ T_s Σ). This avoids materialising the full pair covariance.
-                ℒ.mul!(ws.quadratic_covariance, transpose(ws.quadratic_left),
+                mul_dense!(ws.quadratic_covariance, transpose(ws.quadratic_left),
                        ws.quadratic_right, 0.5, 0.0)
                 @inbounds for j in 1:sys.nc, i in 1:sys.nc
                     ws.covariance[cout[i], cout[j]] += ws.quadratic_covariance[i, j]
@@ -1513,7 +1504,7 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
         end
 
         gain_view = view(gain, :, 1:m)
-        ℒ.mul!(gain_view, view(cross_covariance, :, 1:m), inverse_view)
+        mul_dense!(gain_view, view(cross_covariance, :, 1:m), inverse_view)
         if record
             innovations[t] = copy(view(innovation, 1:m))
             inverse_innovation_covariances[t] = copy(inverse_view)
@@ -1521,9 +1512,9 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
             cross_covariances[t] = copy(view(cross_covariance, :, 1:m))
         end
         copyto!(next_mean, predicted_mean)
-        ℒ.mul!(next_mean, gain_view, view(innovation, 1:m), one(scalar_type), one(scalar_type))
+        mul_dense!(next_mean, gain_view, view(innovation, 1:m), one(scalar_type), one(scalar_type))
         copyto!(next_covariance, predicted_covariance)
-        ℒ.mul!(next_covariance, gain_view, view(cross_covariance, :, 1:m)', -one(scalar_type), one(scalar_type))
+        mul_dense!(next_covariance, gain_view, view(cross_covariance, :, 1:m)', -one(scalar_type), one(scalar_type))
         @inbounds for j in 1:n_state, i in 1:j-1
             value = (next_covariance[i, j] + next_covariance[j, i]) / 2
             next_covariance[i, j] = value
@@ -1599,23 +1590,23 @@ function ivashchenko_quadratic_covariance_pullback!(gΣ, gS2, sys, covariance_ba
             weight = V̄c[output, output]
             T_output = reshape(view(T, :, output), dc, dc)
             gT_output = reshape(view(gT, :, output), dc, dc)
-            ℒ.mul!(right, Σc, T_output)
-            ℒ.mul!(gT_output, right, Σc, weight, 0.0)
-            ℒ.mul!(right, T_output, Σc)
-            ℒ.mul!(gΣc, right, T_output, weight, 1.0)
+            mul_dense!(right, Σc, T_output)
+            mul_dense!(gT_output, right, Σc, weight, 0.0)
+            mul_dense!(right, T_output, Σc)
+            mul_dense!(gΣc, right, T_output, weight, 1.0)
         end
     else
         # If V_rs = 1/2 tr(T_r Σ T_s Σ), the symmetric covariance cotangent gives
         # dV/dT_r = Σ (Σ_s V̄_rs T_s) Σ and dV/dΣ = Σ_r T_r Σ (Σ_s V̄_rs T_s).
-        ℒ.mul!(mixed, T, transpose(V̄c))
+        mul_dense!(mixed, T, transpose(V̄c))
         @inbounds for output in 1:nc
             Tmix = reshape(view(mixed, :, output), dc, dc)
             gT_output = reshape(view(gT, :, output), dc, dc)
-            ℒ.mul!(right, Σc, Tmix)
-            ℒ.mul!(gT_output, right, Σc)
+            mul_dense!(right, Σc, Tmix)
+            mul_dense!(gT_output, right, Σc)
             T_output = reshape(view(T, :, output), dc, dc)
-            ℒ.mul!(right, T_output, Σc)
-            ℒ.mul!(gΣc, right, Tmix, 1.0, 1.0)
+            mul_dense!(right, T_output, Σc)
+            mul_dense!(gΣc, right, Tmix, 1.0, 1.0)
         end
     end
     @inbounds for b in 1:dc, a in 1:dc
@@ -1672,12 +1663,12 @@ function ivashchenko_second_order_moment_pullback!(sys, moment_tape, mean_bar,
         covariance_bar_symmetric[j, i] = value
     end
 
-    ℒ.mul!(buffers.tmp_noutd, covariance_bar_symmetric, L)
+    mul_dense!(buffers.tmp_noutd, covariance_bar_symmetric, L)
     ivashchenko_right_input_covariance!(gL, buffers.tmp_noutd, Σ,
                                         sys.nPast, 2.0)
     effective_linear_bar !== nothing && (gL .+= effective_linear_bar)
-    ℒ.mul!(buffers.tmp_dnout, transpose(L), covariance_bar_symmetric)
-    ℒ.mul!(gΣ, buffers.tmp_dnout, L, 1.0, 0.0)
+    mul_dense!(buffers.tmp_dnout, transpose(L), covariance_bar_symmetric)
+    mul_dense!(gΣ, buffers.tmp_dnout, L, 1.0, 0.0)
     if moment_tape.gaussian_closure != :linearized
         ivashchenko_quadratic_covariance_pullback!(gΣ, gS2, sys,
                                                    covariance_bar_symmetric, Σ,
@@ -1688,8 +1679,8 @@ function ivashchenko_second_order_moment_pullback!(sys, moment_tape, mean_bar,
     compressed_kron²_power!(buffers.pair_value, v)
     ivashchenko_rank_one_add!(gS1, mean_bar, v, 1.0)
     ivashchenko_rank_one_add!(gS2, mean_bar, buffers.pair_value, 0.5)
-    ℒ.mul!(gv, transpose(sys.S1), mean_bar)
-    ℒ.mul!(buffers.pair_cotangent, transpose(sys.S2), mean_bar, 0.5, 0.0)
+    mul_dense!(gv, transpose(sys.S1), mean_bar)
+    mul_dense!(buffers.pair_cotangent, transpose(sys.S2), mean_bar, 0.5, 0.0)
     compressed_kron²_power_vjp!(buffers.first_bar, buffers.pair_cotangent, v)
     gv .+= buffers.first_bar
 
@@ -1732,13 +1723,13 @@ function ivashchenko_third_order_linearized_covariance_pullback!(gΣ, gL, gT, sy
 
     # The linearized cubic closure uses V = EΣE', with
     # E = L + T·R/6. Reverse that factorisation before mapping R back to Σ.
-    ℒ.mul!(B.tmp_noutd, covariance_bar, effective_linear)
+    mul_dense!(B.tmp_noutd, covariance_bar, effective_linear)
     ivashchenko_right_input_covariance!(gL, B.tmp_noutd, Σ,
                                         sys.nPast, 2.0)
-    ℒ.mul!(B.tmp_dnout, transpose(effective_linear), covariance_bar)
-    ℒ.mul!(gΣ, B.tmp_dnout, effective_linear, 1.0, 0.0)
-    ℒ.mul!(gT, gL, transpose(third_linear), 1 / 6, 0.0)
-    ℒ.mul!(B.gR_internal, transpose(third_derivative), gL, 1 / 6, 0.0)
+    mul_dense!(B.tmp_dnout, transpose(effective_linear), covariance_bar)
+    mul_dense!(gΣ, B.tmp_dnout, effective_linear, 1.0, 0.0)
+    mul_dense!(gT, gL, transpose(third_linear), 1 / 6, 0.0)
+    mul_dense!(B.gR_internal, transpose(third_derivative), gL, 1 / 6, 0.0)
 
     @inbounds for triple in eachindex(sys.random_triple_indices), r in 1:sys.d
         i, j, k = sys.random_triple_indices[triple]
@@ -1789,13 +1780,13 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
         ivashchenko_third_order_linearized_covariance_pullback!(
             gΣ, gL, gT, sys, moment_tape, covariance_bar_symmetric, B)
     else
-        ℒ.mul!(B.tmp_noutd, covariance_bar_symmetric, L)
+        mul_dense!(B.tmp_noutd, covariance_bar_symmetric, L)
         ivashchenko_right_input_covariance!(gL, B.tmp_noutd, Σ,
                                             sys.nPast, 2.0)
-        ℒ.mul!(B.tmp_dnout, transpose(L), covariance_bar_symmetric)
-        ℒ.mul!(gΣ, B.tmp_dnout, L, 1.0, 0.0)
+        mul_dense!(B.tmp_dnout, transpose(L), covariance_bar_symmetric)
+        mul_dense!(gΣ, B.tmp_dnout, L, 1.0, 0.0)
     end
-    ℒ.mul!(gpair_mean, transpose(K), mean_bar, 0.5, 0.0)
+    mul_dense!(gpair_mean, transpose(K), mean_bar, 0.5, 0.0)
 
     if third !== nothing
         if moment_tape.gaussian_closure == :linearized
@@ -1809,16 +1800,16 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
             end
         else
             pair_covariance = moment_tape.pair_covariance
-            ℒ.mul!(B.tmp_noutpair, covariance_bar_symmetric, K)
-            ℒ.mul!(gK, B.tmp_noutpair, pair_covariance, 0.5, 0.0)
-            ℒ.mul!(B.tmp_pairnout, transpose(K), covariance_bar_symmetric)
-            ℒ.mul!(gG2, B.tmp_pairnout, K, 0.25, 0.0)
+            mul_dense!(B.tmp_noutpair, covariance_bar_symmetric, K)
+            mul_dense!(gK, B.tmp_noutpair, pair_covariance, 0.5, 0.0)
+            mul_dense!(B.tmp_pairnout, transpose(K), covariance_bar_symmetric)
+            mul_dense!(gG2, B.tmp_pairnout, K, 0.25, 0.0)
             ivashchenko_rank_one_add!(gK, mean_bar, pair_mean, 0.5)
             third_cross = moment_tape.third_cross
-            ℒ.mul!(B.tmp_nouttriple, covariance_bar_symmetric, third)
-            ℒ.mul!(gL, B.tmp_nouttriple, transpose(third_cross), 1 / 3, 1.0)
-            ℒ.mul!(gT, B.tmp_noutd, third_cross, 1 / 3, 0.0)
-            ℒ.mul!(gR, B.tmp_dnout, third, 1 / 3, 0.0)
+            mul_dense!(B.tmp_nouttriple, covariance_bar_symmetric, third)
+            mul_dense!(gL, B.tmp_nouttriple, transpose(third_cross), 1 / 3, 1.0)
+            mul_dense!(gT, B.tmp_noutd, third_cross, 1 / 3, 0.0)
+            mul_dense!(gR, B.tmp_dnout, third, 1 / 3, 0.0)
             ivashchenko_third_order_covariance_pullback!(
                 gΣ, gT, sys, third, moment_tape.third_linear,
                 covariance_bar_symmetric, Σ, B)
@@ -1869,8 +1860,8 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
     if effective_linear_bar !== nothing
         gL .+= effective_linear_bar
         # E = L + T R(Σ)/6: gT += gE R'/6, gR = T' gE/6.
-        ℒ.mul!(gT, effective_linear_bar, transpose(moment_tape.third_linear), 1 / 6, 1.0)
-        ℒ.mul!(B.gR_internal, transpose(third), effective_linear_bar, 1 / 6, 0.0)
+        mul_dense!(gT, effective_linear_bar, transpose(moment_tape.third_linear), 1 / 6, 1.0)
+        mul_dense!(B.gR_internal, transpose(third), effective_linear_bar, 1 / 6, 0.0)
         @inbounds for p in eachindex(sys.random_triple_indices), r in 1:d
             i, j, k = sys.random_triple_indices[p]
             weight = sys.random_triple_multiplicities[p] * B.gR_internal[p, r]
@@ -1894,13 +1885,13 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
     ivashchenko_rank_one_add!(gS1, mean_bar, v, 1.0)
     gv .+= sys.S1' * mean_bar
     ivashchenko_rank_one_add!(gS2, mean_bar, pair_value, 0.5)
-    ℒ.mul!(pair_cotangent, transpose(sys.S2), mean_bar, 0.5, 0.0)
+    mul_dense!(pair_cotangent, transpose(sys.S2), mean_bar, 0.5, 0.0)
     compressed_kron²_power_vjp!(first_bar, pair_cotangent, v)
     gv .+= first_bar
     if third !== nothing
         compressed_kron³_power!(triple_value, v)
         ivashchenko_rank_one_add!(gS3, mean_bar, triple_value, 1 / 6)
-        ℒ.mul!(triple_cotangent, transpose(sys.S3), mean_bar, 1 / 6, 0.0)
+        mul_dense!(triple_cotangent, transpose(sys.S3), mean_bar, 1 / 6, 0.0)
         compressed_kron³_power_vjp!(first_bar, triple_cotangent, v)
         gv .+= first_bar
     end
@@ -1917,8 +1908,8 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
     if third !== nothing
         ivashchenko_triple_jacobian!(B.triple_jacobian, sys, v, basis)
         # gS₃ += 1/2 * gL * D₃(v)'; triple_cotangent = 1/2 * S₃' * gL.
-        ℒ.mul!(gS3, gL, transpose(B.triple_jacobian), 0.5, 1.0)
-        ℒ.mul!(B.triple_cotangent_matrix, transpose(sys.S3), gL, 0.5, 0.0)
+        mul_dense!(gS3, gL, transpose(B.triple_jacobian), 0.5, 1.0)
+        mul_dense!(B.triple_cotangent_matrix, transpose(sys.S3), gL, 0.5, 0.0)
         @inbounds for r in 1:d
             i = sys.random_indices[r]
             fill!(basis, zero(eltype(basis)))
@@ -1942,7 +1933,7 @@ function ivashchenko_polynomial_moments_pullback(sys, moment_tape, mean_bar, cov
             second_basis[sys.random_indices[s]] = one(eltype(second_basis))
             compressed_kron³!(triple_value, v, basis, second_basis)
             ivashchenko_rank_one_add!(gS3, view(gK, :, p), triple_value, 1.0)
-            ℒ.mul!(triple_cotangent, transpose(sys.S3), view(gK, :, p), 1.0, 0.0)
+            mul_dense!(triple_cotangent, transpose(sys.S3), view(gK, :, p), 1.0, 0.0)
             compressed_kron³_vjp!(first_bar, second_bar, third_bar,
                                   triple_cotangent, v, basis, second_basis)
             gv .+= first_bar

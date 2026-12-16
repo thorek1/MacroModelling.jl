@@ -1715,8 +1715,7 @@ function ensure_name_display_constants!(𝓂)
     if isempty(constants.post_complete_parameters.var_axis)
         var_has_curly = any(x -> contains(string(x), "◖"), T.var)
         if var_has_curly
-            var_decomposed = decompose_name.(T.var)
-            var_axis = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in var_decomposed]
+            var_axis = display_name_strings(T.var)
         else
             var_axis = T.var
         end
@@ -1729,8 +1728,7 @@ function ensure_name_display_constants!(𝓂)
 
         exo_has_curly = any(x -> contains(string(x), "◖"), T.exo)
         if exo_has_curly
-            exo_decomposed = decompose_name.(T.exo)
-            exo_axis_plain = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in exo_decomposed]
+            exo_axis_plain = display_name_strings(T.exo)
             exo_axis_with_subscript = map(x -> Symbol(string(x) * "₍ₓ₎"), exo_axis_plain)
         else
             exo_axis_plain = T.exo
@@ -2259,10 +2257,7 @@ function ensure_model_structure_constants!(constants::constants, calibration_par
         processed_all_variables[aux_indices] = map(x -> Symbol(replace(string(x), r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")), T.aux)
 
         full_NSSS = copy(processed_all_variables)
-        if any(x -> contains(string(x), "◖"), full_NSSS)
-            full_NSSS_decomposed = decompose_name.(full_NSSS)
-            full_NSSS = [length(a) > 1 ? string(a[1]) * "{" * join(a[2],"}{") * "}" * (a[end] isa Symbol ? string(a[end]) : "") : string(a[1]) for a in full_NSSS_decomposed]
-        end
+        full_NSSS = display_names(full_NSSS)
         # full_NSSS_display = Vector{Union{Symbol, String}}(full_NSSS)
         full_NSSS_display = copy(full_NSSS)
 

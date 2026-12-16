@@ -130,12 +130,19 @@ const SteadyStateFunctionType = Union{Nothing, Function, Missing}
 using DispatchDoctor
 
 # Imports
+# Hides the algorithm of a fallback solver call from inference. The call is then
+# dispatched at run time, so fallback solvers (Krylov, Bartels-Stewart, ...) that
+# only run when the chosen algorithm fails are compiled on first use instead of
+# for every matrix type in the precompile workload (smaller package image).
+fallback_algorithm(v::Val) = Base.inferencebarrier(v)
+
 include("default_options.jl")
 include("common_docstrings.jl")
 include("./symbolic/expressions.jl")
 include("./symbolic/derivatives.jl")
 include("./symbolic/solve.jl")
 include("./symbolic/codegen.jl")
+include("./algorithms/dense_mul.jl")
 include("./algorithms/linear_solve_cache.jl")
 include("structures.jl")
 include("./steady_state/solver_parameters.jl")
@@ -445,9 +452,7 @@ end
                                 periods::Int,
                                 𝓂::ℳ; 
                                 maxlog::Int = DEFAULT_MAXLOG)
-    shocks = shocks isa KeyedArray ? axiskeys(shocks,1) isa Vector{String} ? rekey(shocks, 1 => axiskeys(shocks,1) .|> Meta.parse .|> replace_indices) : shocks : shocks
-
-    shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
+    shocks = normalize_shocks_input(shocks)
     
     shocks = 𝓂.constants.post_model_macro.nExo == 0 ? :none : shocks
 
@@ -2376,6 +2381,33 @@ function pruned_third_order_state_update(state::AbstractVector{T}, shock::Abstra
     return pruned_third_order_state_update(initialize_pruned_state(state, n_states, Val(3)), shock, past_idx, n_states, 𝐒₁, 𝐒₂, 𝐒₃)
 end
 
+function first_order_state_update_function(S₁::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; shock]
+        return S₁ * aug_state
+    end
+end
+
+function second_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; 1; shock]
+        return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
+    end
+end
+
+function third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, 𝐒₃::AbstractMatrix, past_idx)
+    return function(state::Vector{T}, shock::Vector{S}) where {T,S}
+        aug_state = [state[past_idx]; 1; shock]
+        return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
+    end
+end
+
+pruned_second_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, past_idx, nVars::Int) =
+    (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂)
+
+pruned_third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, 𝐒₃::AbstractMatrix, past_idx, nVars::Int) =
+    (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂, 𝐒₃)
+
 @unstable function parse_algorithm_to_state_update(algorithm::Symbol, 𝓂::ℳ, occasionally_binding_constraints::Bool)::Tuple{Function, Bool}
     state_update::Function = noop_state_update
     pruning::Bool = algorithm ∈ [:pruned_second_order, :pruned_third_order]
@@ -2384,75 +2416,45 @@ end
     nPast = 𝓂.constants.post_model_macro.nPast_not_future_and_mixed
     nVars = 𝓂.constants.post_model_macro.nVars
 
+    # The closures are built in small functions (function barrier), so each
+    # one captures the concrete matrix types and nothing is boxed.
     if occasionally_binding_constraints
         Ŝ₁ = 𝓂.caches.first_order_obc_solution_matrix
 
         if algorithm == :first_order
-            state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                aug_state = [state[past_idx]; shock]
-                return Ŝ₁ * aug_state
-            end
-        elseif algorithm ∈ [:second_order, :third_order]
-            𝐒₂ = 𝓂.caches.second_order_solution
+            state_update = first_order_state_update_function(Ŝ₁, past_idx)
+        else
             Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
+            𝐒₂ = 𝓂.caches.second_order_solution
 
             if algorithm == :second_order
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                return Ŝ₁̂ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
-                end
-            else  # :third_order
-                𝐒₃ = 𝓂.caches.third_order_solution
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                    return Ŝ₁̂ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
-                end
+                state_update = second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx)
+            elseif algorithm == :third_order
+                state_update = third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
+            elseif algorithm == :pruned_second_order
+                state_update = pruned_second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx, nVars)
+            elseif algorithm == :pruned_third_order
+                state_update = pruned_third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
             end
-        elseif algorithm == :pruned_second_order
-            𝐒₂ = 𝓂.caches.second_order_solution
-            Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
-            state_update = (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, Ŝ₁̂, 𝐒₂)
-        elseif algorithm == :pruned_third_order
-            𝐒₂ = 𝓂.caches.second_order_solution
-            𝐒₃ = 𝓂.caches.third_order_solution
-            Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
-            state_update = (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, Ŝ₁̂, 𝐒₂, 𝐒₃)
         end
     else
+        S₁ = 𝓂.caches.first_order_solution_matrix
+
         if algorithm == :first_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                aug_state = [state[past_idx]; shock]
-                return S₁ * aug_state
-            end
-        elseif algorithm ∈ [:second_order, :third_order]
-            S₁ = 𝓂.caches.first_order_solution_matrix
+            state_update = first_order_state_update_function(S₁, past_idx)
+        else
             𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
             𝐒₂ = 𝓂.caches.second_order_solution
 
             if algorithm == :second_order
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2
-                end
-            else  # :third_order
-                𝐒₃ = 𝓂.caches.third_order_solution
-                state_update = function(state::Vector{T}, shock::Vector{S}) where {T,S}
-                    aug_state = [state[past_idx]; 1; shock]
-                    return 𝐒₁ * aug_state + 𝐒₂ * compressed_kron²_power(aug_state) / 2 + 𝐒₃ * compressed_kron³_power(aug_state) / 6
-                end
+                state_update = second_order_state_update_function(𝐒₁, 𝐒₂, past_idx)
+            elseif algorithm == :third_order
+                state_update = third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
+            elseif algorithm == :pruned_second_order
+                state_update = pruned_second_order_state_update_function(𝐒₁, 𝐒₂, past_idx, nVars)
+            elseif algorithm == :pruned_third_order
+                state_update = pruned_third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
             end
-        elseif algorithm == :pruned_second_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-            state_update = (state, shock) -> pruned_second_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂)
-        elseif algorithm == :pruned_third_order
-            S₁ = 𝓂.caches.first_order_solution_matrix
-            𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-            𝐒₃ = 𝓂.caches.third_order_solution
-            state_update = (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂, 𝐒₃)
         end
     end
 
@@ -2836,6 +2838,12 @@ include("./rrules.jl")
             verbose = false,
         )
 
+        # Write the second and third order functions silently: the calls below
+        # have no `silent` argument and would print "Take symbolic derivatives
+        # up to second/third order" while the package precompiles.
+        solve!(RBC_for_precompile, algorithm = :pruned_second_order, silent = true)
+        solve!(RBC_for_precompile, algorithm = :pruned_third_order, silent = true)
+
         # Warm the default-option calls of the common workflows: moments with
         # parameter derivatives, higher-order solutions and moments, and the
         # log-likelihood with its reverse-mode rule (used by Zygote and other
@@ -2844,19 +2852,56 @@ include("./rrules.jl")
         get_irf(RBC_for_precompile, algorithm = :pruned_second_order)
         get_irf(RBC_for_precompile, algorithm = :third_order)
         get_std(RBC_for_precompile, algorithm = :pruned_second_order)
+        # Third-order parameter derivatives: the pruned third-order covariance
+        # rule and the third-order solution and stochastic steady state rules.
+        get_std(RBC_for_precompile, algorithm = :pruned_third_order)
+        get_SSS(RBC_for_precompile, algorithm = :pruned_third_order)
 
         simulated_data = simulate(RBC_for_precompile)([:c], :, :simulate)
         data = KeyedArray(collect(simulated_data), Variables = [:c], Periods = 1:size(simulated_data, 2))
         parameter_values = RBC_for_precompile.parameter_values
 
-        for algorithm in (:first_order, :pruned_second_order)
+        for algorithm in (:first_order, :pruned_second_order, :pruned_third_order)
             get_loglikelihood(RBC_for_precompile, data, parameter_values, algorithm = algorithm)
             loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values, algorithm = algorithm)
             pullback(1.0)
         end
         loglikelihood, pullback = rrule(get_loglikelihood, RBC_for_precompile, data, parameter_values)
         pullback(1.0)
+
+        # Filters and smoothers, variance decompositions, and get_statistics
+        # with its reverse-mode rule (used for moment matching with Zygote).
+        get_estimated_shocks(RBC_for_precompile, data)
+        get_estimated_variables(RBC_for_precompile, data)
+        get_shock_decomposition(RBC_for_precompile, data)
+        get_variance_decomposition(RBC_for_precompile)
+        get_variance_decomposition(RBC_for_precompile, algorithm = :pruned_second_order)
+        get_conditional_variance_decomposition(RBC_for_precompile)
+        for algorithm in (:first_order, :pruned_second_order)
+            get_statistics(RBC_for_precompile, parameter_values, algorithm = algorithm, standard_deviation = [:c])
+            statistics, statistics_pullback = rrule(get_statistics, RBC_for_precompile, parameter_values, algorithm = algorithm, standard_deviation = [:c])
+            statistics_pullback(Dict{Symbol, Any}(:standard_deviation => ones(1)))
+        end
     end
+end
+
+# The steady state solver kernels are specialized on the Jacobian buffer and its
+# factorization cache (dense or sparse). The small workload model reaches only
+# some of these combinations.
+for (jac_type, chol_type, lu_type) in ((Matrix{Float64}, dense_cholesky_cache, dense_lu_cache),
+                                       (SparseMatrixCSC{Float64, Int}, sparse_cholesky_cache, sparse_lu_cache))
+    precompile(levenberg_marquardt_kernel, (function_and_jacobian{Float64}, jac_type, chol_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, solver_parameters, Tolerances))
+    precompile(newton_kernel, (function_and_jacobian{Float64}, jac_type, lu_type, Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}, Tolerances))
+end
+
+# The Lyapunov fallback solvers are called behind an inference barrier
+# (`fallback_algorithm`), so only the ones the workload model reaches are
+# compiled. Medium sized models reach the others too (SW07 pruned 2nd-order
+# moments use Bartels-Stewart: 20 s at first call without this, 7 s with
+# it), so compile its dense Float64 variant. It adds about 17 MB to the
+# package image; doubling and bicgstab would add little first-call gain.
+for lyapunov_algorithm in (:bartels_stewart,)
+    precompile(Core.kwcall, (NamedTuple{(:tol,), Tuple{SolverTolerances}}, typeof(solve_lyapunov_equation), Matrix{Float64}, Matrix{Float64}, Val{lyapunov_algorithm}, lyapunov_workspace{Float64, Float64}))
 end
 
 end

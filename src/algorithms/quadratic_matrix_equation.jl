@@ -46,13 +46,13 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
 
         # Compute residual: A*X² + B*X + C
         # X² into temporary buffer
-        ℒ.mul!(X², X, X)
+        mul_dense!(X², X, X)
         # A*X² into AXX buffer
-        ℒ.mul!(qme_ws.AXX, A, X²)
+        mul_dense!(qme_ws.AXX, A, X²)
         norm_AXX = ℒ.norm(qme_ws.AXX)
         
         # B*X into X² buffer (no longer needed for X²)
-        ℒ.mul!(X², B, X)
+        mul_dense!(X², B, X)
         norm_BX = ℒ.norm(X²)
         
         # Accumulate residual: AXX += B*X + C
@@ -238,7 +238,7 @@ function qme_standard_schur_solve(A::AbstractMatrix{Float64},
     fut = idx_constants.future_not_past_and_mixed_in_comb
     past = idx_constants.past_not_future_and_mixed_in_comb
     K = Matrix{Float64}(B)
-    ℒ.mul!(K, @view(A[:, fut]), @view(Xg[fut, :]), 1, 1)
+    mul_dense!(K, @view(A[:, fut]), @view(Xg[fut, :]), 1, 1)
     Kf = ℒ.lu!(K, check = false)
     ℒ.issuccess(Kf) || return fail
     Xp = Kf \ Matrix(@view C[:, past])
@@ -300,7 +300,7 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
     
     # Compute Ã₀₋ = B[:,indices_past_not_future_in_comb] * I_nPast[not_mixed_in_past_idx,:]
     # Use cached constant matrix for I_nPast_not_mixed
-    ℒ.mul!(schur_ws_local.Ã₀₋, @view(B[:, indices_past_not_future_in_comb]), idx_constants.I_nPast_not_mixed)
+    mul_dense!(schur_ws_local.Ã₀₋, @view(B[:, indices_past_not_future_in_comb]), idx_constants.I_nPast_not_mixed)
     
     # Use cached constant matrices for zeros and identity blocks
     Z₊ = idx_constants.schur_Z₊
@@ -428,7 +428,7 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
                    Ŝ₁₁;
                    use_fastlapack_lu = use_fastlapack_lu)
     # Then: S₁₁ ← Z₁₁ * T₁₁ (reuse S₁₁ buffer)
-    ℒ.mul!(schur_ws_local.S₁₁, Z₁₁, schur_ws_local.T₁₁)
+    mul_dense!(schur_ws_local.S₁₁, Z₁₁, schur_ws_local.T₁₁)
     # Finally: S₁₁ ← S₁₁ / Ẑ₁₁ (overwrites S₁₁ buffer)
     solve_lu_right!(schur_ws_local.Z₁₁,
                     schur_ws_local.S₁₁,
@@ -458,18 +458,18 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
         zeros(R, n, n)
     end
 
-    ℒ.mul!(X, @view(sol[T.dynamic_order, :]), idx_constants.Ir_past_selector)
+    mul_dense!(X, @view(sol[T.dynamic_order, :]), idx_constants.Ir_past_selector)
     
     # Compute residual: A*X² + B*X + C
     # X² into temp_X2 buffer
-    ℒ.mul!(schur_ws_local.temp_X2, X, X)
+    mul_dense!(schur_ws_local.temp_X2, X, X)
     # A*X² into AXX buffer
-    ℒ.mul!(schur_ws_local.AXX, A, schur_ws_local.temp_X2)
+    mul_dense!(schur_ws_local.AXX, A, schur_ws_local.temp_X2)
     
     norm_AXX = ℒ.norm(schur_ws_local.AXX)
     
     # B*X into temp_X2 buffer (no longer needed for X²)
-    ℒ.mul!(schur_ws_local.temp_X2, B, X)
+    mul_dense!(schur_ws_local.temp_X2, B, X)
     norm_BX = ℒ.norm(schur_ws_local.temp_X2)
     
     # Accumulate residual: AXX += B*X + C
@@ -535,7 +535,7 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
     copy!(F, A)
     copy!(B̄, B)
 
-    # ℒ.mul!(B̄, A, initial_guess, 1, 1)
+    # mul_dense!(B̄, A, initial_guess, 1, 1)
     
     workspace.fast_lu_ws_qme_a,
     workspace.fast_lu_dims_qme_a,
@@ -579,7 +579,7 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
         # @timeit_debug timer "Compute EI" begin
 
         # Compute EI = I - Y * X
-        ℒ.mul!(temp1, Y, X)
+        mul_dense!(temp1, Y, X)
         ℒ.axpby!(1, II, -1, temp1)
         # temp1 = II - Y * X
 
@@ -604,17 +604,17 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
         copyto!(temp3, E)
         solve_lu_left!(temp1, temp3, workspace.fast_lu_ws_qme_a, fEI;
                    use_fastlapack_lu = use_fastlapack_lu)
-        ℒ.mul!(E_new, E, temp3)
+        mul_dense!(E_new, E, temp3)
         # E_new = E / fEI * E
 
         # end # timeit_debug
         # @timeit_debug timer "Compute FI" begin
             
         # Compute FI = I - X * Y
-        ℒ.mul!(temp2, X, Y)
+        mul_dense!(temp2, X, Y)
         ℒ.axpby!(1, II, -1, temp2)
         # copy!(E_new, II)
-        # ℒ.mul!(E_new, X, Y, -1, 1)
+        # mul_dense!(E_new, X, Y, -1, 1)
         # temp1 .= II - X * Y
 
         # end # timeit_debug
@@ -638,17 +638,17 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
         copyto!(temp3, F)
         solve_lu_left!(temp2, temp3, workspace.fast_lu_ws_qme_b, fFI;
                    use_fastlapack_lu = use_fastlapack_lu)
-        ℒ.mul!(F_new, F, temp3)
+        mul_dense!(F_new, F, temp3)
         # F_new = F / fFI * F
 
         # end # timeit_debug
         # @timeit_debug timer "Compute X_new" begin
     
         # Compute X_new = X + F * FI * X * E
-        ℒ.mul!(temp3, X, E)
+        mul_dense!(temp3, X, E)
         solve_lu_left!(temp2, temp3, workspace.fast_lu_ws_qme_b, fFI;
                    use_fastlapack_lu = use_fastlapack_lu)
-        ℒ.mul!(X_new, F, temp3)
+        mul_dense!(X_new, F, temp3)
         # X_new = F / fFI * X * E
         if i > 5 || guess_provided 
             Xtol = ℒ.norm(X_new) 
@@ -661,10 +661,10 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
         # @timeit_debug timer "Compute Y_new" begin
 
         # Compute Y_new = Y + E * EI * Y * F
-        ℒ.mul!(X, Y, F) # use X as temporary storage
+        mul_dense!(X, Y, F) # use X as temporary storage
         solve_lu_left!(temp1, X, workspace.fast_lu_ws_qme_a, fEI;
                    use_fastlapack_lu = use_fastlapack_lu)
-        ℒ.mul!(Y_new, E, X)
+        mul_dense!(Y_new, E, X)
         # Y_new = E / fEI * Y * F
         if i > 5 || guess_provided 
             Ytol = ℒ.norm(Y_new) 
@@ -698,13 +698,13 @@ function solve_quadratic_matrix_equation(A::AbstractMatrix{R},
 
     # Compute residual to verify solution quality
     # AXX = A * X_new^2 (use temp1 for X^2)
-    ℒ.mul!(temp1, X_new, X_new)
-    ℒ.mul!(AXX, A, temp1)
+    mul_dense!(temp1, X_new, X_new)
+    mul_dense!(AXX, A, temp1)
     
     norm_AXX = ℒ.norm(AXX)
 
     # B*X into temp1 buffer (no longer needed for X²)
-    ℒ.mul!(temp1, B, X_new)
+    mul_dense!(temp1, B, X_new)
     norm_BX = ℒ.norm(temp1)
 
     # Accumulate residual: AXX += B*X + C
@@ -759,7 +759,7 @@ end
 
 #     sol = @suppress begin 
 #         speedmapping(initial_guess; m! = (F̄, F) -> begin 
-#             ℒ.mul!(t, A, F)
+#             mul_dense!(t, A, F)
 #             ℒ.axpby!(-1, B, -1, t)
 #             t̂ = ℒ.lu!(t, check = false)
 #             ℒ.ldiv!(F̄, t̂, C)
@@ -773,7 +773,7 @@ end
     
 #     AXXnorm = ℒ.norm(AXX)
     
-#     ℒ.mul!(AXX, B, X, 1, 1)
+#     mul_dense!(AXX, B, X, 1, 1)
 
 #     ℒ.axpy!(1, C, AXX)
     
@@ -816,8 +816,8 @@ end
 
 #     sol = @suppress begin
 #         speedmapping(initial_guess; m! = (X̄, X) -> begin 
-#                                                 ℒ.mul!(X², X, X)
-#                                                 ℒ.mul!(X̄, Ā, X²)
+#                                                 mul_dense!(X², X, X)
+#                                                 mul_dense!(X̄, Ā, X²)
 #                                                 ℒ.axpy!(1, C̄, X̄)
 #                                             end,
 #         tol = tol, maps_limit = max_iter)#, σ_min = 0.0, stabilize = false, orders = [3,3,2])
@@ -829,7 +829,7 @@ end
     
 #     AXXnorm = ℒ.norm(AXX)
     
-#     ℒ.mul!(AXX, B, X, 1, 1)
+#     mul_dense!(AXX, B, X, 1, 1)
 
 #     ℒ.axpy!(1, C, AXX)
     
