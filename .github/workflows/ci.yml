@@ -82,7 +82,7 @@ jobs:
             arch: x64
             test_set: "plots_5"
           - version: '1.13'
-            os: macOS-latest
+            os: ubuntu-latest
             arch: x64
             test_set: "estimate_sw07"
           - version: '1.13'
