@@ -36,6 +36,16 @@ observables = [:dy, :dc, :dinve, :labobs, :pinfobs, :dwobs, :robs] # note that :
 data = rekey(data, :Variable => observables)
 
 
+# observables of a data file written by the scripts in test/data_download, all quarters
+function read_sw07_data(file, observables)
+    values, header = readdlm(file, ',', header = true)
+
+    columns = [findfirst(==(string(observable)), vec(header)) for observable in observables]
+
+    return KeyedArray(Float64.(values[:, columns])', Variable = observables, Time = axes(values, 1))
+end
+
+
 # Handling distributions with varying parameters using arraydist
 dists = [
 InverseGamma(0.1, 2.0, 0.01, 3.0, μσ = true),   # z_ea
@@ -192,6 +202,31 @@ init_params = Smets_Wouters_2007_linear.parameter_values[Int.(indexin(par_names,
             break
         end
     end
+end
+
+# ---------------------------------------------------------------------------
+# Estimate the linear model on the full US and euro area samples.
+# The files are written by the scripts in test/data_download.
+# ---------------------------------------------------------------------------
+@testset "SW07 linear estimation results ($economy, full sample)" for economy in ["US", "EA"]
+    full_data = read_sw07_data("data/$(economy)_SW07_data.csv", observables)
+
+    println("$economy data: $(size(full_data, 2)) quarters")
+
+    SW07_loglikelihood_full = SW07_loglikelihood_function(full_data, Smets_Wouters_2007_linear, observables, fixed_parameters, :kalman)
+
+    samps_full = @time Turing.sample(SW07_loglikelihood_full, NUTS(adtype = AutoMooncake(; config=nothing)), n_samples,
+                                progress = true)
+
+    show(stdout, MIME"text/plain"(), FlexiChains.summarystats(samps_full))
+    println()
+
+    means = collect(values(FlexiChains.mean(samps_full); parameters_only = true))
+
+    println("Mean variable values (linear, $economy, full sample): $means")
+
+    @test all(isfinite, means)
+    @test length(means) == length(dists)
 end
 
 # estimate nonlinear model
