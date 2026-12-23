@@ -1,7 +1,7 @@
 # Update of the dataset of Smets and Wouters (2007) for the US (test/data/usmodel.csv)
 #
 # Run from any folder with: julia test/data_download/download_US_data.jl
-# Required packages: CSV, DataFrames, XLSX
+# Required packages: CSV, DataFrames, NLopt, XLSX
 #
 # Output:
 #   test/data/US_SW07_data.csv              observables, named as in the models Smets_Wouters_2007 and Smets_Wouters_2007_linear
