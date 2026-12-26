@@ -109,7 +109,7 @@ end;
 plot_irf(RBC)
 ```
 
-![RBC IRF](docs/src/assets/irf__RBC__eps_z__1.png)
+![RBC IRF](https://thorek1.github.io/MacroModelling.jl/stable/assets/irf__RBC__eps_z__1.png)
 
 #### Custom steady state function
 
@@ -172,7 +172,7 @@ end;
 plot_irf(RBC_delayed, parameters = (:std_z => 0.01, :ρ => 0.2, :δ => 0.02, :α => 0.5, :β => 0.95))
 ```
 
-![RBC IRF](docs/src/assets/irf__RBC__eps_z__1.png)
+![RBC IRF](https://thorek1.github.io/MacroModelling.jl/stable/assets/irf__RBC__eps_z__1.png)
 
 Note: Calibration equations (using `|` syntax) and parameters defined as functions of other parameters must be declared in the `@parameters` block.
 

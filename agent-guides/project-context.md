@@ -27,10 +27,12 @@ MacroModelling.jl/
 ├── src/                    # Core package code
 ├── test/                   # Test suite
 ├── models/                 # Example DSGE models
-├── docs/                   # Documenter-based docs
+├── agent-guides/           # Guides for AI coding agents
 ├── benchmark/              # Benchmark scripts
 └── ext/                    # Package extensions
 ```
+
+The Documenter-based docs live in [MacroModellingDocs.jl](https://github.com/thorek1/MacroModellingDocs.jl).
 
 Common files in `src/`:
 

@@ -38,7 +38,7 @@ If any project-specific instruction below conflicts with the 11 rules above, fol
 - Performance-critical code should live inside functions, not global scope.
 - Avoid untyped global variables and abstractly typed containers in hot code paths.
 - Annotate lower-level mutating linear-algebra calls such as `mul!`, `axpy!`, `ldiv!`, or `kron!` with a short comment using readable algebraic syntax.
-- Update user-facing docs/docstrings when public APIs change.
+- Update user-facing docs/docstrings when public APIs change. The docs pages live in the MacroModellingDocs.jl repository.
 - Use third person impersonal style in docs/docstrings.
 - Cache reusable constants lazily in model caches when appropriate.
 - Avoid try-catch statements for control flow. Use explicit checks and validation; reserve try-catch for unavoidable numerical failures.
@@ -59,12 +59,12 @@ If any project-specific instruction below conflicts with the 11 rules above, fol
 
 ## On-Demand Companion Guides (Read Only If Needed)
 
-All companion guides live in `docs/agent-guides/`:
+All companion guides live in `agent-guides/`:
 
-- Development setup, Revise workflow, testing, docs, benchmarking: `docs/agent-guides/development-workflow.md`
-- Project overview, structure, model syntax, design context: `docs/agent-guides/project-context.md`
-- Task runbook, orchestration heuristics, common change points: `docs/agent-guides/task-runbook.md`
-- Code style conventions, naming, formatting, performance patterns: `docs/agent-guides/STYLE_GUIDE.md`
+- Development setup, Revise workflow, testing, docs, benchmarking: `agent-guides/development-workflow.md`
+- Project overview, structure, model syntax, design context: `agent-guides/project-context.md`
+- Task runbook, orchestration heuristics, common change points: `agent-guides/task-runbook.md`
+- Code style conventions, naming, formatting, performance patterns: `agent-guides/STYLE_GUIDE.md`
 
 ## Additional Resources
 
