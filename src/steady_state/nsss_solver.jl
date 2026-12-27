@@ -571,7 +571,7 @@ eliminated variables in reverse order.
                 too_large = false
                 for (k, other) in enumerate(remaining_eqs)
                     k == e && continue
-                    if other isa Expr && v ∈ get_symbols(other)
+                    if v ∈ symbols_of(other)
                         if has_minmax(other)
                             too_large = true
                             break

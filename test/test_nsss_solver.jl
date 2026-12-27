@@ -115,6 +115,31 @@ end
 end
 
 
+@testset "Variable which is zero in a block of equations" begin
+    # dw = 0 at the steady state reduces the first equation of rw to rw = 0; this equation must stay in the block
+    # when rw is replaced by πw - π
+    @model NSSS_ZERO begin
+        dw[0] = w[0] - w[-1]
+        rw[0] = dw[0] / (w[0] - dw[0])
+        rw[0] = πw[0] - π[0]
+        w[0] = 4 * exp(10 * (πw[0] - πbar)) * exp(σ * e[x])
+        w[0]^0.5 = 2 * exp(π[0] - πbar)
+    end
+
+    @parameters NSSS_ZERO silent = true begin
+        πbar = 0.02
+        σ = 0.01
+    end
+
+    SS = get_steady_state(NSSS_ZERO, derivatives = false)
+
+    @test isapprox(SS(:rw), 0, atol = 1e-10)
+    @test SS(:πw) ≈ 0.02
+    @test SS(:π) ≈ 0.02
+    @test SS(:w) ≈ 4
+end
+
+
 @testset "Steady state check with auxiliary variables" begin
     # the lags of `a` and the lagged shock add auxiliary variables which sort before `b`
     @model NSSS_LAGS begin
