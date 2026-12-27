@@ -547,7 +547,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
             ss_aux_equation = simplify(unblock(prs_ex))
         end
 
-        if ss_aux_equation isa Symbol 
+        if ss_aux_equation isa Union{Symbol, Number} # a number if all variables cancel, e.g. `x[0] = x[-1]`
             push!(ss_aux_equations, Expr(:call,:-,ss_aux_equation,0))
         else#if !(ss_aux_equation isa Int)
             push!(ss_aux_equations, ss_aux_equation)
@@ -640,6 +640,8 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
     aux_present     = aux_present_tmp[map(x->Symbol(replace(string(x),r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")) ∉ exo, aux_present_tmp)]
 
     vars_in_ss_equations = sort(collect(setdiff(reduce(union, get_symbols.(ss_aux_equations)), parameters_in_equations)))
+    # variables which cancel from every steady state equation (e.g. `m[0] = m[-1] + y[0] - 2`) remain unknowns without a determining equation
+    vars_in_ss_equations = sort(union(vars_in_ss_equations, setdiff(Symbol.(replace.(string.(var), r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")), exo)))
     vars_in_ss_equations_no_aux = setdiff(vars_in_ss_equations, ➕_vars)
 
     dyn_future_list =   match_pattern.(get_symbols.(dyn_equations),r"₍₁₎")
@@ -675,6 +677,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
                 aux_future,
 
                 ➕_vars,
+                filter(b -> first(b) ∈ ➕_vars, bounds),
 
                 nPresent_only,
                 nMixed,

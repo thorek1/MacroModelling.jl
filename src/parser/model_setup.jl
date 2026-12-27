@@ -202,7 +202,7 @@ function remove_redundant_SS_vars!(𝓂::ℳ, symbolics_data::symbolics; avoid_s
         ),
     symbolics_data.var_list_aux_SS)
 
-    redundant_idx = getindex(1:length(redundant_vars), (length.(redundant_vars) .> 0) .& (length.(symbolics_data.var_list_aux_SS) .> 1))
+    redundant_idx = getindex(1:length(redundant_vars), length.(redundant_vars) .> 0)
     for i in redundant_idx
         for var_to_solve_for in redundant_vars[i]
             if var_to_solve_for ∉ get_symbols(ss_equations[i])
@@ -211,7 +211,8 @@ function remove_redundant_SS_vars!(𝓂::ℳ, symbolics_data::symbolics; avoid_s
                 continue
             end
 
-            if avoid_solve || count_ops(ss_equations[i]) > 15
+            # an equation in a single variable determines it
+            if avoid_solve || length(symbolics_data.var_list_aux_SS[i]) <= 1 || count_ops(ss_equations[i]) > 15
                 continue
             end
 
@@ -225,6 +226,22 @@ function remove_redundant_SS_vars!(𝓂::ℳ, symbolics_data::symbolics; avoid_s
 
 end
 
+
+
+"""
+Convert equations to symbolic nodes in terms of the placeholders in `placeholders`. 
+Parameters defined as functions of other parameters are replaced by their definitions. The nodes of a definition are 
+shared between all its uses, because long chains of definitions grow exponentially if they are written out.
+"""
+function to_symbolic_equations(equations::Vector{Expr}, placeholders::Dict{Symbol, Symbol}, parameter_definitions::Vector{Expr})::Vector{SymbolicNode}
+    replacements = Dict{Symbol, SymbolicNode}(name => symbolic_symbol(placeholder) for (name, placeholder) in placeholders)
+
+    for definition in parameter_definitions
+        replacements[definition.args[1]] = substitute_symbolic(to_symbolic(definition.args[2]), replacements)
+    end
+
+    return SymbolicNode[substitute_symbolic(to_symbolic(equation), replacements) for equation in equations]
+end
 
 
 function write_ss_check_function!(𝓂::ℳ;
@@ -247,8 +264,6 @@ function write_ss_check_function!(𝓂::ℳ;
     𝔘 = symbolic_placeholders("𝔘", nu)
 
     parameter_dict = Dict{Symbol, Symbol}()
-    calib_vars = Symbol[]
-    calib_expr = []
 
 
     for (i,v) in enumerate(𝓂.constants.post_complete_parameters.parameters)
@@ -259,25 +274,7 @@ function write_ss_check_function!(𝓂::ℳ;
         push!(parameter_dict, v => 𝔘[i])
     end
 
-    for (i,v) in enumerate(𝓂.equations.calibration_no_var)
-        push!(calib_vars, v.args[1])
-        push!(calib_expr, v.args[2])
-    end
-
-    calib_replacements = Dict{Symbol, Union{Expr, Symbol, Number}}()
-    for (i,x) in enumerate(calib_vars)
-        replacement = Dict{Symbol, Union{Expr, Symbol, Number}}(x => calib_expr[i])
-        for ii in i+1:length(calib_vars)
-            calib_expr[ii] = replace_symbols(calib_expr[ii], replacement)
-        end
-        push!(calib_replacements, x => calib_expr[i])
-    end
-
-
-    ss_equations_sub = ss_equations |> 
-        x -> replace_symbols.(x, Ref(calib_replacements)) |> 
-        x -> replace_symbols.(x, Ref(parameter_dict)) |> 
-        x -> SymbolicNode[to_symbolic(e) for e in x]
+    ss_equations_sub = to_symbolic_equations(ss_equations, parameter_dict, 𝓂.equations.calibration_no_var)
 
 
     lennz = length(ss_equations_sub)
@@ -857,8 +854,6 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
     𝔙 = symbolic_placeholders("𝔙", nv)
 
     parameter_dict = Dict{Symbol, Symbol}()
-    calib_vars = Symbol[]
-    calib_expr = []
     SS_mapping = Dict{Symbol, SymbolicNode}()
 
 
@@ -883,26 +878,7 @@ function write_functions_mapping!(𝓂::ℳ, max_perturbation_order::Int;
     end
 
 
-    for v in 𝓂.equations.calibration_no_var
-        push!(calib_vars, v.args[1])
-        push!(calib_expr, v.args[2])
-    end
-
-
-    calib_replacements = Dict{Symbol, Union{Expr, Symbol, Number}}()
-    for (i,x) in enumerate(calib_vars)
-        replacement = Dict{Symbol, Union{Expr, Symbol, Number}}(x => calib_expr[i])
-        for ii in i+1:length(calib_vars)
-            calib_expr[ii] = replace_symbols(calib_expr[ii], replacement)
-        end
-        push!(calib_replacements, x => calib_expr[i])
-    end
-
-
-    dyn_equations = 𝓂.equations.dynamic |> 
-        x -> replace_symbols.(x, Ref(calib_replacements)) |> 
-        x -> replace_symbols.(x, Ref(parameter_dict)) |> 
-        x -> SymbolicNode[to_symbolic(e) for e in x]
+    dyn_equations = to_symbolic_equations(𝓂.equations.dynamic, parameter_dict, 𝓂.equations.calibration_no_var)
 
     derivatives = take_nth_order_derivatives(dyn_equations, 𝔙, 𝔓, SS_mapping, nps, nxs)
 

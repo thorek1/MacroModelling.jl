@@ -222,7 +222,7 @@ end
 
 
 """
-Create a workspace for nonlinear solvers (Levenberg-Marquardt and Newton).
+Create a workspace for nonlinear solvers (Levenberg-Marquardt, Newton, and trust region).
 
 # Arguments
 - `func_buffer::Vector{T}`: Pre-allocated buffer for function evaluation
@@ -249,6 +249,26 @@ function Nonlinear_solver_workspace(func_buffer::Vector{T}, jac_buffer::Abstract
         zeros(T, n),          # factor
         zeros(T, n),          # u_bounds
         zeros(T, n),          # l_bounds
+        Trust_region_workspace(T, 0), # trust_region (allocated on first use)
+    )
+end
+
+function Trust_region_workspace(::Type{T}, n::Int) where T <: Real
+    trust_region_workspace{T}(
+        zeros(T, n, n),       # jacobian
+        zeros(T, n, n),       # normal_matrix
+        zeros(T, n, n),       # factorization
+        zeros(T, n),          # residuals
+        zeros(T, n),          # scaled_residuals
+        zeros(T, n),          # row_scale
+        zeros(T, n),          # column_scale
+        zeros(T, n),          # gradient
+        zeros(T, n),          # newton_step
+        zeros(T, n),          # step
+        zeros(T, n),          # damping
+        zeros(T, n),          # point
+        zeros(T, n),          # trial_point
+        fill(false, n),       # at_bound
     )
 end
 

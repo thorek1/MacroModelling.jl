@@ -234,6 +234,8 @@ function levenberg_marquardt_kernel(
         P̋ = ℒ.dot(ws.func_buffer, ws.func_buffer)
         # P̋ = sum(abs2, f̂(current_guess))
 
+        if isnan(P̋) P̋ = T(Inf) end # backtrack if the step leaves the domain of the equations
+
         func_iter += 3
 
         α = 1.0
@@ -304,6 +306,7 @@ function levenberg_marquardt_kernel(
 
                 P̋ = ℒ.dot(ws.func_buffer, ws.func_buffer)
                 # P̋ = sum(abs2, f̂(current_guess))
+                if isnan(P̋) P̋ = T(Inf) end
                 func_iter += 1
 
                 ν̂ *= α
@@ -644,6 +647,293 @@ function newton_kernel(
     # best_guess = undo_transform(new_guess,transformation_level)
     
     return new_guess, (grad_iter, func_iter, rel_xtol_reached, new_residuals_norm)
+end
+
+
+
+"""
+    trust_region(fnj, initial_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, parameters; tol)
+
+Bounded trust region method for square systems, with the same interface as `levenberg_marquardt`.
+
+It is slower per iteration than Levenberg-Marquardt but converges from generic starting points on
+large and badly scaled blocks:
+- variables which cannot be negative move multiplicatively (steps in logs), all others relative to `max(abs(x), 1)`;
+- each equation is scaled by its largest Jacobian entry, so that all equations count equally;
+- variables at a bound which the step would violate are held fixed;
+- a Newton step is taken whenever it lies in the trust region, otherwise a damped step on its boundary.
+
+`trust_region` uses a uniform damping of the variables, `trust_region_scaled` damps each variable by its curvature.
+"""
+function trust_region(
+    fnj::function_and_jacobian, 
+    initial_guess::Array{T,1}, 
+    parameters_and_solved_vars::Array{T,1},
+    lower_bounds::Array{T,1}, 
+    upper_bounds::Array{T,1},
+    parameters::solver_parameters;
+    tol::Tolerances = Tolerances()
+    )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat}
+    return trust_region_kernel(fnj, fnj.workspace.jac_buffer, initial_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, parameters, tol, false)
+end
+
+function trust_region_scaled(
+    fnj::function_and_jacobian, 
+    initial_guess::Array{T,1}, 
+    parameters_and_solved_vars::Array{T,1},
+    lower_bounds::Array{T,1}, 
+    upper_bounds::Array{T,1},
+    parameters::solver_parameters;
+    tol::Tolerances = Tolerances()
+    )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat}
+    return trust_region_kernel(fnj, fnj.workspace.jac_buffer, initial_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, parameters, tol, true)
+end
+
+function trust_region_kernel(
+    fnj::function_and_jacobian, 
+    ∇::M,
+    initial_guess::Array{T,1}, 
+    parameters_and_solved_vars::Array{T,1},
+    lower_bounds::Array{T,1}, 
+    upper_bounds::Array{T,1},
+    parameters::solver_parameters,
+    tol::Tolerances,
+    curvature_damping::Bool
+    )::Tuple{Vector{T}, Tuple{Int, Int, T, T}} where {T <: AbstractFloat, M <: AbstractMatrix{T}}
+
+    iterations = 1000
+    stagnation_window = 64
+    max_step_reductions = 30
+    max_radius = T(5)
+
+    ws = fnj.workspace
+    n = length(initial_guess)
+
+    if length(ws.trust_region.point) != n
+        ws.trust_region = Trust_region_workspace(T, n)
+    end
+
+    tr = ws.trust_region
+    J, H, F = tr.jacobian, tr.normal_matrix, tr.factorization
+    f, r, g = tr.residuals, tr.scaled_residuals, tr.gradient
+    s, c, D = tr.row_scale, tr.column_scale, tr.damping
+    x, x̂, at_bound = tr.point, tr.trial_point, tr.at_bound
+    d, d_newton = tr.step, tr.newton_step
+    f̂ = ws.func_buffer
+
+    @inbounds for i in 1:n
+        start = lower_bounds[i] >= 0 ? max(initial_guess[i], T(1e-8)) : initial_guess[i]
+        x[i] = clamp(start, max(lower_bounds[i], lower_bounds[i] >= 0 ? floatmin(T) : -floatmax(T)), upper_bounds[i])
+    end
+
+    fnj.func(f, x, parameters_and_solved_vars)
+
+    grad_iter = 0
+    func_iter = 1
+
+    residual_norm = ℒ.norm(f)
+    relative_step = one(T)
+
+    window_residual_norm = residual_norm
+
+    radius = one(T)
+    μ = zero(T)
+
+    while grad_iter < iterations && isfinite(residual_norm) && residual_norm > tol.nsss.acceptance_tol
+        fnj.jac(∇, x, parameters_and_solved_vars)
+        copyto!(J, ∇)
+        grad_iter += 1
+
+        has_nonfinite(J) && break
+
+        if grad_iter % stagnation_window == 0
+            residual_norm > T(0.95) * window_residual_norm && break
+            window_residual_norm = residual_norm
+        end
+
+        # scale the variables (columns) and the equations (rows)
+        fill!(s, T(1e-12))
+        @inbounds for j in 1:n
+            c[j] = lower_bounds[j] >= 0 ? x[j] : max(abs(x[j]), one(T))
+            for i in 1:n
+                J[i,j] *= c[j]
+                s[i] = max(s[i], abs(J[i,j]))
+            end
+        end
+
+        @inbounds for j in 1:n, i in 1:n
+            J[i,j] /= s[i]
+        end
+
+        r .= f ./ s
+        objective = ℒ.dot(r, r)
+
+        mul_dense!(g, J', r) # g = J' * r
+
+        # hold variables fixed at a bound if the descent direction points out of the feasible region
+        any_at_bound = false
+        @inbounds for j in 1:n
+            margin = min(T(1e-9) * max(one(T), abs(x[j])), T(1e-3) * (upper_bounds[j] - lower_bounds[j]))
+            at_lower = g[j] > 0 && x[j] <= lower_bounds[j] + margin && !(0 <= lower_bounds[j] < T(1e-10))
+            at_upper = g[j] < 0 && x[j] >= upper_bounds[j] - margin
+            at_bound[j] = at_lower || at_upper
+            if at_bound[j]
+                any_at_bound = true
+                g[j] = 0
+                for i in 1:n
+                    J[i,j] = 0
+                end
+            end
+        end
+
+        newton_available = false
+        if !any_at_bound
+            copyto!(F, J)
+            lu = ℒ.lu!(F, check = false)
+            if ℒ.issuccess(lu)
+                d_newton .= .-r
+                ℒ.ldiv!(lu, d_newton) # d_newton = -J \ r
+                newton_available = !has_nonfinite(d_newton)
+            end
+        end
+
+        normal_matrix_available = false
+        accepted = false
+
+        for _ in 1:max_step_reductions
+            if newton_available && maximum(abs, d_newton) <= radius
+                copyto!(d, d_newton)
+            else
+                if !normal_matrix_available
+                    mul_dense!(H, J', J) # H = J' * J
+                    @inbounds for j in 1:n
+                        if at_bound[j] H[j,j] = 1 end
+                        D[j] = curvature_damping ? max(H[j,j], T(1e-12)) : one(T)
+                    end
+                    normal_matrix_available = true
+                end
+
+                step_found, μ = damped_step!(d, F, H, D, g, radius, μ)
+
+                step_found || break
+            end
+
+            step_size = maximum(abs, d)
+
+            copyto!(ws.factor, r)
+            mul_dense!(ws.factor, J, d, one(T), one(T)) # factor = r + J * d
+            predicted_reduction = objective - ℒ.dot(ws.factor, ws.factor)
+
+            @inbounds for j in 1:n
+                x̂[j] = lower_bounds[j] >= 0 ? 
+                    clamp(x[j] * exp(d[j]), max(lower_bounds[j], floatmin(T)), upper_bounds[j]) : 
+                    clamp(x[j] + c[j] * d[j], lower_bounds[j], upper_bounds[j])
+            end
+
+            fnj.func(f̂, x̂, parameters_and_solved_vars)
+            func_iter += 1
+
+            new_objective = zero(T)
+            @inbounds for i in 1:n
+                new_objective += abs2(f̂[i] / s[i])
+            end
+            new_residual_norm = ℒ.norm(f̂)
+
+            reduction_ratio = (objective - new_objective) / max(predicted_reduction, floatmin(T))
+
+            # comparisons are false for a non-finite trial point, which is then rejected
+            if new_residual_norm < tol.nsss.acceptance_tol || (new_objective < objective && reduction_ratio > T(1e-4))
+                if reduction_ratio > T(0.75) && step_size > T(0.4) * radius
+                    radius = min(T(2.5) * radius, max_radius)
+                elseif reduction_ratio < T(0.25)
+                    radius = max(step_size / 2, T(1e-12))
+                end
+
+                copyto!(x, x̂)
+                copyto!(f, f̂)
+                residual_norm = new_residual_norm
+                relative_step = step_size
+                accepted = true
+                break
+            end
+
+            radius = min(step_size, radius) / 4
+
+            if radius < T(1e-12) break end
+        end
+
+        accepted || break
+    end
+
+    best_guess = ws.best_current_guess
+    copyto!(best_guess, x)
+
+    # the scaled objective stalls at rounding error; Newton steps on the original equations reach full accuracy
+    if isfinite(residual_norm) && residual_norm < sqrt(tol.nsss.acceptance_tol)
+        polished_guess, (newton_grad_iter, newton_func_iter, _, _) = newton(fnj, best_guess, parameters_and_solved_vars, lower_bounds, upper_bounds, parameters, tol = tol)
+        grad_iter += newton_grad_iter
+        func_iter += newton_func_iter
+
+        copyto!(x̂, polished_guess)
+        minmax!(x̂, lower_bounds, upper_bounds)
+        fnj.func(f̂, x̂, parameters_and_solved_vars)
+        polished_norm = ℒ.norm(f̂)
+
+        if polished_norm < residual_norm
+            copyto!(best_guess, x̂)
+            residual_norm = polished_norm
+        end
+    end
+
+    return best_guess, (grad_iter, func_iter, relative_step, residual_norm)
+end
+
+
+"""
+Solve `(H + μ * D) * d = -g` with `μ` chosen such that the largest entry of `d` lies between half the `radius` and the `radius`.
+`μ` is the value of the previous call and the starting point of the search.
+"""
+function damped_step!(d::Vector{T}, F::Matrix{T}, H::Matrix{T}, D::Vector{T}, g::Vector{T}, radius::T, μ::T)::Tuple{Bool, T} where T <: AbstractFloat
+    n = length(d)
+    μ = max(μ, T(1e-14))
+    μ_low = zero(T)
+    μ_high = T(Inf)
+    
+    for k in 1:25
+        copyto!(F, H)
+        @inbounds for j in 1:n
+            F[j,j] += μ * D[j]
+        end
+
+        step_size = T(Inf)
+        cholesky_factor = ℒ.cholesky!(ℒ.Symmetric(F), check = false)
+        if ℒ.issuccess(cholesky_factor)
+            d .= .-g
+            ℒ.ldiv!(cholesky_factor, d) # d = -(H + μ * D) \ g
+            step_size = maximum(abs, d)
+        end
+
+        if step_size <= radius
+            μ_high = μ
+            # accept a shorter step if the bracket is narrow or the undamped step is short
+            if step_size >= radius / 2 || μ_high < T(1.5) * μ_low || μ < T(3e-14)
+                return true, μ
+            end
+        else
+            μ_low = μ
+        end
+
+        μ = if !isfinite(μ_high)
+                # the factor grows with each trial, as the required μ can be many orders of magnitude larger
+                μ * min(T(4)^k * clamp(abs2(step_size / radius), T(3), T(1e4)), T(1e6))
+            elseif μ_low > 0
+                sqrt(μ_low * μ_high)
+            else
+                μ_high / 30
+            end
+    end
+
+    return false, μ
 end
 
 
