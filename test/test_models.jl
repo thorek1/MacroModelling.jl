@@ -771,3 +771,102 @@ irf_result = get_irf(FRBUS, algorithm = :first_order, shocks = [:fiscal_aerr], p
 write_to_dynare_file(FRBUS)
 translate_dynare_file("FRBUS.mod")
 FRBUS = nothing
+
+
+# Published models taken over from the Rust implementation (thorek1/MacroModelling).
+# Steady states of the large models come from Dynare; the other reference values come from the Rust implementation.
+include("../models/EACZ_GEM03.jl")
+SSvals = get_SS(EACZ_GEM03, derivatives = false)
+
+@test isapprox(SSvals([:GDPF, :GDPH, :RNOMF]), [2.41500497257461, 2.90512477822209, 1.03752229232945], rtol = 1e-6)
+
+irf_result = get_irf(EACZ_GEM03, shocks = :fiscal_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :fiscal_), [0.0006768368644931128, 7.75339450157031e-6, 3.181753912121981e-5], rtol = 1e-6)
+
+EACZ_GEM03 = nothing
+
+
+include("../models/NK_GK13.jl")
+SSvals = get_SS(NK_GK13, derivatives = false)
+
+@test isapprox(SSvals([:K, :N, :R, :Q]), zeros(4), atol = 1e-8)
+
+irf_result = get_irf(NK_GK13, shocks = :e_a, periods = 1)
+
+@test isapprox(irf_result([:outputgap, :inflation, :N], 1, :e_a), [0.0015613789467936183, 0.0002284725044555483, -0.08013559403583442], rtol = 1e-6)
+
+NK_GK13 = nothing
+
+
+include("../models/US_CMR14.jl")
+SSvals = get_SS(US_CMR14, derivatives = false)
+
+@test isapprox(SSvals([:c, :i, :kbar, :omegabar]), [1.5707474282476959, 0.7983228196193779, 24.12710048890509, 0.5009705666631029], rtol = 1e-6)
+
+irf_result = get_irf(US_CMR14, shocks = :e_zetac, periods = 1)
+
+@test isapprox(irf_result([:ly, :inflation, :Re], 1, :e_zetac), [0.1752946310101191, 0.059499625158982924, 0.0002515158568409948], rtol = 1e-6)
+
+US_CMR14 = nothing
+
+
+include("../models/G2_SIGMA08.jl")
+SSvals = get_SS(G2_SIGMA08, derivatives = false)
+
+@test isapprox(collect(SSvals), zeros(length(SSvals)), atol = 1e-8)
+
+irf_result = get_irf(G2_SIGMA08, shocks = :interest_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :interest_), [-0.03285422432604343, -0.004341661074835394, 0.3102247307164289], rtol = 1e-6)
+
+G2_SIGMA08 = nothing
+
+
+include("../models/King_Plosser_Rebelo_1988.jl")
+SSvals = get_SS(King_Plosser_Rebelo_1988, derivatives = false)
+
+@test isapprox(SSvals([:c, :k, :N, :R]), [0.34194354166421415, 1.1395298359348376, 0.3257680680277998, 1.0262626262626546], rtol = 1e-8)
+
+irf_result = get_irf(King_Plosser_Rebelo_1988, periods = 1)
+
+@test isapprox(irf_result([:c, :k, :N], 1, :ϵᶻ), [0.0023208007294705656, 0.0037552582275564577, 0.0013364473156610146], rtol = 1e-8)
+
+King_Plosser_Rebelo_1988 = nothing
+
+
+include("../models/Ramsey_Cass_Koopmans_1965.jl")
+SSvals = get_SS(Ramsey_Cass_Koopmans_1965, derivatives = false)
+
+@test isapprox(SSvals([:c, :k, :R]), [0.9919686671193568, 2.617139511538759, 1.0562023360918393], rtol = 1e-8)
+
+irf_result = get_irf(Ramsey_Cass_Koopmans_1965, periods = 1)
+
+@test isapprox(irf_result([:c, :k, :R], 1, :ϵᶻ), [0.006585504309247654, 0.006641807720151508, 0.001562023360918397], rtol = 1e-8)
+
+Ramsey_Cass_Koopmans_1965 = nothing
+
+
+include("../models/Solow_Swan_1956.jl")
+SSvals = get_SS(Solow_Swan_1956, derivatives = false)
+
+@test isapprox(SSvals([:c, :k, :k_y]), [0.9615765176753588, 1.9021047014384598, 1.5824884792626652], rtol = 1e-8)
+
+irf_result = get_irf(Solow_Swan_1956, periods = 1)
+
+@test isapprox(irf_result([:c, :k, :k_y], 1, :ϵᶻ), [0.009615765176753588, 0.0024039412941883973, -0.013824884792626653], rtol = 1e-8)
+
+Solow_Swan_1956 = nothing
+
+
+include("../models/G7_TAY93.jl")
+SSvals = get_SS(G7_TAY93, derivatives = false)
+
+@test isapprox(SSvals([:output, :inflation, :interest]), zeros(3), atol = 1e-8)
+
+irf_result = get_irf(G7_TAY93, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :interest_), [-0.0016219309825356003, -5.419161253941079e-5, 0.009809195214774748], rtol = 1e-6)
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :fiscal_), [0.013138078689843886, 0.00040163274566545144, 0.001520963857387546], rtol = 1e-6)
+
+G7_TAY93 = nothing
