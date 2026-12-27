@@ -870,3 +870,55 @@ irf_result = get_irf(G7_TAY93, periods = 1)
 @test isapprox(irf_result([:output, :inflation, :interest], 1, :fiscal_), [0.013138078689843886, 0.00040163274566545144, 0.001520963857387546], rtol = 1e-6)
 
 G7_TAY93 = nothing
+
+
+include("../models/Fernandez_Villaverde_Rubio_Ramirez_2006.jl")
+SSvals = get_SS(Fernandez_Villaverde_Rubio_Ramirez_2006, derivatives = false)
+
+@test isapprox(SSvals([:output_d, :inflation, :wage]), [0.9286154861635365, 1.0, 1.78294173343399], rtol = 1e-7)
+
+irf_result = get_irf(Fernandez_Villaverde_Rubio_Ramirez_2006, periods = 1)
+
+@test isapprox(irf_result([:output_d, :inflation, :wage], 1, :eps_A), [-0.005663901502339669, -0.0010517330912729892, -0.015183265922286799], rtol = 1e-7)
+@test isapprox(irf_result([:output_d, :inflation, :wage], 1, :eps_m), [-0.0041607208267975026, -0.00043400127727019817, -0.0004413648695253259], rtol = 1e-7)
+
+Fernandez_Villaverde_Rubio_Ramirez_2006 = nothing
+
+
+include("../models/Ireland_2004_nonlinear.jl")
+SSvals = get_SS(Ireland_2004_nonlinear, derivatives = false)
+
+@test isapprox(SSvals([:Y, :Π, :R]), [0.9894630245500081, 1.0, 1.0101010101010102], rtol = 1e-7)
+
+irf_result = get_irf(Ireland_2004_nonlinear, periods = 1)
+
+@test isapprox(irf_result([:Y, :Π, :R], 1, :ϵᶻ), [-0.004252591815690934, -0.0012458555703514463, 0.0006362861329344354], rtol = 1e-7)
+@test isapprox(irf_result([:Y, :Π, :R], 1, :ϵʳ), [-0.00337852033932999, -0.0009897842461082877, 0.0005055048156328512], rtol = 1e-7)
+
+Ireland_2004_nonlinear = nothing
+
+
+include("../models/Gali_Monacelli_2005_CITR_nonlinear.jl")
+SSvals = get_SS(Gali_Monacelli_2005_CITR_nonlinear, derivatives = false)
+
+@test isapprox(SSvals([:Y, :S, :Πᴴ]), [1.0, 1.0, 1.0], rtol = 1e-7)
+
+irf_result = get_irf(Gali_Monacelli_2005_CITR_nonlinear, periods = 1)
+
+@test isapprox(irf_result([:Y, :S, :Πᴴ], 1, :ϵ_a), [0.00449326713382362, 0.00449326713382362, -0.0016364445948918174], rtol = 1e-7)
+@test isapprox(irf_result([:Y, :S, :Πᴴ], 1, :ϵ_star), [0.0025915310220261264, -0.005208468977973881, 0.0003976423567689169], rtol = 1e-7)
+
+Gali_Monacelli_2005_CITR_nonlinear = nothing
+
+
+include("../models/Iacoviello_2005_nonlinear.jl")
+SSvals = get_SS(Iacoviello_2005_nonlinear, derivatives = false)
+
+@test isapprox(SSvals([:Y, :q, :c]), [1.0, 1.0, 0.12179477800530424], rtol = 1e-7)
+
+irf_result = get_irf(Iacoviello_2005_nonlinear, periods = 1)
+
+@test isapprox(irf_result([:Y, :q, :c], 1, :eR̂), [-0.011415388300848782, -0.005126987153982082, -0.003959278724897655], rtol = 1e-7)
+@test isapprox(irf_result([:Y, :q, :c], 1, :eĵ), [0.00794779289161973, 0.014335917778464722, 0.007729163376048746], rtol = 1e-7)
+
+Iacoviello_2005_nonlinear = nothing
