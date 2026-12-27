@@ -133,6 +133,30 @@ end
 end
 
 
+@testset "Steady state check with an occasionally binding constraint" begin
+    # the lagged shocks of the constraint stay unknowns and sort between the variables and the calibrated parameter
+    @model NSSS_OBC begin
+        Y[0] = 0.9 * Y[-1] + 0.1 * ybar + 0.05 * ε[x]
+        C[0] = κ * Y[0]^2 - 0.02 * B[-1]
+        0 = max(B[0] - m * Y[0], -λ[0])
+        λ[0] = 0.1 * C[0] - 0.05 * C[1]
+    end
+
+    @parameters NSSS_OBC silent = true begin
+        ybar = 1.2
+        m = 0.5
+        C[ss] = 1 | κ
+    end
+
+    SS = get_steady_state(NSSS_OBC)
+
+    # C = 1, B = m * ybar and κ = (1 + 0.02 * m * ybar) / ybar^2
+    @test SS(:κ, :Steady_state) ≈ (1 + 0.02 * 0.5 * 1.2) / 1.2^2
+    @test SS(:κ, :m) ≈ 0.02 / 1.2
+    @test SS(:κ, :ybar) ≈ -2 / 1.2^3 - 0.02 * 0.5 / 1.2^2
+end
+
+
 @testset "Exponential of a negative expression" begin
     # the auxiliary variables for the arguments of exp are negative at the steady state
     @model NSSS_EXP begin
