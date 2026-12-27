@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The documentation source lives in its own repository to keep the package download small
+      - uses: actions/checkout@v7
+        with:
+          repository: thorek1/MacroModellingDocs.jl
+          path: docs
       - uses: julia-actions/setup-julia@v2
         with:
           version: '1'

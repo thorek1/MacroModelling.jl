@@ -2398,7 +2398,7 @@ end
 # Between the two, `:guided_particle` is the better default: it bridges from a
 # proposal that already accounts for the observation rather than from the prior,
 # and measures both more accurate and much cheaper (see the estimates section of
-# `docs/src/filters.md`). `:tempered_particle` is the fallback for the case the
+# the Filters page of the documentation). `:tempered_particle` is the fallback for the case the
 # guided proposal is built on and can get wrong — an observation far from linear
 # in the shock — since it assumes nothing about that.
 #

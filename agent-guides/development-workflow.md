@@ -71,7 +71,11 @@ Pkg.instantiate()
 
 ## Documentation Build
 
+The documentation source (pages, plots, `make.jl`) lives in [MacroModellingDocs.jl](https://github.com/thorek1/MacroModellingDocs.jl). Clone it into `docs/` (ignored by git) to build it:
+
 ```bash
+git clone https://github.com/thorek1/MacroModellingDocs.jl docs
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
 julia --project=docs docs/make.jl
 ```
 

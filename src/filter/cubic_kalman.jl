@@ -35,7 +35,7 @@
 # z-affine coefficients, so recovering those coefficients once gives E[f] = C(z)m
 # and Var(f) = C(z)ΨC(z)' exactly, with no quadrature. What is approximate is the
 # same thing as at second order: the innovation is not Gaussian, and the filter
-# matches only its first two moments. See `docs/src/filters.md`.
+# matches only its first two moments. See the Filters page of the documentation.
 #
 # Derivatives. Reverse mode has a hand-written adjoint (step, build and recursion,
 # each verified against ForwardDiff); forward mode works too via the promoted
