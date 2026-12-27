@@ -1351,15 +1351,13 @@ end
 
 """
 $(SIGNATURES)
+Allocate the pruned third-order variance to individual shocks via Shapley values.
 
-Aumann–Shapley driver for the pruned third-order variance decomposition.
-
-Computes per-variable Shapley shares of the unconditional pruned 3rd-order
-variance via the path-integral identity
-`φᵢ = ∫₀¹ ∂Ṽ(t·𝟙)/∂xᵢ dt`, where `Ṽ` is the multilinear extension of the
-coalition-variance functional. The production path starts from the 3-node
-Gauss–Legendre rule and incrementally reruns with up to 7 nodes when the
-relative Shapley-efficiency closure error exceeds `1e-3`.
+The coalition variance `V(S)` retains the entry `(p, q)` of the cumulant block `Γ₃`
+only if all shocks mentioned by the `ê`-components `p` and `q` belong to `S`. The
+Shapley value splits such an entry equally among the distinct shocks it mentions, so
+the shares of shock `i` follow from one Lyapunov solve with the entries of `Γ₃` (and
+`Eᴸᶻ`) that mention `i` divided by the number of distinct shocks they mention.
 
 Returns `(shares::Matrix, total_var::Vector, ok::Bool)`.
 """
@@ -1367,94 +1365,60 @@ function calculate_aumann_shapley_third_order(parameters::Vector{R},
                                               𝓂::ℳ;
                                               opts::CalculationOptions = merge_calculation_options()
                                               )::Tuple{Matrix{R}, Vector{R}, Bool} where R <: Real
-    return aumann_shapley_refine(calculate_aumann_shapley_third_order_at_nodes, "third", 3, parameters, 𝓂, opts)
-end
-
-function calculate_aumann_shapley_third_order_at_nodes(parameters::Vector{R},
-                                               𝓂::ℳ,
-                                               n_nodes::Int;
-                                               opts::CalculationOptions = merge_calculation_options()
-                                               )::Tuple{Matrix{R}, Vector{R}, R} where R <: Real
     Σʸ₃_total, _μʸ₂, _SS_and_pars, slvd_total = calculate_third_order_moments(parameters, :full_covar, 𝓂; opts = opts)
 
     nVars = 𝓂.constants.post_model_macro.nVars
     nᵉ = 𝓂.constants.post_model_macro.nExo
 
     if !slvd_total
-        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), R(NaN)
+        return fill(R(NaN), nVars, nᵉ), fill(R(NaN), nVars), false
     end
 
     total_var = ℒ.diag(Σʸ₃_total)
 
     if nᵉ == 1
-        return reshape(copy(total_var), nVars, 1), total_var, zero(R)
+        return reshape(copy(total_var), nVars, 1), total_var, true
     end
 
     sys = third_order_full_covar_system(parameters, 𝓂, opts)
     if sys === nothing
-        return fill(R(NaN), nVars, nᵉ), total_var, R(NaN)
+        return fill(R(NaN), nVars, nᵉ), total_var, false
     end
     (; ŝ_to_ŝ₃, ê_to_ŝ₃, ŝ_to_y₃, ê_to_y₃, Γ₃, Eᴸᶻ, nˢ) = sys
 
     n_ŝ₃ = size(ŝ_to_ŝ₃, 1)
     lyap_ws_3rd = ensure_lyapunov_workspace!(𝓂.workspaces, n_ŝ₃, :third_order)
 
-    nodes, weights = gausslegendre_unit_interval(n_nodes)
+    ê_shocks = shock_indices_third_order(nᵉ, nˢ)
+    ŝ_shocks = fill((0, 0, 0), size(Eᴸᶻ, 2)) # states mention no shock
     shares = zeros(R, nVars, nᵉ)
 
-    N_ê₃ = size(Γ₃, 1)
-    ṁ_buf = Vector{R}(undef, N_ê₃)
+    for i in 1:nᵉ
+        Γᵢ = shapley_weighted_cumulants(Γ₃, ê_shocks, ê_shocks, i)
+        Eᵢ = shapley_weighted_cumulants(Eᴸᶻ, ê_shocks, ŝ_shocks, i)
 
-    # Mirror the Lyapunov-RHS assembly pattern used in
-    # `calculate_third_order_moments_with_autocorrelation`. Two pieces:
-    #   * mask piece: ê·(Dṁ·Γ·Dm + Dm·Γ·Dṁ)·ê' has a symmetric inner block
-    #     `sym = Dṁ·Γ·Dm + (Dṁ·Γ·Dm)'`, so it is assembled with the specialised
-    #     `sparse_ABAt(ê, sym)` kernel — exactly the form used for `ê·Γ·ê'`
-    #     in the reference.
-    #   * cross piece: Ḃ = ê·(Dṁ·Eᴸᶻ)·ŝ' has different outer factors, so it is
-    #     symmetrised as `Ḃ + Ḃ'` (mirrors the `A + A'` term in the reference).
-    # Γ₃, Eᴸᶻ, ê_to_ŝ₃, ê_to_y₃ stay sparse end-to-end; `solve_lyapunov_equation`
-    # collects internally. Σ̇ʸ is also sparse, only its diagonal is read.
-    for (t, w) in zip(nodes, weights)
-        x = fill(R(t), nᵉ)
-        m = continuous_coalition_mask_third_order(x, nᵉ, nˢ)
-        Dm = ℒ.Diagonal(m)
-        Γ_Dm = Γ₃ * Dm                                         # sparse: column scaling, reused across i
-        for i in 1:nᵉ
-            mask_directional_derivative_third_order!(ṁ_buf, x, i, nᵉ, nˢ)
-            Dṁ = ℒ.Diagonal(ṁ_buf)
-            # Symmetric inner mask block sym = Dṁ·Γ·Dm + (Dṁ·Γ·Dm)' (sparse).
-            DṁΓDm = Dṁ * Γ_Dm
-            sym = DṁΓDm + DṁΓDm'
-            droptol!(sym, eps())
-            # Asymmetric cross piece Ḃᶻ = ê_to_ŝ₃ · Dṁ·Eᴸᶻ · ŝ_to_ŝ₃' (sparse).
-            DṁEL  = Dṁ * Eᴸᶻ
-            Ḃᶻ_sp = ê_to_ŝ₃ * DṁEL * ŝ_to_ŝ₃'
-            droptol!(Ḃᶻ_sp, eps())
-            # Ċ = sparse_ABAt(ê_to_ŝ₃, sym) + Ḃᶻ + Ḃᶻ' (symmetric Lyapunov RHS).
-            Ċ_sp = sparse_ABAt(ê_to_ŝ₃, sym) + Ḃᶻ_sp + Ḃᶻ_sp'
-            droptol!(Ċ_sp, eps())
-            Σ̇ᶻ, info = solve_lyapunov_equation(ŝ_to_ŝ₃, Ċ_sp, lyap_ws_3rd,
-                                                lyapunov_algorithm = opts.lyapunov_algorithm,
-                                                tol = opts.tol.third_order.lyapunov,
-                                                verbose = opts.verbose,
-                                                has_unit_roots = 𝓂.caches.has_unit_roots)
-            if !info
-                return fill(R(NaN), nVars, nᵉ), total_var, R(NaN)
-            end
-            # Σ̇ʸ = ŝ_to_y₃ · Σ̇ᶻ · ŝ_to_y₃' + sparse_ABAt(ê_to_y₃, sym) + Ḃʸ + Ḃʸ'
-            #       with Ḃʸ = ê_to_y₃ · Dṁ·Eᴸᶻ · ŝ_to_y₃'
-            # Same structure as Σʸ₃ in `calculate_third_order_moments_with_autocorrelation`.
-            Ḃʸ_sp = ê_to_y₃ * DṁEL * ŝ_to_y₃'
-            Σ̇ʸ = ŝ_to_y₃ * Σ̇ᶻ * ŝ_to_y₃' + sparse_ABAt(ê_to_y₃, sym) + Ḃʸ_sp + Ḃʸ_sp'
-            shares[:, i] .+= R(w) .* ℒ.diag(Σ̇ʸ)
+        # Cᵢ = ê_to_ŝ₃ · Γᵢ · ê_to_ŝ₃' + Aᵢ + Aᵢ'  with  Aᵢ = ê_to_ŝ₃ · Eᵢ · ŝ_to_ŝ₃'
+        Aᵢ = ê_to_ŝ₃ * Eᵢ * ŝ_to_ŝ₃'
+        droptol!(Aᵢ, eps())
+        Cᵢ = sparse_ABAt(ê_to_ŝ₃, Γᵢ) + Aᵢ + Aᵢ'
+        droptol!(Cᵢ, eps())
+
+        Σᶻᵢ, info = solve_lyapunov_equation(ŝ_to_ŝ₃, Cᵢ, lyap_ws_3rd,
+                                            lyapunov_algorithm = opts.lyapunov_algorithm,
+                                            tol = opts.tol.third_order.lyapunov,
+                                            verbose = opts.verbose,
+                                            has_unit_roots = 𝓂.caches.has_unit_roots)
+        if !info
+            return fill(R(NaN), nVars, nᵉ), total_var, false
         end
+
+        # Σʸᵢ = ŝ_to_y₃ · Σᶻᵢ · ŝ_to_y₃' + ê_to_y₃ · Γᵢ · ê_to_y₃' + Bᵢ + Bᵢ'  with  Bᵢ = ê_to_y₃ · Eᵢ · ŝ_to_y₃'
+        Bᵢ = ê_to_y₃ * Eᵢ * ŝ_to_y₃'
+        Σʸᵢ = ŝ_to_y₃ * Σᶻᵢ * ŝ_to_y₃' + sparse_ABAt(ê_to_y₃, Γᵢ) + Bᵢ + Bᵢ'
+        shares[:, i] .= ℒ.diag(Σʸᵢ)
     end
-    closure_residual = vec(sum(shares, dims = 2)) .- total_var
-    T = float(R)
-    scale = max(T(maximum(abs, total_var)), sqrt(eps(T)))
-    max_error = T(maximum(abs, closure_residual)) / scale
-    return shares, total_var, max_error
+
+    return shares, total_var, true
 end
 
 

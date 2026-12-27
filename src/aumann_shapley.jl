@@ -10,20 +10,22 @@ By the Aumann–Shapley theorem, the discrete Shapley value coincides with
 
     φ_i = ∫₀¹ ∂Ṽ(t·𝟙)/∂x_i  dt
 
-For a polynomial of total degree ≤ d in `x`, the integrand is a polynomial in
-`t` of degree ≤ d − 1 and is integrated exactly by Gauss–Legendre with
-`ceil(d/2)` nodes (2 for 2nd order, 3 for 3rd order). At each node we
-need `n_e` forward Lyapunov sensitivities (one per direction `eᵢ`); each
-sensitivity is one Lyapunov solve with right-hand side `Ċ(x;eᵢ)`.
+At second order the integrand is a polynomial in `t` of degree ≤ 3 and is integrated
+exactly by Gauss–Legendre with 2 nodes. At each node we need `n_e` forward Lyapunov
+sensitivities (one per direction `eᵢ`); each sensitivity is one Lyapunov solve with
+right-hand side `Ċ(x;eᵢ)`. The driver reruns with up to 7 nodes when the relative
+Shapley-efficiency closure error exceeds `1e-3`.
 
-Total Lyapunov solves: `n_nodes · n_e`, independent of subset enumeration.
-The production drivers default to the low-order rules (2 nodes at second
-order, 3 at third order) and incrementally rerun with up to 7 nodes when the
-relative Shapley-efficiency closure error exceeds `1e-3`.
+At third order the covariance between `ê`-components that mention different sets of
+shocks (e.g. `eⱼ` and `eⱼ·eₖ·eₖ`) is not zero. The product of the two component masks
+then contains `xⱼ²` and is not the multilinear extension, so the path integral would
+split the entry unequally. The third-order driver therefore weights each entry of the
+cumulant block by its Shapley value directly, which needs `n_e` Lyapunov solves.
 
 This file provides:
-* `continuous_coalition_mask_second_order` / `_third_order`
-* `mask_directional_derivative_second_order` / `_third_order`
+* `continuous_coalition_mask_second_order`
+* `mask_directional_derivative_second_order`
+* `shock_indices_third_order`, `count_distinct_shocks`, `shapley_weighted_cumulants`
 * `gausslegendre_unit_interval`
 * The `calculate_aumann_shapley_*_order` drivers live in `moments.jl`.
 =#
@@ -124,164 +126,57 @@ end
 
 """
 $(SIGNATURES)
-Multilinear extension of the third-order coalition indicator mask. Block
+Exogenous-shock indices mentioned by each component of the third-order augmented
+shock vector `ê`, as triples padded with zeros. State indices are ignored. Block
 layout:
-`(nᵉ, nᵉ², nˢ·nᵉ, nˢ·nᵉ, nˢ²·nᵉ, nˢ·nᵉ², nᵉ³)`. Each entry's mask value
-equals the product of `x[j]` over the unique shock indices appearing in that
-entry's index tuple.
-
-In plain math, the seven blocks of the augmented shock vector ê at third
-order are `(eⱼ), (eⱼ·eₖ), (sₐ·eⱼ), (sₐ·eⱼ), (sₐ·sᵦ·eⱼ), (sₐ·eⱼ·eₖ), (eⱼ·eₖ·eₗ)`.
-The continuous mask m(x) returns, block by block:
-  block 1: xⱼ
-  block 2: xⱼ·xₖ                     (= xⱼ on the diagonal)
-  block 3: xⱼ                         (state indices ignored)
-  block 4: xⱼ                         (same shape as block 3)
-  block 5: xⱼ                         (two state indices ignored)
-  block 6: xⱼ·xₖ                     (state index ignored)
-  block 7: xⱼ·xₖ·xₗ                  (product over unique({j,k,l}))
-At x ∈ {0,1}ⁿᵉ this matches the discrete coalition indicator.
+`(eⱼ), (eⱼ·eₖ), (sₐ·eⱼ), (sₐ·eⱼ), (sₐ·sᵦ·eⱼ), (sₐ·eⱼ·eₖ), (eⱼ·eₖ·eₗ)`.
 """
-function continuous_coalition_mask_third_order(x::AbstractVector{T}, nᵉ::Int, nˢ::Int) where T <: Real
-    block_sizes = (nᵉ, nᵉ^2, nˢ * nᵉ, nˢ * nᵉ, nˢ^2 * nᵉ, nˢ * nᵉ^2, nᵉ^3)
-    N = sum(block_sizes)
-    m = zeros(T, N)
-    off = 0
-    # Block 1 — eⱼ: m = xⱼ
-    @inbounds for j in 1:nᵉ
-        m[off + j] = x[j]
-    end
-    off += block_sizes[1]
-    # Block 2 — eⱼ·eₖ: m = xⱼ·xₖ (xⱼ on the diagonal)
-    @inbounds for j in 1:nᵉ, k in 1:nᵉ
-        m[off + (j - 1) * nᵉ + k] = (j == k) ? x[j] : x[j] * x[k]
-    end
-    off += block_sizes[2]
-    # Block 3 — sₐ·eⱼ: m = xⱼ (state index a irrelevant)
-    @inbounds for a in 1:nˢ, j in 1:nᵉ
-        m[off + (a - 1) * nᵉ + j] = x[j]
-    end
-    off += block_sizes[3]
-    # Block 4 — same shape as block 3
-    @inbounds for a in 1:nˢ, j in 1:nᵉ
-        m[off + (a - 1) * nᵉ + j] = x[j]
-    end
-    off += block_sizes[4]
-    # Block 5 — sₐ·sᵦ·eⱼ: m = xⱼ (two state indices irrelevant)
-    @inbounds for p in 1:nˢ^2, j in 1:nᵉ
-        m[off + (p - 1) * nᵉ + j] = x[j]
-    end
-    off += block_sizes[5]
-    # Block 6 — sₐ·eⱼ·eₖ: m = xⱼ·xₖ (state index irrelevant)
-    @inbounds for a in 1:nˢ, j in 1:nᵉ, k in 1:nᵉ
-        m[off + (a - 1) * nᵉ^2 + (j - 1) * nᵉ + k] = (j == k) ? x[j] : x[j] * x[k]
-    end
-    off += block_sizes[6]
-    # Block 7 — eⱼ·eₖ·eₗ: m = ∏_{q ∈ unique({j,k,l})} x_q
-    @inbounds for j in 1:nᵉ, k in 1:nᵉ, l in 1:nᵉ
-        if j == k == l
-            v = x[j]
-        elseif j == k
-            v = x[j] * x[l]
-        elseif j == l
-            v = x[j] * x[k]
-        elseif k == l
-            v = x[j] * x[k]
-        else
-            v = x[j] * x[k] * x[l]
-        end
-        m[off + (j - 1) * nᵉ^2 + (k - 1) * nᵉ + l] = v
-    end
-    return m
+function shock_indices_third_order(nᵉ::Int, nˢ::Int)::Vector{NTuple{3, Int}}
+    e¹ = [(j, 0, 0) for j in 1:nᵉ]
+    e² = [(j, k, 0) for j in 1:nᵉ for k in 1:nᵉ]
+    e³ = [(j, k, l) for j in 1:nᵉ for k in 1:nᵉ for l in 1:nᵉ]
+
+    return vcat(e¹, e², repeat(e¹, nˢ), repeat(e¹, nˢ), repeat(e¹, nˢ^2), repeat(e², nˢ), e³)
 end
 
 """
 $(SIGNATURES)
-Directional derivative `∂m/∂x_i` of `continuous_coalition_mask_third_order`
-at `x`, returned dense.
+Number of distinct shocks in two index triples. Zeros are padding and do not count.
 """
-function mask_directional_derivative_third_order(x::AbstractVector{T}, i::Int, nᵉ::Int, nˢ::Int) where T <: Real
-    block_sizes = (nᵉ, nᵉ^2, nˢ * nᵉ, nˢ * nᵉ, nˢ^2 * nᵉ, nˢ * nᵉ^2, nᵉ^3)
-    N = sum(block_sizes)
-    dm = zeros(T, N)
-    mask_directional_derivative_third_order!(dm, x, i, nᵉ, nˢ)
-    return dm
+function count_distinct_shocks(a::NTuple{3, Int}, b::NTuple{3, Int})::Int
+    shocks = (a..., b...)
+    n = 0
+    for p in 1:6
+        is_new = shocks[p] != 0
+        for q in 1:p-1
+            is_new &= shocks[q] != shocks[p]
+        end
+        n += is_new
+    end
+    return n
 end
 
 """
 $(SIGNATURES)
-In-place version of `mask_directional_derivative_third_order`. Writes into
-pre-allocated output vector `dm`.
-
-In plain math, this is ∂m(x)/∂xᵢ for the third-order mask. The general rule
-is the product rule applied to the multilinear monomial of each component:
-∂(∏_{j∈U} xⱼ)/∂xᵢ = ∏_{j∈U\\{i}} xⱼ if i ∈ U, else 0, where U is the set
-of unique shock indices in that component.  Block 7 (triple e·e·e) is the
-only place where three indices can coincide, so it splits into three sub-cases
-(all equal / two equal / all distinct) of the same product rule.
+Keep the entries of the cumulant block `Γ` whose row or column component mentions
+shock `i`, divided by the number of distinct shocks they mention. This is the Shapley
+value of the coalition mask of an entry, `∏_{j ∈ U} xⱼ` over the union `U` of the
+shocks in both components: `∫₀¹ ∂/∂xᵢ ∏_{j ∈ U} xⱼ dt = 1 / |U|` for `i ∈ U`.
 """
-function mask_directional_derivative_third_order!(dm::AbstractVector{T}, x::AbstractVector{T}, i::Int, nᵉ::Int, nˢ::Int) where T <: Real
-    block_sizes = (nᵉ, nᵉ^2, nˢ * nᵉ, nˢ * nᵉ, nˢ^2 * nᵉ, nˢ * nᵉ^2, nᵉ^3)
-    fill!(dm, zero(T))
-    off = 0
-    @inbounds dm[off + i] = one(T)                                       # block 1
-    off += block_sizes[1]
-    @inbounds for j in 1:nᵉ, k in 1:nᵉ                         # block 2
-        if j == k && j == i
-            dm[off + (j - 1) * nᵉ + k] = one(T)
-        elseif j != k
-            if j == i
-                dm[off + (j - 1) * nᵉ + k] = x[k]
-            elseif k == i
-                dm[off + (j - 1) * nᵉ + k] = x[j]
-            end
-        end
+function shapley_weighted_cumulants(Γ::SparseMatrixCSC{R, Int},
+                                    row_shocks::Vector{NTuple{3, Int}},
+                                    column_shocks::Vector{NTuple{3, Int}},
+                                    i::Int)::SparseMatrixCSC{R, Int} where R <: Real
+    Γᵢ = copy(Γ)
+    rows = SparseArrays.rowvals(Γᵢ)
+    vals = SparseArrays.nonzeros(Γᵢ)
+    for col in 1:size(Γᵢ, 2), k in SparseArrays.nzrange(Γᵢ, col)
+        r = row_shocks[rows[k]]
+        c = column_shocks[col]
+        vals[k] = (i in r || i in c) ? vals[k] / count_distinct_shocks(r, c) : zero(R)
     end
-    off += block_sizes[2]
-    @inbounds for a in 1:nˢ                                    # block 3
-        dm[off + (a - 1) * nᵉ + i] = one(T)
-    end
-    off += block_sizes[3]
-    @inbounds for a in 1:nˢ                                    # block 4
-        dm[off + (a - 1) * nᵉ + i] = one(T)
-    end
-    off += block_sizes[4]
-    @inbounds for p in 1:nˢ^2                                  # block 5
-        dm[off + (p - 1) * nᵉ + i] = one(T)
-    end
-    off += block_sizes[5]
-    @inbounds for a in 1:nˢ, j in 1:nᵉ, k in 1:nᵉ              # block 6
-        if j == k && j == i
-            dm[off + (a - 1) * nᵉ^2 + (j - 1) * nᵉ + k] = one(T)
-        elseif j != k
-            if j == i
-                dm[off + (a - 1) * nᵉ^2 + (j - 1) * nᵉ + k] = x[k]
-            elseif k == i
-                dm[off + (a - 1) * nᵉ^2 + (j - 1) * nᵉ + k] = x[j]
-            end
-        end
-    end
-    off += block_sizes[6]
-    @inbounds for j in 1:nᵉ, k in 1:nᵉ, l in 1:nᵉ              # block 7
-        v = zero(T)
-        if j == k == l == i
-            v = one(T)
-        elseif j == k == l
-            v = zero(T)
-        elseif j == k
-            v = (j == i ? x[l] : zero(T)) + (l == i ? x[j] : zero(T))
-        elseif j == l
-            v = (j == i ? x[k] : zero(T)) + (k == i ? x[j] : zero(T))
-        elseif k == l
-            v = (j == i ? x[k] : zero(T)) + (k == i ? x[j] : zero(T))
-        else
-            v = (j == i ? x[k] * x[l] : zero(T)) +
-                (k == i ? x[j] * x[l] : zero(T)) +
-                (l == i ? x[j] * x[k] : zero(T))
-        end
-        dm[off + (j - 1) * nᵉ^2 + (k - 1) * nᵉ + l] = v
-    end
-    return dm
+    SparseArrays.dropzeros!(Γᵢ)
+    return Γᵢ
 end
 
 """

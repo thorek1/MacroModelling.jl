@@ -2336,6 +2336,12 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                 # whether the per-shock columns (excluding :Cross_shock_interaction)
                 # carry non-trivial weight — if they don't, the variable's total
                 # variance is negligible and the mc path correctly reports zeros.
+                # With two shocks the Shapley value is the own share plus half of the
+                # cross-shock interaction.
+                if nE == 2
+                    vd_higher = collect(var_decomp_higher)
+                    @test isapprox(collect(var_decomp_mc), vd_higher[:, 1:2] .+ vd_higher[:, 3] ./ 2, atol = 1e-6)
+                end
                 row_sums_mc = vec(sum(collect(var_decomp_mc), dims = 2))
                 shock_only_sums = vec(sum(collect(var_decomp_higher)[:, 1:nE], dims = 2))
                 for v in eachindex(row_sums_mc)
