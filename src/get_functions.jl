@@ -2804,7 +2804,7 @@ Return the variance decomposition of endogenous variables with regards to the sh
 
 Per-shock contributions are obtained by projecting the inner shock-cumulant block to a single shock `i` and re-solving the same pruned-state Lyapunov equation. At third order the projection is implemented as a binary mask on the augmented shock vector `ê`, retaining only those components whose exogenous-shock indices are all equal to `i`. Raw shares are returned without clipping; tiny negative entries can occur from numerical noise on near-zero contributions.
 
-Setting `marginal_contribution = true` (only meaningful for the two pruned higher-order algorithms) instead allocates the cross-shock interaction across the individual shocks via marginal contributions (Shapley values). The result is a `nVars × nExo` table without a `:Cross_shock_interaction` column whose rows still sum to one (up to numerical noise; rows whose total variance is below `eps()` are reported as zero). The characteristic function `V(S)` is the same projected coalition variance used for the raw shares (state cumulants are kept at their full-shock values), so this is a marginal-contribution allocation of the projected higher-order variance, not a counterfactual recomputation of model variance under a sub-set of active shocks. Because `V(S)` need not be monotone, individual shares may be negative or exceed one. The allocation uses the Aumann–Shapley path-integral identity with Gauss–Legendre quadrature on the multilinear extension of `V`. The implementation starts from the low-order Gauss–Legendre rule (`2 * n_e` Lyapunov solves at second order, `3 * n_e` at third) and incrementally reruns with up to 7 nodes when the relative Shapley-efficiency closure error exceeds `1e-3`. At `:first_order` the option is silently ignored (with an `@info` notice) because the first-order decomposition is already additive across shocks.
+Setting `marginal_contribution = true` (only meaningful for the two pruned higher-order algorithms) instead allocates the cross-shock interaction across the individual shocks via marginal contributions (Shapley values). The result is a `nVars × nExo` table without a `:Cross_shock_interaction` column whose rows still sum to one (up to numerical noise; rows whose total variance is below `eps()` are reported as zero). The characteristic function `V(S)` is the same projected coalition variance used for the raw shares (state cumulants are kept at their full-shock values), so this is a marginal-contribution allocation of the projected higher-order variance, not a counterfactual recomputation of model variance under a sub-set of active shocks. Because `V(S)` need not be monotone, individual shares may be negative or exceed one. At second order the allocation uses the Aumann–Shapley path-integral identity with Gauss–Legendre quadrature on the multilinear extension of `V` (`2 * n_e` Lyapunov solves). At third order each cumulant entry is split equally among the distinct shocks it involves (`n_e` Lyapunov solves). At `:first_order` the option is silently ignored (with an `@info` notice) because the first-order decomposition is already additive across shocks.
 
 If occasionally binding constraints are present in the model, they are not taken into account here. 
 
@@ -2814,7 +2814,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - `algorithm` [Default: `:first_order`, Type: `Symbol`]: solution algorithm. Supports `:first_order`, `:pruned_second_order`, and `:pruned_third_order`.
-- `marginal_contribution` [Default: `false`, Type: `Bool`]: when `true` and `algorithm` is one of the pruned higher-order solutions, return marginal-contribution (Shapley-allocated) per-shock variance shares via the Aumann–Shapley path-integral driver. The implementation starts from the low-order Gauss–Legendre rule (`2 * n_e` Lyapunov solves at second order, `3 * n_e` at third) and incrementally reruns with up to 7 nodes when the relative Shapley-efficiency closure error exceeds `1e-3`. At `:first_order` the option is silently ignored (with an `@info` notice).
+- `marginal_contribution` [Default: `false`, Type: `Bool`]: when `true` and `algorithm` is one of the pruned higher-order solutions, return marginal-contribution (Shapley-allocated) per-shock variance shares. At `:first_order` the option is silently ignored (with an `@info` notice).
 - $QME®
 - $LYAPUNOV®
 - $TOLERANCES®
@@ -2920,7 +2920,9 @@ And data, 13×3 Matrix{Float64}:
   (:y)       0.0   0.990554   0.0094464
   (:z)       0.0   0.9905     0.0095
   (:σ)       1.0   0.0        0.0
+```
 
+```jldoctest part2
 get_variance_decomposition(Caldara_et_al_2012, algorithm = :pruned_second_order, marginal_contribution = true)
 # output
 2-dimensional KeyedArray(NamedDimsArray(...)) with keys:
@@ -2941,7 +2943,9 @@ And data, 13×2 Matrix{Float64}:
   (:y)       0.0047232    0.995277
   (:z)       0.00475      0.99525
   (:σ)       1.0          0.0
+```
 
+```jldoctest part2
 get_variance_decomposition(Caldara_et_al_2012, algorithm = :pruned_third_order, marginal_contribution = true)
 # output
 2-dimensional KeyedArray(NamedDimsArray(...)) with keys:

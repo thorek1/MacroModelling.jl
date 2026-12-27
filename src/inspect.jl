@@ -252,14 +252,14 @@ end
 get_steady_state_equations(RBC)
 # output
 9-element Vector{Expr}:
- :((-β * ((k ^ (α - 1) * α * exp(z{TFP}) - δ * exp(z{δ})) + 1)) / c + 1 / c)
- :(((c - k * (-δ * exp(z{δ}) + 1)) + k) - q)
- :(-(k ^ α) * exp(z{TFP}) + q)
- :(-(z{TFP}) * ρ{TFP} + z{TFP})
- :(-(z{δ}) * ρ{δ} + z{δ})
+ :(1 / c - (((k ^ (α - 1) * exp(z{TFP}) * α + 1) - exp(z{δ}) * δ) * β) / c)
+ :(((c + k) - k * (1 - exp(z{δ}) * δ)) - q)
+ :(q - k ^ α * exp(z{TFP}))
+ :(z{TFP} - z{TFP} * ρ{TFP})
+ :(z{δ} - z{δ} * ρ{δ})
  :(➕₁ - c / q)
  :(➕₂ - c / q)
- :((Δc_share - log(➕₁)) + log(➕₂))
+ :((Δc_share + log(➕₂)) - log(➕₁))
  :(Δk_4q - 0)
 ```
 """
