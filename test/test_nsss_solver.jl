@@ -264,3 +264,52 @@ end
         @test all(iszero, get_steady_state(NSSS_LINEAR, derivatives = false))
     end
 end
+
+
+@testset "Calibration path" begin
+    # only the calibration equation determines the level of the random walk `a`
+    @model NSSS_LEVEL begin
+        a[0] = a[-1] + drift + σ * e[x]
+        y[0] = exp(a[0]) * k[-1]^α * n^(1 - α)
+        1 / c[0] = β / c[1] * (α * exp(a[1]) * (k[0] / n)^(α - 1) + 1 - δ)
+        y[0] = c[0] + k[0] - (1 - δ) * k[-1]
+    end
+
+    @parameters NSSS_LEVEL silent = true begin
+        σ = 0.01
+        β = 0.99
+        α = 0.3
+        δ = 0.025
+        n = 1 / 3
+        ȳ = 5
+        y[ss] = ȳ | drift
+    end
+
+    @testset "target $ȳ" for ȳ in (0.5, 5.0, 50.0)
+        parameters = [0.01, 0.99, 0.3, 0.025, ȳ, 1 / 3] # ȳ is before n, which has an expression as its value
+        guess = MacroModelling.solve_nsss_by_calibration_path(parameters, NSSS_LEVEL, false)
+        @test guess[end] == parameters
+
+        # with this guess, the steps of the steady state solver only have to confirm the solution
+        SS_and_pars, (solution_error, iterations), _ = MacroModelling.solve_nsss_steps(
+            parameters, NSSS_LEVEL, MacroModelling.Tolerances(), false, true, guess, MacroModelling.DEFAULT_SOLVER_PARAMETERS, 1)
+        @test solution_error < 1e-12
+        @test iterations <= 5
+
+        k = 0.3 * ȳ / (1 / 0.99 - 1 + 0.025)
+        @test SS_and_pars ≈ [log(ȳ / (k^0.3 * (1 / 3)^0.7)), ȳ - 0.025 * k, k, ȳ, 0]
+    end
+
+    # every equation of this model contains information about the levels of the variables
+    @model NSSS_NO_LEVEL begin
+        y[0] = ρ * y[-1] + (1 - ρ) * ȳ + σ * e[x]
+    end
+
+    @parameters NSSS_NO_LEVEL silent = true begin
+        ρ = 0.5
+        σ = 0.1
+        y[ss] = 2 | ȳ
+    end
+
+    @test isempty(MacroModelling.solve_nsss_by_calibration_path(NSSS_NO_LEVEL.parameter_values, NSSS_NO_LEVEL, false))
+end

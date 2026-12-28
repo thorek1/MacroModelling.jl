@@ -2300,6 +2300,293 @@ end
 
 
 # ============================================================================
+# Calibration path: last attempt if the solvers of the single blocks fail
+# ============================================================================
+
+# start values of the calibration path, tried in this order
+const CALIBRATION_PATH_STARTS = (0.1, 0.5, 0.2, 0.05, 1.0)
+
+function evaluate_nsss_equations!(residual::Vector{Float64}, ∂equations::Matrix{Float64}, values::Vector{Float64}, parameters::Vector{Float64}, 𝓂::ℳ)::Bool
+    fill!(residual, 0.0)
+    𝓂.functions.NSSS_check(residual, parameters, values)
+
+    jacobian = 𝓂.caches.NSSS_∂equations_∂SS_and_pars
+    jacobian isa SparseMatrixCSC ? fill!(jacobian.nzval, 0.0) : fill!(jacobian, 0.0)
+    𝓂.functions.NSSS_∂equations_∂SS_and_pars(jacobian, parameters, values)
+    copyto!(∂equations, jacobian)
+
+    return all(isfinite, residual) && all(isfinite, ∂equations)
+end
+
+
+"""
+    solve_nsss_without_calibration!(values, is_linear, n_equations, parameters, 𝓂)
+
+Levenberg-Marquardt steps on the model equations with the calibrated parameters fixed at zero.
+The variables which enter nonlinearly stay close to their start values, because nothing determines
+some of the levels here. The result is a starting point for `follow_calibration_path!`, so
+the residuals do not have to reach zero. Variables which a calibration equation sets directly
+(e.g. `y[ss] = 1`) take that value at the end.
+"""
+function solve_nsss_without_calibration!(values::Vector{Float64}, is_linear::Vector{Bool}, n_equations::Int, parameters::Vector{Float64}, 𝓂::ℳ;
+                                        max_distance::Float64 = 2.0, max_evaluations::Int = 200, tol::Float64 = 1e-13)::Bool
+    vars = eachindex(is_linear)
+    n_vars = length(is_linear)
+    equations = 1:n_equations
+
+    residual = zeros(length(values))
+    ∂equations = zeros(length(values), length(values))
+    evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+
+    lbs = [is_linear[i] ? -Inf : values[i] - max_distance for i in vars]
+    ubs = [is_linear[i] ? Inf : values[i] + max_distance for i in vars]
+
+    trial = copy(values)
+    trial_residual = similar(residual)
+    trial_∂equations = similar(∂equations)
+    normal_matrix = zeros(n_vars, n_vars)
+    damped_matrix = zeros(n_vars, n_vars)
+    gradient = zeros(n_vars)
+    column_scale = fill(1e-3, n_vars)
+    damping = 1e-2
+    residual_norm = ℒ.norm(@view residual[equations])
+    improved = true
+
+    for _ in 1:max_evaluations
+        (residual_norm < tol || damping > 1e16) && break
+
+        if improved
+            jacobian = @view ∂equations[equations, vars]
+            ℒ.mul!(normal_matrix, jacobian', jacobian)
+            ℒ.mul!(gradient, jacobian', @view residual[equations])
+            for i in vars
+                column_scale[i] = max(column_scale[i], sqrt(normal_matrix[i, i]))
+            end
+        end
+
+        copyto!(damped_matrix, normal_matrix)
+        for i in vars
+            stays_at_bound = (values[i] <= lbs[i] && gradient[i] > 0) || (values[i] >= ubs[i] && gradient[i] < 0)
+            damped_matrix[i, i] += stays_at_bound ? 1e20 : damping * column_scale[i]^2
+        end
+
+        factors = ℒ.cholesky!(ℒ.Symmetric(damped_matrix), check = false)
+        improved = ℒ.issuccess(factors)
+        if improved
+            step = factors \ gradient
+            for i in vars
+                trial[i] = clamp(values[i] - step[i], lbs[i], ubs[i])
+            end
+            improved = evaluate_nsss_equations!(trial_residual, trial_∂equations, trial, parameters, 𝓂) &&
+                        ℒ.norm(@view trial_residual[equations]) < residual_norm
+        end
+
+        if improved
+            copyto!(values, trial)
+            copyto!(residual, trial_residual)
+            copyto!(∂equations, trial_∂equations)
+            residual_norm = ℒ.norm(@view residual[equations])
+            damping = max(damping / 5, 1e-15)
+        else
+            damping *= 4
+        end
+    end
+
+    for row in n_equations+1:length(values)
+        slopes = @view ∂equations[row, vars]
+        col = findfirst(!iszero, slopes)
+        if !isnothing(col) && count(!iszero, slopes) == 1 && abs(slopes[col]) == 1
+            values[col] -= residual[row] / slopes[col]
+        end
+    end
+
+    return true
+end
+
+
+# Solve the linear system of a step along the calibration path. The last row fixes the length of the step in the direction of `tangent`.
+function solve_calibration_path_system!(rhs::Vector{Float64}, bordered::Matrix{Float64}, ∂equations::Matrix{Float64}, start_residual::Vector{Float64}, tangent::Vector{Float64})::Bool
+    n = length(start_residual)
+    bordered[1:n, 1:n] .= ∂equations
+    bordered[1:n, n+1] .= start_residual
+    bordered[n+1, :] .= tangent
+
+    factors = ℒ.lu!(bordered, check = false)
+    ℒ.issuccess(factors) || return false
+    ℒ.ldiv!(factors, rhs)
+
+    return all(isfinite, rhs)
+end
+
+
+"""
+    follow_calibration_path!(values, parameters, 𝓂)
+
+Follow the solutions of `equations(values) = (1 - t) * equations(start values)` from `t = 0` to `t = 1`.
+The steps have a given length along the path (pseudo-arclength), so `t` can also decrease on the way.
+Newton steps at `t = 1` finish the search. Returns false if the path does not reach `t = 1`.
+"""
+function follow_calibration_path!(values::Vector{Float64}, parameters::Vector{Float64}, 𝓂::ℳ;
+                                    max_steps::Int = 250, max_step_size::Float64 = 64.0, min_step_size::Float64 = 1e-10, tol::Float64 = 1e-12)::Bool
+    n = length(values)
+    residual = zeros(n)
+    ∂equations = zeros(n, n)
+    bordered = zeros(n + 1, n + 1)
+    evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+
+    start_residual = copy(residual)
+    path_tol = 1e-11 * (1 + ℒ.norm(start_residual))
+
+    tangent = zeros(n + 1)
+    tangent[n+1] = 1
+    next_tangent = copy(tangent)
+    solve_calibration_path_system!(next_tangent, bordered, ∂equations, start_residual, tangent) || return false
+    tangent .= next_tangent ./ ℒ.norm(next_tangent)
+
+    point = [values; 0.0] # the last entry is t
+    trial = similar(point)
+    correction = similar(point)
+    step_size = 0.05
+    n_steps = 0
+
+    while point[n+1] < 1
+        n_steps += 1
+        (n_steps > max_steps || step_size < min_step_size) && return false
+
+        trial .= point .+ step_size .* tangent
+        converged = false
+        previous_norm = Inf
+
+        for _ in 1:8
+            copyto!(values, 1, trial, 1, n)
+            evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || break
+
+            correction[1:n] .= (1 - trial[n+1]) .* start_residual .- residual
+            correction[n+1] = 0
+            converged = ℒ.norm(correction) <= path_tol
+            converged && break
+
+            solve_calibration_path_system!(correction, bordered, ∂equations, start_residual, tangent) || break
+            correction_norm = ℒ.norm(correction)
+            correction_norm > max(step_size / 2, previous_norm) && previous_norm < Inf && break
+            previous_norm = correction_norm
+            trial .+= correction
+        end
+
+        if converged
+            fill!(next_tangent, 0)
+            next_tangent[n+1] = 1
+            converged = ℒ.norm(trial .- point) <= 3 * step_size &&
+                        solve_calibration_path_system!(next_tangent, bordered, ∂equations, start_residual, tangent)
+        end
+
+        if converged
+            copyto!(point, trial)
+            tangent .= next_tangent ./ ℒ.norm(next_tangent)
+            step_size = min(1.5 * step_size, max_step_size)
+        else
+            step_size /= 2
+        end
+    end
+
+    copyto!(values, 1, point, 1, n)
+    for _ in 1:20
+        evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+        ℒ.norm(residual) <= tol && break
+        factors = ℒ.lu!(∂equations, check = false)
+        ℒ.issuccess(factors) || return false
+        values .-= ℒ.ldiv!(factors, residual)
+    end
+
+    return all(isfinite, values)
+end
+
+
+"""
+    solve_nsss_by_calibration_path(parameters, 𝓂, verbose)
+
+Search the steady state of a model in which only the calibration equations determine the level of some variables,
+e.g. of a variable which follows a random walk with a calibrated drift. Without the calibration, the model equation
+of such a variable holds at every value, so the solvers of the single blocks get no information about its level from it.
+
+The search first solves the model equations with the calibrated parameters at zero, and then changes the residuals
+of the calibration equations step by step to zero (see `follow_calibration_path!`).
+
+Returns starting values for `solve_nsss_steps` in the format of the solver cache, or an empty vector if the
+model has no such variable or if the search finds no solution.
+"""
+function solve_nsss_by_calibration_path(parameters::Vector{Float64}, 𝓂::ℳ, verbose::Bool)::Vector{Vector{Float64}}
+    calibrated_parameters = 𝓂.equations.calibration_parameters
+    names = union(𝓂.constants.post_model_macro.vars_in_ss_equations_no_aux, calibrated_parameters)
+    n_values = length(names)
+    n_vars = n_values - length(calibrated_parameters)
+    n_equations = length(𝓂.equations.steady_state)
+    guess = Vector{Float64}[]
+
+    if isempty(calibrated_parameters) || n_values != n_equations + length(𝓂.equations.calibration)
+        return guess
+    end
+
+    # Three evaluations show which equations hold at every value, and which variables enter linearly
+    values = zeros(n_values)
+    residual = zeros(n_values)
+    ∂equations = zeros(n_values, n_values)
+    first_∂equations = zeros(n_values, n_values)
+    is_evaluated = fill(false, n_equations)
+    always_holds = fill(true, n_equations)
+    is_linear = fill(true, n_vars)
+
+    for (i, (base, spread)) in enumerate(((1.0, 0.1), (0.5, 0.3), (0.2, 0.05)))
+        for col in 1:n_vars
+            values[col] = base + spread * mod(col * 0.618033988749895, 1) # all values are different
+        end
+        evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂)
+        i == 1 && copyto!(first_∂equations, ∂equations)
+
+        for row in 1:n_equations
+            slopes = @view ∂equations[row, 1:n_vars]
+            if isfinite(residual[row]) && all(isfinite, slopes)
+                is_evaluated[row] = true
+                always_holds[row] &= abs(residual[row]) < 1e-13 && all(x -> abs(x) < 1e-13, slopes)
+            end
+        end
+
+        for col in 1:n_vars
+            is_linear[col] &= isapprox(view(∂equations, :, col), view(first_∂equations, :, col), rtol = 1e-10)
+        end
+    end
+
+    any(is_evaluated .& always_holds) || return guess
+
+    for start_value in CALIBRATION_PATH_STARTS
+        fill!(values, 0.0)
+        values[1:n_vars] .= start_value
+
+        solved = solve_nsss_without_calibration!(values, is_linear, n_equations, parameters, 𝓂) &&
+                    follow_calibration_path!(values, parameters, 𝓂)
+
+        if verbose
+            println("Calibration path from start value $start_value: $(solved ? "solved" : "no solution")")
+        end
+
+        if solved
+            c = 𝓂.constants.nsss_solver
+            solution = Dict(zip(names, values))
+            for step_idx in 1:c.n_steps
+                if c.step_types[step_idx] == NUMERICAL_STEP
+                    block_names = 𝓂.constants.post_complete_parameters.nsss_sol_names[c.write_indices[c.write_ranges[step_idx]]]
+                    push!(guess, [get(solution, name, Inf) for name in block_names], [Inf])
+                end
+            end
+            return push!(guess, copy(parameters))
+        end
+    end
+
+    return guess
+end
+
+
+# ============================================================================
 # Wrapper: solve_nsss_wrapper (handles cache + continuation method)
 # ============================================================================
 
@@ -2474,6 +2761,29 @@ function solve_nsss_wrapper(
         if solution_error < tol.nsss.acceptance_tol
             push!(𝓂.caches.solver, nsss_solver_cache_tmp)
             return SS_and_pars, (solution_error, iters)
+        end
+    end
+
+    # No steady state is known yet and the solvers of the single blocks did not find one
+    if cold_start || !all(isfinite, closest_solution_init[end])
+        calibration_path_guess = solve_nsss_by_calibration_path(initial_parameters, 𝓂, verbose)
+
+        if !isempty(calibration_path_guess)
+            SS_and_pars, (solution_error, iters), nsss_solver_cache_tmp = solve_nsss_steps(
+                initial_parameters,
+                𝓂,
+                tol,
+                verbose,
+                true,
+                calibration_path_guess,
+                solver_params,
+                preferred_idx
+            )
+
+            if solution_error < tol.nsss.acceptance_tol
+                push!(𝓂.caches.solver, nsss_solver_cache_tmp)
+                return SS_and_pars, (solution_error, iters)
+            end
         end
     end
 
