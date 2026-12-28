@@ -264,6 +264,7 @@ function build_nsss_solver!(𝓂::ℳ, b::NSSSSolverBuilder, param_prep!::Union{
         CircularBuffer{Vector{Vector{Float64}}}(1),
         1,
         zeros(Float64, length(𝓂.equations.steady_state) + length(𝓂.equations.calibration)),
+        false,
     )
     return nothing
 end
@@ -2037,8 +2038,9 @@ function execute_step!(step_idx::Int,
             @inbounds for j in 1:n_write
                 raw = main_buf[j]
                 widx = c.write_indices[wr[j]]
-                if !isfinite(raw)
+                if !isfinite(raw) # e.g. 0 / 0 or the logarithm of a negative number; the final check decides if zero is a solution
                     raw = sol_vec[widx]
+                    w.has_undefined_value = true
                 end
                 if !isempty(br) && c.has_bounds[br[j]]
                     clamped = clamp(raw, c.lower_bounds[br[j]], c.upper_bounds[br[j]])
@@ -2226,6 +2228,7 @@ function solve_nsss_steps(
     nsss_solver_cache_tmp = Vector{Float64}[]
     solution_error = 0.0
     iters = 0
+    nsss_ws.has_undefined_value = false
     
     n_steps = nsss_consts.n_steps
     for step_idx in 1:n_steps
@@ -2262,9 +2265,10 @@ function solve_nsss_steps(
     if solution_error < tol.nsss.acceptance_tol
         if any(x -> !isfinite(x), SS_and_pars)
             solution_error = Inf
-        elseif isempty(𝓂.constants.post_model_macro.➕_vars)
+        elseif isempty(𝓂.constants.post_model_macro.➕_vars) || nsss_ws.has_undefined_value
             # Cross-check against raw model equations only when no ➕ domain-safety
-            # rewrites were applied. When ➕ vars exist the step solver evaluates
+            # rewrites were applied or if the solution of an equation was not finite 
+            # and replaced by zero. When ➕ vars exist the step solver evaluates
             # max(eps(),x)-substituted equations while NSSS_check evaluates the raw
             # model equations — the residuals can legitimately differ (NaN, Inf, or
             # large finite values from log/sqrt/power at the same solution point).
@@ -2277,6 +2281,8 @@ function solve_nsss_steps(
             residual_error = ℒ.norm(residual)
             if isfinite(residual_error) && residual_error > solution_error
                 solution_error = residual_error
+            elseif !isfinite(residual_error) && nsss_ws.has_undefined_value
+                solution_error = Inf
             end
         end
     end

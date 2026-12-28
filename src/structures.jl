@@ -868,6 +868,7 @@ mutable struct NSSSSolverWorkspace
     continuation::CircularBuffer{Vector{Vector{Float64}}} # continuation warm-start cache
     continuation_capacity::Int
     check_residual::Vector{Float64}  # for NSSS_check in get_NSSS_and_parameters (n_equations + n_calibration)
+    has_undefined_value::Bool        # solution of an equation was not finite and replaced by zero
 end
 
 
@@ -899,7 +900,7 @@ NSSSSolverWorkspace() = NSSSSolverWorkspace(
     [Float64[], Float64[Inf]],
     Float64[], Float64[], Float64[],
     Float64[], CircularBuffer{Vector{Vector{Float64}}}(1), 1,
-    Float64[],
+    Float64[], false,
 )
 
 mutable struct valid_for_caches

@@ -202,6 +202,29 @@ end
 end
 
 
+@testset "Equation without a solution at the parameters" begin
+    # p1 and p2 are negative if g1 and g2 are negative; the powers and the logarithm are then not defined
+    @model NSSS_DOMAIN begin
+        p1[0] = 0.5 * p1[-1] + g1
+        p2[0] = 0.5 * p2[-1] + g2
+        w[0] = log(p1[0]^0.1 * p2[0]^0.9) + σ * e[x]
+    end
+
+    @parameters NSSS_DOMAIN silent = true begin
+        g1 = 0.5
+        g2 = 1.0
+        σ = 0.1
+    end
+
+    SS_and_pars, (solution_error, _) = MacroModelling.get_NSSS_and_parameters(NSSS_DOMAIN, [0.5, 1.0, 0.1])
+    @test solution_error < 1e-12
+    @test SS_and_pars ≈ [1, 2, 0.9 * log(2)]
+
+    _, (solution_error, _) = MacroModelling.get_NSSS_and_parameters(NSSS_DOMAIN, [-0.01, -0.01, 0.1])
+    @test solution_error > 1e-6
+end
+
+
 @testset "Selection of the solution" begin
     # k = 0 also satisfies the equations; log(k) rules it out
     @model NSSS_TWO_ROOTS begin
