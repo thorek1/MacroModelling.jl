@@ -1008,7 +1008,7 @@ function process_parameter_definitions(parameter_block_in::Expr, pmm::post_model
             occursin(r"^(\+|\-|\*|\/|\^|ss|stst|steady|steadystate|steady_state){1}$"i,string(x)) ?
                 x :
                 begin
-                    diffed = setdiff([x],ss_tmp)
+                    diffed = intersect(setdiff([x], ss_tmp), get_symbols(cal_eq))
                     if !isempty(diffed)
                         push!(par_tmp,diffed[1])
                     end

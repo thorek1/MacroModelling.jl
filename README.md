@@ -239,19 +239,31 @@ The package contains the following models in the `models` folder:
 - [Backus, Kehoe, and Kydland (1992)](https://www.jstor.org/stable/2138686) `Backus_Kehoe_Kydland_1992.jl`
 - [Baxter and King (1993)](https://www.jstor.org/stable/2117521) `Baxter_King_1993.jl`
 - [Caldara et al. (2012)](https://www.sciencedirect.com/science/article/abs/pii/S1094202511000433) `Caldara_et_al_2012.jl`
+- [Christiano, Motto, and Rostagno (2014)](https://doi.org/10.1257/aer.104.1.27) `US_CMR14.jl`
+- [Erceg, Guerrieri, and Gust (2008)](https://doi.org/10.1016/j.jedc.2007.09.015) - SIGMA `G2_SIGMA08.jl`
+- [Fernández-Villaverde and Rubio-Ramírez (2006)](https://perhuaman.wordpress.com/wp-content/uploads/2014/09/a-baseline-dsge-model-jesus-fernandez-villaverde.pdf) `Fernandez_Villaverde_Rubio_Ramirez_2006.jl`
 - [Gali (2015)](https://press.princeton.edu/books/hardcover/9780691164786/monetary-policy-inflation-and-the-business-cycle) - Chapter 3 `Gali_2015_chapter_3_nonlinear.jl`
 - [Gali and Monacelli (2005)](https://crei.cat/wp-content/uploads/users/pages/roes8739.pdf) - CPI inflation-based Taylor rule `Gali_Monacelli_2005_CITR.jl`
+- [Gali and Monacelli (2005)](https://crei.cat/wp-content/uploads/users/pages/roes8739.pdf) - CPI inflation-based Taylor rule, nonlinear `Gali_Monacelli_2005_CITR_nonlinear.jl`
 - [Federal Reserve Board U.S. model (FRB/US) - LINVER (2024))](https://www.federalreserve.gov/econres/us-models-about.htm) `FRBUS.jl`
 - [Gerali, Neri, Sessa, and Signoretti (2010)](https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1538-4616.2010.00331.x) `GNSS_2010.jl`
+- [Gertler and Karadi (2013)](https://www.ijcb.org/journal/ijcb13q0a1.htm) `NK_GK13.jl`
 - [Ghironi and Melitz (2005)](https://faculty.washington.edu/ghiro/GhiroMeliQJE0805.pdf) `Ghironi_Melitz_2005.jl`
+- [Iacoviello (2005)](https://www.matteoiacoviello.com/research_files/AER_2005.pdf) - nonlinear `Iacoviello_2005_nonlinear.jl`
 - [Ireland (2004)](http://irelandp.com/pubs/tshocksnk.pdf) `Ireland_2004.jl`
+- [Ireland (2004)](http://irelandp.com/pubs/tshocksnk.pdf) - nonlinear `Ireland_2004_nonlinear.jl`
 - [Jermann and Quadrini (2012)](https://www.aeaweb.org/articles?id=10.1257/aer.102.1.238) - RBC `JQ_2012_RBC.jl`
+- [King, Plosser, and Rebelo (1988)](https://doi.org/10.1016/0304-3932%2888%2990030-X) `King_Plosser_Rebelo_1988.jl`
+- [Laxton and Pesenti (2003)](https://doi.org/10.1016/S0304-3932%2803%2900057-6) - GEM, euro area and Czech Republic `EACZ_GEM03.jl`
 - [New Area-Wide Model (2008)](https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp944.pdf) - Euro Area - US `NAWM_EAUS_2008.jl`
 - [QUEST3 (2009)](https://www.sciencedirect.com/science/article/abs/pii/S026499930800076X)  `QUEST3_2009.jl`
+- [Ramsey (1928)](https://doi.org/10.2307/2224098), Cass (1965), and Koopmans (1965) `Ramsey_Cass_Koopmans_1965.jl`
 - [Schmitt-Grohé and Uribe (2003)](https://www.sciencedirect.com/science/article/abs/pii/S0022199602000569) - debt premium `SGU_2003_debt_premium.jl`
 - [Schorfheide (2000)](https://onlinelibrary.wiley.com/doi/abs/10.1002/jae.582) `FS2000.jl`
 - [Smets and Wouters (2003)](https://onlinelibrary.wiley.com/doi/10.1162/154247603770383415) `SW03.jl`
 - [Smets and Wouters (2007)](https://www.aeaweb.org/articles?id=10.1257/aer.97.3.586) `SW07.jl`
+- [Solow (1956)](https://doi.org/10.2307/1884513) and Swan (1956) `Solow_Swan_1956.jl`
+- [Taylor (1993)](https://web.stanford.edu/~johntayl/MacroPolicyWorld.htm) - G7 countries `G7_TAY93.jl`
 
 ## Comparison with other packages
 

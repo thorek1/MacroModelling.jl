@@ -19,4 +19,19 @@ using Test
         sol = get_solution(single_equation_model)
         @test all(isfinite, sol)
     end
+
+    @testset "Parameter definition with a function call and a constant" begin
+        @model parameter_function_model begin
+            z[0] = ρ * z[-1] + σ * ε[x]
+        end
+
+        @parameters parameter_function_model begin
+            growth = 0.02
+            ρ = exp(growth) - 0.5
+            σ = log(growth + 1) + 0.01
+        end
+
+        sol = get_solution(parameter_function_model)
+        @test vec(collect(sol)) ≈ [0, exp(0.02) - 0.5, log(1.02) + 0.01] rtol = 1e-12
+    end
 end
