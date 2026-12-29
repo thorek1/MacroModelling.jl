@@ -527,6 +527,29 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                             forecast_periods = forecast_periods)
                 end
             end
+
+            # Test filter-free shock paths and measurement error bands
+            nExo = length(m.constants.post_model_macro.exo)
+            
+            for shock_path in [zeros(nExo, size(data, 2)), get_estimated_shocks(m, data, algorithm = algorithm, data_in_levels = false)]
+                clear_solution_caches!(m, algorithm)
+
+                plot_model_estimates(m, data, shock_path,
+                                        algorithm = algorithm, 
+                                        data_in_levels = false)
+
+                for measurement_error_std in [0.01, fill(0.01, size(data, 1)), fill(0.01, size(data))]
+                    plot_model_estimates(m, data, shock_path, measurement_error_std,
+                                            algorithm = algorithm, 
+                                            data_in_levels = false,
+                                            presample_periods = 3)
+
+                    plot_model_estimates!(m, data_in_levels, shock_path, 2 * measurement_error_std,
+                                            algorithm = algorithm, 
+                                            data_in_levels = true,
+                                            forecast_periods = 6)
+                end
+            end
         end
 
         @testset "plot_solution" begin

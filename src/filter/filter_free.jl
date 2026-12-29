@@ -1,0 +1,122 @@
+@stable default_mode = "disable" begin
+
+# Filter-free estimates: the structural shock path is given (e.g. draws or
+# posterior means from filter-free estimation), so the estimates of the
+# variables follow from simulating the model forward along that path. This is
+# the counterpart for the estimates of the filter-free `get_loglikelihood`
+# method and it follows the same conventions for shocks, warmup, initial state,
+# and measurement error standard deviations.
+
+# Check the shock path against the full sample and align it with the retained
+# sample. The leading warmup columns are always kept.
+function align_filter_free_shocks(shocks::AbstractMatrix{<:Real},
+                                    nExo::Int,
+                                    n_periods::Int,
+                                    period_range::UnitRange{Int},
+                                    warmup_iterations::Int)::Matrix{Float64}
+    @assert warmup_iterations >= 0 "`warmup_iterations` must be non-negative."
+    n_warm = max(warmup_iterations - 1, 0)
+
+    @assert size(shocks, 1) == nExo "`filter_free_shocks` must have one row per exogenous shock (got $(size(shocks, 1)), expected $nExo)."
+    @assert size(shocks, 2) == n_periods + n_warm "`filter_free_shocks` must have $(n_periods + n_warm) columns: $n_periods data periods plus $n_warm warmup periods (got $(size(shocks, 2)))."
+    @assert all(isfinite, shocks) "`filter_free_shocks` must contain only finite entries."
+
+    return Matrix{Float64}(collect(shocks)[:, vcat(1:n_warm, n_warm .+ period_range)])
+end
+
+# Expand a scalar, per-observable, or per-observable-and-period standard
+# deviation to one entry per observable and retained period.
+function expand_measurement_error_std(measurement_error_std::Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}},
+                                        n_obs::Int,
+                                        n_periods::Int,
+                                        period_range::UnitRange{Int})::Matrix{Float64}
+    std_matrix = measurement_error_std isa Real ? fill(Float64(measurement_error_std), 1, 1) : Float64.(reshape(collect(measurement_error_std), size(measurement_error_std, 1), :))
+
+    @assert size(std_matrix, 1) ∈ (1, n_obs) && size(std_matrix, 2) ∈ (1, n_periods) "`measurement_error_std` must be a scalar, a vector with one entry per observable ($n_obs), or a matrix with dimensions (n_observables, n_periods) = ($n_obs, $n_periods); got size $(size(measurement_error_std)). A singleton dimension is broadcast."
+    @assert all(x -> isfinite(x) && x > 0, std_matrix) "`measurement_error_std` entries must be finite and positive."
+
+    return (std_matrix .* ones(n_obs, n_periods))[:, period_range]
+end
+
+@unstable function filter_data_with_model(𝓂::ℳ,
+                                data_in_deviations::KeyedArray{Float64},
+                                ::Val{algo}, # algo
+                                ::Val{:filter_free}; # filter
+                                structural_shocks::Matrix{Float64},
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = default_initial_state(),
+                                warmup_iterations::Int = 0,
+                                smooth::Bool = false,
+                                marginal_contribution::Bool = false,
+                                opts::CalculationOptions = merge_calculation_options()) where algo
+    T = initialise_constants!(𝓂).post_model_macro
+
+    nT = size(data_in_deviations, 2)
+    n_warm = max(warmup_iterations - 1, 0)
+    pruning = algo ∈ (:pruned_second_order, :pruned_third_order)
+
+    _, SS_and_pars, 𝐒, steady_state, solved = get_relevant_steady_state_and_state_update(Val(algo), 𝓂.parameter_values, 𝓂, opts = opts)
+
+    @assert solved "No solution for these parameters."
+
+    state_update, _ = parse_algorithm_to_state_update(algo, 𝓂, false)
+
+    if algo == :first_order steady_state = steady_state[1] end
+
+    # Same conventions as the filter-free likelihood: one vector is in levels,
+    # a vector of vectors holds the (pruned) states in deviations.
+    state = if is_default_initial_state(initial_state)
+        steady_state
+    elseif initial_state isa Vector{Float64}
+        @assert length(initial_state) == T.nVars "initial_state must have length equal to the total number of variables ($(T.nVars), see `show(model)`), got $(length(initial_state))."
+        adjust_initial_state(initial_state, algo, T.nVars, pruning ? -steady_state[2] : zeros(T.nVars), SS_and_pars[1:T.nVars])
+    else
+        @assert all(v -> length(v) == T.nVars, initial_state) "Each vector in initial_state must have length equal to the total number of variables ($(T.nVars), see `show(model)`), got lengths $(length.(initial_state))."
+        pruning ? merge_initial_state(steady_state, initial_state, Float64) : initial_state[1]
+    end
+
+    for t in 1:n_warm
+        state = state_update(state, structural_shocks[:, t])
+    end
+
+    shocks = structural_shocks[:, n_warm + 1:end]
+    variables = zeros(T.nVars, nT)
+
+    for t in 1:nT
+        state = state_update(state, shocks[:, t])
+        variables[:, t] .= pruning ? sum(state) : state
+    end
+
+    decomposition = zeros(T.nVars, T.nExo + (pruning && !marginal_contribution ? 3 : 2), nT)
+
+    # The shock contributions start from the relevant steady state. The effects of
+    # `initial_state` and of the warmup shocks are part of the initial value.
+    if pruning
+        sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
+                                                steady_state, 𝐒, T, T.nExo;
+                                                third_order = algo == :pruned_third_order,
+                                                marginal_contribution = marginal_contribution,
+                                                verbose = opts.verbose)
+
+        if marginal_contribution
+            decomposition[:, end - 1, :] .+= variables .- decomposition[:, end, :]
+        end
+    elseif algo == :first_order
+        for i in 1:T.nExo
+            shock_state = steady_state
+            single_shock = zeros(T.nExo)
+            for t in 1:nT
+                single_shock[i] = shocks[i, t]
+                shock_state = state_update(shock_state, single_shock)
+                decomposition[:, i, t] .= shock_state
+            end
+        end
+
+        decomposition[:, end - 1, :] .= variables .- dropdims(sum(decomposition, dims = 2), dims = 2)
+    end
+
+    decomposition[:, end, :] .= variables
+
+    return variables, shocks, zeros(0,0), decomposition
+end
+
+end # dispatch_doctor

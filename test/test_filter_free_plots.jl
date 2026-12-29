@@ -1,0 +1,172 @@
+using Test
+using MacroModelling
+using Random
+using AxisKeys
+import StatsPlots
+
+@model RBC_filter_free_plots begin
+    1 / c[0] = (β / c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
+    c[0] + k[0] = (1 - δ) * k[-1] + q[0]
+    q[0] = exp(z[0]) * k[-1]^α * exp(g[0])
+    z[0] = ρ * z[-1] + std_z * eps_z[x]
+    g[0] = ρg * g[-1] + std_g * eps_g[x]
+end
+
+@parameters RBC_filter_free_plots begin
+    std_z = 0.05
+    std_g = 0.03
+    ρ = 0.5
+    ρg = 0.8
+    δ = 0.02
+    α = 0.5
+    β = 0.95
+end
+
+@testset verbose = true "Filter-free estimates and plots" begin
+    𝓂 = RBC_filter_free_plots
+    T = 𝓂.constants.post_model_macro
+    observables = [:c, :q]
+    obs_idx = indexin(observables, T.var)
+    n_periods = 12
+
+    NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(T.var))
+
+    Random.seed!(3)
+    data = KeyedArray(NSSS[obs_idx] .* (1 .+ 0.02 .* randn(2, n_periods)); Variable = observables, Time = 1:n_periods)
+
+    ext = Base.get_extension(MacroModelling, :StatsPlotsExt)
+    active_plots = ext.model_estimates_active_plot_container
+
+    gaussian_llh(residual, σ) = sum(@. -log(2π) / 2 - log(σ) - abs2(residual / σ) / 2)
+
+    # measurement error std: rising over time and different across observables
+    data_std = [0.05, 0.1] .* (1 .+ (1:n_periods)' ./ 10)
+
+    @testset "$algorithm" for algorithm in [:first_order, :second_order, :pruned_second_order, :third_order, :pruned_third_order]
+        pruning = algorithm in [:pruned_second_order, :pruned_third_order]
+        warmup_iterations = 3
+        shocks = randn(T.nExo, n_periods + warmup_iterations - 1) ./ 2
+
+        states = (; default = [0.0],
+                    levels = NSSS .* 1.02,
+                    deviations = algorithm == :pruned_second_order ? [0.02 .* NSSS, zero(NSSS)] :
+                                 algorithm == :pruned_third_order ? [0.02 .* NSSS, zero(NSSS), zero(NSSS)] :
+                                 [0.02 .* NSSS])
+
+        # The plotted estimates are the path behind the filter-free likelihood
+        @testset "likelihood: initial state $name" for (name, initial_state) in pairs(states)
+            plot_model_estimates(𝓂, data, shocks, data_std; algorithm, warmup_iterations, initial_state, show_plots = false)
+
+            run = active_plots[end]
+            path = run[:variables_to_plot][indexin(string.(observables), string.(run[:variable_names])), :]
+            residual = run[:data_in_deviations] .- path
+
+            @test gaussian_llh(collect(residual), run[:measurement_error_std]) ≈
+                    get_loglikelihood(𝓂, data, 𝓂.parameter_values, shocks, data_std, initial_state; algorithm, warmup_iterations)
+
+            @test run[:filter] == :filter_free
+
+            # contributions add up to the estimates
+            if algorithm ∉ [:second_order, :third_order]
+                decomposition = run[:decomposition]
+                @test dropdims(sum(decomposition[:, 1:end-1, :], dims = 2), dims = 2) ≈ decomposition[:, end, :]
+            end
+        end
+
+        # The shocks of the inversion filter reproduce the data and its decomposition
+        @testset "inversion filter shocks" begin
+            for marginal_contribution in (pruning ? [false, true] : [false])
+                plot_model_estimates(𝓂, data; algorithm, marginal_contribution, filter = :inversion, show_plots = false)
+                inversion = active_plots[end]
+
+                plot_model_estimates(𝓂, data, get_estimated_shocks(𝓂, data; algorithm, filter = :inversion, smooth = false); algorithm, marginal_contribution, show_plots = false)
+                filter_free = active_plots[end]
+
+                @test isapprox(filter_free[:variables_to_plot], inversion[:variables_to_plot], rtol = 1e-6)
+
+                if algorithm ∉ [:second_order, :third_order]
+                    @test isapprox(filter_free[:decomposition], inversion[:decomposition], rtol = 1e-6)
+                end
+            end
+        end
+    end
+
+    @testset "unobserved periods" begin
+        shocks = randn(T.nExo, n_periods + 1)
+        data_missing = KeyedArray(Matrix{Union{Missing,Float64}}(collect(data)); Variable = observables, Time = 1:n_periods)
+        data_missing[:, [1, 2, n_periods]] .= missing
+        data_missing[1, 5] = missing
+
+        plot_model_estimates(𝓂, data_missing, shocks, data_std; warmup_iterations = 2, show_plots = false)
+
+        run = active_plots[end]
+        path = run[:variables_to_plot][indexin(string.(observables), string.(run[:variable_names])), :]
+        residual = collect(run[:data_in_deviations] .- path)
+        observed = .!isnan.(residual)
+
+        @test size(residual, 2) == n_periods - 3
+        @test gaussian_llh(residual[observed], run[:measurement_error_std][observed]) ≈
+                get_loglikelihood(𝓂, data_missing, 𝓂.parameter_values, shocks, data_std; algorithm = :first_order, warmup_iterations = 2)
+
+        # comparison with a run on other data
+        plot_model_estimates!(𝓂, data, shocks, data_std; warmup_iterations = 2, show_plots = false)
+        @test length(active_plots) == 2
+
+        # comparison with a run on the same data
+        plot_model_estimates(𝓂, data_missing, shocks, data_std; warmup_iterations = 2, show_plots = false)
+        plot_model_estimates!(𝓂, data_missing, show_plots = false)
+        @test length(active_plots) == 2
+    end
+
+    # The total includes the shift to the stochastic steady state. The bar for the
+    # shocks which are not shown is computed from it.
+    @testset "decomposition total: marginal_contribution = $marginal_contribution" for marginal_contribution in [false, true]
+        shocks = randn(T.nExo, n_periods)
+        plot_model_estimates(𝓂, data, shocks; algorithm = :pruned_second_order, marginal_contribution, shocks = :eps_z, show_plots = false)
+
+        run = active_plots[end]
+        @test run[:decomposition][indexin(string.(run[:variable_names]), string.(T.var)), end, :] ≈ run[:variables_to_plot]
+    end
+
+    @testset "comparison" begin
+        shocks = randn(T.nExo, n_periods)
+
+        plot_model_estimates(𝓂, data, show_plots = false)
+        plot_model_estimates!(𝓂, data, shocks, show_plots = false)
+        plot_model_estimates!(𝓂, data, shocks, 0.01, show_plots = false)
+        plot_model_estimates!(𝓂, data, shocks, data_std, show_plots = false)
+        plot_model_estimates!(𝓂, data, 2 .* shocks, data_std, show_plots = false)
+        plot_model_estimates!(𝓂, data, shocks, data_std, initial_state = NSSS .* 1.01, show_plots = false)
+        @test length(active_plots) == 6
+
+        # different data
+        @test !isempty(plot_model_estimates!(𝓂, data[:, 1:8], shocks[:, 1:8], 0.01, show_plots = false))
+        @test length(active_plots) == 7
+
+        # same inputs are not added twice
+        plot_model_estimates!(𝓂, data[:, 1:8], shocks[:, 1:8], 0.01, show_plots = false)
+        @test length(active_plots) == 7
+
+        # the band does not need a shock path
+        plot_model_estimates(𝓂, data, show_plots = false)
+        plot_model_estimates!(𝓂, data, measurement_error_std = 0.01, show_plots = false)
+        @test length(active_plots) == 2
+    end
+
+    @testset "plot_shock_decomposition" begin
+        shocks = randn(T.nExo, n_periods)
+        for algorithm in [:first_order, :pruned_second_order, :pruned_third_order]
+            @test !isempty(plot_shock_decomposition(𝓂, data, shocks, [0.01, 0.02]; algorithm, show_plots = false))
+        end
+    end
+
+    @testset "invalid inputs" begin
+        shocks = randn(T.nExo, n_periods)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks[1:1, :], show_plots = false)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks[:, 1:end-1], show_plots = false)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, warmup_iterations = 3, show_plots = false)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, -0.1, show_plots = false)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, [0.1, 0.1, 0.1], show_plots = false)
+        @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, initial_state = [1.0, 2.0], show_plots = false)
+    end
+end
