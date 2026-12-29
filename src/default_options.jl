@@ -184,6 +184,11 @@ is_default_initial_state(initial_state) =
     initial_state === DEFAULT_INITIAL_STATE ||
     (initial_state isa AbstractVector{<:Real} && length(initial_state) == 1 && iszero(initial_state[1]))
 
+# Occasionally binding constraints: piecewise perturbation solution, or
+# anticipated constraint shocks from an optimiser
+const OBC_ALGORITHMS = (:piecewise, :anticipated_shocks)
+const DEFAULT_OBC_ALGORITHM = :piecewise
+
 # Moment and statistics defaults
 const DEFAULT_SIGMA_RANGE = 2
 const DEFAULT_NON_STOCHASTIC_STEADY_STATE_FLAG = true
@@ -250,6 +255,7 @@ const DEFAULT_ARGS_AND_KWARGS_NAMES = Dict(
     :periods => "Periods",
     :presample_periods => "Presample Periods",
     :ignore_obc => "Ignore OBC",
+    :obc_algorithm => "OBC algorithm",
     :smooth => "Smooth",
     :data => "Data",
     :label => "Label",

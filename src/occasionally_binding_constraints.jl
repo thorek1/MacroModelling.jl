@@ -404,6 +404,23 @@ function process_ignore_obc_flag(shocks,
 end
 
 
+# Algorithm that enforces the constraints. Constraint shocks in the input exist
+# only in the solution with anticipated shocks.
+function process_obc_algorithm(obc_algorithm::Symbol,
+                                occasionally_binding_constraints::Bool,
+                                obc_shocks_included::Bool;
+                                maxlog::Int = DEFAULT_MAXLOG)
+    @assert obc_algorithm ∈ OBC_ALGORITHMS "`obc_algorithm` must be one of $(OBC_ALGORITHMS)."
+
+    if occasionally_binding_constraints && obc_shocks_included && obc_algorithm != :anticipated_shocks
+        @info "The shocks include shocks to the occasionally binding constraints. Setting `obc_algorithm = :anticipated_shocks`." maxlog = maxlog
+        return :anticipated_shocks
+    end
+
+    return obc_algorithm
+end
+
+
 # ── OBC violation function setup ─────────────────────────────────────────────
 
 function set_up_obc_violation_function!(𝓂)

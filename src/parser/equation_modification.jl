@@ -859,6 +859,7 @@ function reset_solver_state!(𝓂::ℳ)
     𝓂.caches.third_order_derivatives_SS_and_pars = zeros(0, 0)
     𝓂.caches.first_order_solution_matrix = zeros(0, 0)
     𝓂.caches.first_order_obc_solution_matrix = zeros(0, 0)
+    empty!(𝓂.caches.piecewise_obc_solutions)
     𝓂.caches.qme_solution = zeros(0, 0)
     𝓂.caches.second_order_stochastic_steady_state = Float64[]
     𝓂.caches.second_order_solution = SparseMatrixCSC{Float64, Int64}(ℒ.I, 0, 0)

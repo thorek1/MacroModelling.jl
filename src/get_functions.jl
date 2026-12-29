@@ -1724,7 +1724,7 @@ end
 $(SIGNATURES)
 Return impulse response functions (IRFs) of the model. By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced (see `obc_algorithm`).
 
 # Arguments
 - $MODEL®
@@ -1743,6 +1743,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - `levels` [Default: `false`, Type: `Bool`]: $LEVELS®
 - $SHOCK_SIZE®
 - $IGNORE_OBC®
+- $OBC_ALGORITHM®
 - $QME®
 - $SYLVESTER®
 - $LYAPUNOV®
@@ -1801,6 +1802,7 @@ And data, 4×40×1 Array{Float64, 3}:
                 levels::Bool = false,
                 shock_size::Real = DEFAULT_SHOCK_SIZE,
                 ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM,
                 # timer::TimerOutput = TimerOutput(),
                 verbose::Bool = DEFAULT_VERBOSE,
                 tol::Tolerances = Tolerances(),
@@ -1827,6 +1829,10 @@ And data, 4×40×1 Array{Float64, 3}:
     
     ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
 
+    obc_algorithm = process_obc_algorithm(obc_algorithm, occasionally_binding_constraints, obc_shocks_included)
+
+    anticipated_obc_shocks = occasionally_binding_constraints && obc_algorithm == :anticipated_shocks
+
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
     # end # timeit_debug
@@ -1840,7 +1846,7 @@ And data, 4×40×1 Array{Float64, 3}:
             dynamics = true, 
             algorithm = algorithm,
             # timer = timer, 
-            obc = occasionally_binding_constraints || obc_shocks_included)
+            obc = anticipated_obc_shocks || obc_shocks_included)
     
     # end # timeit_debug
 
@@ -1852,7 +1858,7 @@ And data, 4×40×1 Array{Float64, 3}:
 
     initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
 
-    if occasionally_binding_constraints
+    if anticipated_obc_shocks
         state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
     elseif obc_shocks_included
         @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
@@ -1877,7 +1883,8 @@ And data, 4×40×1 Array{Float64, 3}:
                                         generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
                                         generalised_irf_draws = generalised_irf_draws,
                                         enforce_obc = occasionally_binding_constraints,
-                                        algorithm = algorithm)
+                                        algorithm = algorithm,
+                                        obc_algorithm = obc_algorithm)
 
     if !use_workspaces; 𝓂.workspaces = orig_ws; end
 

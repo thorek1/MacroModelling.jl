@@ -910,6 +910,7 @@ mutable struct valid_for_caches
     third_order_derivatives::Vector{Float64}
     first_order_solution::Vector{Float64}
     first_order_obc_solution::Vector{Float64}
+    piecewise_obc_solutions::Vector{Float64}
     second_order_solution::Vector{Float64}
     pruned_second_order_solution::Vector{Float64}
     second_order_stochastic_steady_state::Vector{Float64}
@@ -946,11 +947,68 @@ valid_for_caches() = valid_for_caches(
     Float64[],
     Float64[],
     Float64[],
+    Float64[],
     Int[],
     Float64[],
     Int[],
     Int[],
 )
+
+
+"""
+An occasionally binding constraint on the reduced system of a
+`PiecewiseObcSolution`. All positions are rows of the reduced system.
+
+The distance to a constraint is positive on the side where it is slack. It is
+`binding_constant + sign * active` in a period in which the constraint binds
+and `slack_constant + slack_slope * slack_row` in a period in which it does not.
+"""
+struct PiecewiseObcConstraint
+    equation::Int                 # equation Χ[0] = max(χˡ[0], χʳ[0]) (or min)
+    maximum::Int                  # Χ
+    active::Int                   # argument that holds at the steady state
+    inactive::Int                 # the other argument
+    sign::Float64                 # +1 for max, -1 for min
+    binding_constant::Float64
+    constants::Vector{Float64}    # value of the other argument at the steady state, by order
+    slack_row::Int
+    slack_slope::Float64
+    slack_constant::Float64
+    scale::Float64
+end
+
+"""
+Policy of one period given the regimes that are expected from then on.
+"""
+struct PiecewiseObcPolicy
+    𝐒::NTuple{3, Matrix{Float64}}                  # all variables in [states; σ; shocks], packed columns
+    path::NTuple{3, Matrix{Float64}}               # states and distances in [states; σ]
+    before::Dict{UInt64, PiecewiseObcPolicy}       # policies one period earlier, by the regimes of that period
+end
+
+"""
+Piecewise perturbation solution of order 1 to 3 of a model with occasionally
+binding constraints (see `piecewise_perturbation.jl`). The reduced system leaves
+out the anticipated constraint shocks and the variables that carry them.
+"""
+struct PiecewiseObcSolution
+    order::Int
+    vars::Vector{Int}                              # variables of the model in the reduced system
+    exos::Vector{Int}                              # shocks of the model in the reduced system
+    lead_rows::Vector{Int}
+    state_rows::Vector{Int}
+    ∇₊::Matrix{Float64}
+    ∇₀::Matrix{Float64}
+    ∇₋ₑ::Matrix{Float64}                           # derivatives in [states; σ; shocks]
+    ∇₂::SparseMatrixCSC{Float64, Int}              # packed pairs of arguments
+    ∇₂ᶠ::SparseMatrixCSC{Float64, Int}             # all pairs of arguments
+    ∇₃::SparseMatrixCSC{Float64, Int}              # packed triples of arguments
+    constraints::Vector{PiecewiseObcConstraint}
+    horizon::Int                                   # periods in which the constraints are enforced
+    root::Base.RefValue{PiecewiseObcPolicy}        # policy of the model, no constraint binds
+    linear::Union{Nothing, PiecewiseObcSolution}   # solution of order 1, for the first guess
+    kept::Base.RefValue{Int}                       # bytes of the policies that are kept
+end
 
 
 """
@@ -998,6 +1056,7 @@ mutable struct caches
     # =========================================================================
     first_order_solution_matrix::Matrix{<: Real}           # 𝐒₁ - first order policy
     first_order_obc_solution_matrix::Matrix{<: Real}       # Ŝ₁ - first order OBC policy
+    piecewise_obc_solutions::Dict{Int, PiecewiseObcSolution} # piecewise solutions by order
     qme_solution::Matrix{<: Real}                          # Quadratic matrix eqn solution
     second_order_stochastic_steady_state::Vector{<: Real}  # E[x] deviation from NSSS (2nd)
     second_order_solution::AbstractMatrix{<: Real}         # 𝐒₂ - second order policy

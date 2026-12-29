@@ -56,10 +56,15 @@ end
                                 generalised_irf_warmup_iterations::Int,
                                 generalised_irf_draws::Int,
                                 enforce_obc::Bool,
-                                algorithm::Symbol)
+                                algorithm::Symbol,
+                                obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM)
 
     if enforce_obc
-        obc_update = (present_states, present_shocks, state_update) -> obc_state_update(present_states, present_shocks, state_update, 𝓂, algorithm)
+        obc_update = if obc_algorithm == :piecewise
+            piecewise_obc_state_update(𝓂, algorithm)
+        else
+            (present_states, present_shocks, state_update) -> obc_state_update(present_states, present_shocks, state_update, 𝓂, algorithm)
+        end
 
         if generalised_irf
             return girf(state_update,

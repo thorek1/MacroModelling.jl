@@ -166,6 +166,7 @@ include("./perturbation/third_order_schur.jl")
 include("pruned_second_order_moments.jl")
 include("pruned_third_order_moments.jl")
 include("./steady_state/stochastic_steady_state.jl")
+include("piecewise_perturbation.jl")
 include("impulse_response_function.jl")
 
 include("./algorithms/preconditioner.jl")
@@ -520,6 +521,7 @@ function invalidate_cache_validity!(𝓂::ℳ)
     𝓂.caches.valid_for.third_order_derivatives = Float64[]
     𝓂.caches.valid_for.first_order_solution = Float64[]
     𝓂.caches.valid_for.first_order_obc_solution = Float64[]
+    𝓂.caches.valid_for.piecewise_obc_solutions = Float64[]
     𝓂.caches.valid_for.second_order_solution = Float64[]
     𝓂.caches.valid_for.pruned_second_order_solution = Float64[]
     𝓂.caches.valid_for.second_order_stochastic_steady_state = Float64[]
@@ -576,6 +578,7 @@ function clear_solution_caches!(𝓂::ℳ, algorithm::Symbol)
 
     𝓂.caches.first_order_solution_matrix = zeros(0,0)
     𝓂.caches.first_order_obc_solution_matrix = zeros(0,0)
+    empty!(𝓂.caches.piecewise_obc_solutions)
     𝓂.caches.qme_solution = zeros(0,0)
     𝓂.caches.has_unit_roots = false
     𝓂.caches.second_order_solution = spzeros(0,0)
@@ -601,6 +604,7 @@ const CACHE_VALIDITY_FIELDS = (
     :third_order_derivatives,
     :first_order_solution,
     :first_order_obc_solution,
+    :piecewise_obc_solutions,
     :second_order_solution,
     :pruned_second_order_solution,
     :second_order_stochastic_steady_state,

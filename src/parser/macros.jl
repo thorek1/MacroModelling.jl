@@ -106,6 +106,7 @@ macro model(𝓂, ex...)
                 zeros(0,0), # third_order_derivatives_SS_and_pars
                 zeros(0,0), # first_order_solution_matrix
                 zeros(0,0), # first_order_obc_solution_matrix
+                Dict{Int, PiecewiseObcSolution}(), # piecewise_obc_solutions
                 zeros(0,0), # qme_solution
                 Float64[],  # second_order_stochastic_steady_state
                 SparseMatrixCSC{Float64, Int64}(ℒ.I,0,0), # second_order_solution

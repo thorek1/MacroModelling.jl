@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, OBC_ALGORITHM®, DEFAULT_OBC_ALGORITHM, process_obc_algorithm, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -2157,7 +2157,7 @@ Plot impulse response functions (IRFs) of the model.
 
 The left axis shows the level, and the right axis the deviation from the relevant steady state. The non-stochastic steady state is relevant for first order solutions and the stochastic steady state for higher order solutions. The horizontal black line indicates the relevant steady state. Variable names are above the subplots and the title provides information about the model, shocks and number of pages per shock.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced (see `obc_algorithm`).
 
 # Arguments
 - $MODEL®
@@ -2175,6 +2175,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - $GENERALISED_IRF_DRAWS®
 - $INITIAL_STATE®
 - $IGNORE_OBC®
+- $OBC_ALGORITHM®
 - `label` [Default: `1`, Type: `Union{Real, String, Symbol}`]: label to attribute to this function call in the plots.
 - $SHOW_PLOTS®
 - $SAVE_PLOTS®
@@ -2236,6 +2237,7 @@ function plot_irf(𝓂::ℳ;
                     generalised_irf_draws::Int = DEFAULT_GENERALISED_IRF_DRAWS,
                     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                     ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                    obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM,
                     rename_dictionary::AbstractDict{<:Union{Symbol, String}, <:Union{Symbol, String}} = Dict{Symbol, String}(),
                     plot_attributes::Dict = Dict(),
                     verbose::Bool = DEFAULT_VERBOSE,
@@ -2266,6 +2268,10 @@ function plot_irf(𝓂::ℳ;
 
     ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
 
+    obc_algorithm = process_obc_algorithm(obc_algorithm, occasionally_binding_constraints, obc_shocks_included)
+
+    anticipated_obc_shocks = occasionally_binding_constraints && obc_algorithm == :anticipated_shocks
+
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
     solve!(𝓂, 
@@ -2274,7 +2280,7 @@ function plot_irf(𝓂::ℳ;
             opts = opts, 
             dynamics = true, 
             algorithm = algorithm, 
-            obc = occasionally_binding_constraints || obc_shocks_included)
+            obc = anticipated_obc_shocks || obc_shocks_included)
 
     reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
     
@@ -2283,7 +2289,7 @@ function plot_irf(𝓂::ℳ;
     initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
     
 
-    if occasionally_binding_constraints
+    if anticipated_obc_shocks
         state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
     elseif obc_shocks_included
         @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
@@ -2308,7 +2314,8 @@ function plot_irf(𝓂::ℳ;
                                 generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
                                 generalised_irf_draws = generalised_irf_draws,
                                 enforce_obc = occasionally_binding_constraints,
-                                algorithm = algorithm)
+                                algorithm = algorithm,
+                                obc_algorithm = obc_algorithm)
 
     if !generalised_irf || occasionally_binding_constraints
         Y = Y .+ SSS_delta[var_idx]
@@ -2374,6 +2381,7 @@ function plot_irf(𝓂::ℳ;
                            :generalised_irf_draws => generalised_irf_draws,
                            :initial_state => initial_state_input,
                            :ignore_obc => ignore_obc,
+                           :obc_algorithm => obc_algorithm,
 
                            :tol => tol_to_dict(tol, algorithm; needs_covariance = false),
 
@@ -2791,6 +2799,7 @@ This function shares most of the signature and functionality of [`plot_irf`](@re
 - $GENERALISED_IRF_DRAWS®
 - $INITIAL_STATE®
 - $IGNORE_OBC®
+- $OBC_ALGORITHM®
 - $LABEL®
 - $RENAME_DICTIONARY®
 - $SHOW_PLOTS®
@@ -2879,6 +2888,7 @@ function plot_irf!(𝓂::ℳ;
                     generalised_irf_draws::Int = DEFAULT_GENERALISED_IRF_DRAWS,
                     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                     ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                    obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM,
                     plot_type::Symbol = DEFAULT_PLOT_TYPE,
                     rename_dictionary::AbstractDict{<:Union{Symbol, String}, <:Union{Symbol, String}} = Dict{Symbol, String}(),
                     plot_attributes::Dict = Dict(),
@@ -2915,6 +2925,10 @@ function plot_irf!(𝓂::ℳ;
 
     ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
 
+    obc_algorithm = process_obc_algorithm(obc_algorithm, occasionally_binding_constraints, obc_shocks_included)
+
+    anticipated_obc_shocks = occasionally_binding_constraints && obc_algorithm == :anticipated_shocks
+
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
     solve!(𝓂, 
@@ -2923,7 +2937,7 @@ function plot_irf!(𝓂::ℳ;
             opts = opts, 
             dynamics = true, 
             algorithm = algorithm, 
-            obc = occasionally_binding_constraints || obc_shocks_included)
+            obc = anticipated_obc_shocks || obc_shocks_included)
 
     reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
     
@@ -2932,7 +2946,7 @@ function plot_irf!(𝓂::ℳ;
     initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
 
 
-    if occasionally_binding_constraints
+    if anticipated_obc_shocks
         state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
     elseif obc_shocks_included
         @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
@@ -2957,7 +2971,8 @@ function plot_irf!(𝓂::ℳ;
                                 generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
                                 generalised_irf_draws = generalised_irf_draws,
                                 enforce_obc = occasionally_binding_constraints,
-                                algorithm = algorithm)
+                                algorithm = algorithm,
+                                obc_algorithm = obc_algorithm)
 
     if !generalised_irf || occasionally_binding_constraints
         Y = Y .+ SSS_delta[var_idx]
@@ -3005,6 +3020,7 @@ function plot_irf!(𝓂::ℳ;
                            :generalised_irf_draws => generalised_irf_draws,
                            :initial_state => initial_state_input,
                            :ignore_obc => ignore_obc,
+                           :obc_algorithm => obc_algorithm,
 
                            :tol => tol_to_dict(tol, algorithm; needs_covariance = false),
 
@@ -3891,7 +3907,7 @@ The relevant steady state is plotted along with the mapping from the chosen past
 
 In the case of pruned higher order solutions there are as many (latent) state vectors as the perturbation order. The first and third order baseline state vectors are the non-stochastic steady state and the second order baseline state vector is the stochastic steady state. Deviations for the chosen state are only added to the first order baseline state. The plot shows the mapping from `σ` standard deviations (first order) added to the first order non-stochastic steady state and the present variables. Note that there is no unique mapping from the "pruned" states and the "actual" reported state. Hence, the plots shown are just one realisation of infinitely many possible mappings.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced (see `obc_algorithm`).
 
 # Arguments
 - $MODEL®
@@ -3903,6 +3919,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - $IGNORE_OBC®
+- $OBC_ALGORITHM®
 - $SHOW_PLOTS®
 - $SAVE_PLOTS®
 - $SAVE_PLOTS_FORMAT®
@@ -3958,6 +3975,7 @@ function plot_solution(𝓂::ℳ,
                         parameters::ParameterType = nothing,
                         steady_state_function::SteadyStateFunctionType = missing,
                         ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                        obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM,
                         label::Union{Real, String, Symbol} = DEFAULT_LABEL,
                         show_plots::Bool = DEFAULT_SHOW_PLOTS,
                         save_plots::Bool = DEFAULT_SAVE_PLOTS,
@@ -3986,6 +4004,7 @@ function plot_solution(𝓂::ℳ,
                         parameters = parameters,
                         steady_state_function = steady_state_function,
                         ignore_obc = ignore_obc,
+                        obc_algorithm = obc_algorithm,
                         label = label,
                         show_plots = show_plots,
                         save_plots = save_plots,
@@ -4041,7 +4060,7 @@ function plot_solution_from_container(;
     
     if length(solution_active_plot_container) > 1
         check_and_remove_duplicate!(solution_active_plot_container,
-            [:parameters, :model_name, :algorithm, :ignore_obc, :tol])
+            [:parameters, :model_name, :algorithm, :ignore_obc, :obc_algorithm, :tol])
 
         if length(solution_active_plot_container) == 0
             diffdict[:label] = [solution_active_plot_container[1][:label]]
@@ -4082,6 +4101,11 @@ function plot_solution_from_container(;
     # Add ignore_obc if different
     if haskey(diffdict, :ignore_obc)
         push!(annotate_diff_input, "Ignore OBC" => reduce(vcat, diffdict[:ignore_obc]))
+    end
+
+    # Add obc_algorithm if different
+    if haskey(diffdict, :obc_algorithm)
+        push!(annotate_diff_input, "OBC algorithm" => [String(a) for a in diffdict[:obc_algorithm]])
     end
 
     annotate_tol_diff!(annotate_diff_input, solution_active_plot_container)
@@ -4331,7 +4355,7 @@ The relevant steady state is plotted along with the mapping from the chosen past
 
 In the case of pruned higher order solutions there are as many (latent) state vectors as the perturbation order. The first and third order baseline state vectors are the non-stochastic steady state and the second order baseline state vector is the stochastic steady state. Deviations for the chosen state are only added to the first order baseline state. The plot shows the mapping from `σ` standard deviations (first order) added to the first order non-stochastic steady state and the present variables. Note that there is no unique mapping from the "pruned" states and the "actual" reported state. Hence, the plots shown are just one realisation of infinitely many possible mappings.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced (see `obc_algorithm`).
 
 # Arguments
 - $MODEL®
@@ -4343,6 +4367,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - $IGNORE_OBC®
+- $OBC_ALGORITHM®
 - $SHOW_PLOTS®
 - $SAVE_PLOTS®
 - $SAVE_PLOTS_FORMAT®
@@ -4400,6 +4425,7 @@ function plot_solution!(𝓂::ℳ,
                         parameters::ParameterType = nothing,
                         steady_state_function::SteadyStateFunctionType = missing,
                         ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                        obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM,
                         label::Union{Real, String, Symbol} = length(solution_active_plot_container) + 1,
                         show_plots::Bool = DEFAULT_SHOW_PLOTS,
                         save_plots::Bool = DEFAULT_SAVE_PLOTS,
@@ -4441,7 +4467,7 @@ function plot_solution!(𝓂::ℳ,
 
     ignore_obc, occasionally_binding_constraints, _ = process_ignore_obc_flag(:all_excluding_obc, ignore_obc, 𝓂)
     
-    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters, obc = occasionally_binding_constraints)
+    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters, obc = occasionally_binding_constraints && obc_algorithm == :anticipated_shocks)
 
     SS_and_std = get_moments(𝓂, 
                             derivatives = false,
@@ -4521,7 +4547,7 @@ function plot_solution!(𝓂::ℳ,
             initial_state = collect(full_SS_current) .+ state_selector * x
         end
 
-        push!(var_state_range, get_irf(𝓂, algorithm = algorithm, periods = 1, ignore_obc = ignore_obc, initial_state = initial_state, shocks = :none, levels = true, variables = :all, caching = caching, use_workspaces = use_workspaces)[:,1,1] |> collect)
+        push!(var_state_range, get_irf(𝓂, algorithm = algorithm, periods = 1, ignore_obc = ignore_obc, obc_algorithm = obc_algorithm, initial_state = initial_state, shocks = :none, levels = true, variables = :all, caching = caching, use_workspaces = use_workspaces)[:,1,1] |> collect)
     end
 
     var_state_range = hcat(var_state_range...)
@@ -4554,6 +4580,7 @@ function plot_solution!(𝓂::ℳ,
                            :σ => σ,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
                            :ignore_obc => ignore_obc,
+                           :obc_algorithm => obc_algorithm,
                            :tol => tol_to_dict(tol, algorithm; needs_covariance = true),
                            :variable_output => variable_output,
                            :has_impact => has_impact,
