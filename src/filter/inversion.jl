@@ -3296,7 +3296,7 @@ end
 
         copyto!(𝐒ⁱ, 𝐒¹ᵉ)
         ℒ.kron!(kron_buffer_state, J, state²⁻_vol)
-        mul_dense!(𝐒ⁱ, 𝐒²⁻ᵛᵉ, kron_buffer_state)
+        mul_dense!(𝐒ⁱ, 𝐒²⁻ᵛᵉ, kron_buffer_state, 1, 1)
         ℒ.kron!(kron_buffer_state, J, state¹⁻_vol)
         mul_dense!(𝐒ⁱ, 𝐒²⁻ᵉ, kron_buffer_state, 1, 1)
         ℒ.kron!(kron_buffer3sv, J, kronstate_vol)
