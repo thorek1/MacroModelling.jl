@@ -81,6 +81,8 @@ end
 const LOGLIKELIHOOD_ARGUMENTS = (
     # (data, parameters)
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}})),
+    # (data, parameters by regime)
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}})),
     # (data, parameters, shocks, measurement_error_std)
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64})),
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}})),

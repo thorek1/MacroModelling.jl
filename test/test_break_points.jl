@@ -3,6 +3,9 @@ using MacroModelling
 using AxisKeys
 import StatsPlots
 import Random
+import FiniteDifferences
+import ForwardDiff
+import Zygote
 
 @testset verbose = true "Break points" begin
     @model RBC_break_points begin
@@ -136,7 +139,6 @@ import Random
         @test_throws AssertionError get_irf(𝓂, parameters = Dict(-1 => :α => 0.45))
         @test_throws AssertionError get_irf(𝓂, parameters = Dict(3 => :β => 0.96, 5 => :α => 0.95)) # out of bounds
         @test_throws AssertionError get_irf(𝓂, parameters = KeyedArray([0.45 0.48], Time = [5], Variable = [:α, :β]))
-        @test_throws AssertionError get_irf(𝓂, parameters = Dict(5 => :α => 0.45), algorithm = :pruned_second_order, generalised_irf = true)
 
         @test 𝓂.parameter_values == original_parameters
     end
@@ -161,6 +163,195 @@ import Random
         @test length(plot_irf!(𝓂, parameters = Dict(0 => :α => 0.48, 5 => :α => 0.5), show_plots = false)) == 1
         @test length(plot_irf!(𝓂, parameters = break_points, shock_size = 2, plot_type = :stack, show_plots = false)) == 1
         @test length(plot_simulation(𝓂, parameters = break_points, show_plots = false)) == 1
+    end
+end
+
+@testset verbose = true "Break points: estimation, shock decomposition, and conditional forecasts" begin
+    @model RBC_break_points_two_shocks begin
+        1 / c[0] = (β / c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
+        c[0] + k[0] = (1 - δ) * k[-1] + q[0] + g[0]
+        q[0] = exp(z[0]) * k[-1]^α
+        z[0] = ρ * z[-1] + std_z * eps_z[x]
+        g[0] = ρg * g[-1] + std_g * eps_g[x]
+    end
+
+    @parameters RBC_break_points_two_shocks begin
+        std_z = 0.01
+        ρ = 0.4
+        δ = 0.02
+        α = 0.5
+        β = 0.95
+        ρg = 0.6
+        std_g = 0.02
+    end
+
+    𝓂 = RBC_break_points_two_shocks
+    original_parameters = copy(𝓂.parameter_values)
+    parameter_names = get_parameters(𝓂)
+
+    break_points = Dict(12 => [:α => 0.48, :std_z => 0.015], 25 => [:α => 0.5, :std_z => 0.01])
+    no_change = Dict(12 => :α => 0.5, 25 => :std_z => 0.01)
+
+    during_break = copy(original_parameters)
+    during_break[parameter_names .== "α"] .= 0.48
+    during_break[parameter_names .== "std_z"] .= 0.015
+    parameters_by_regime = hcat(original_parameters, during_break, original_parameters)
+
+    Random.seed!(3)
+    shocks = randn(2, 35)
+
+    maximum_gap(a, b) = maximum(abs, collect(a) - collect(b))
+
+    function simulated_data(algorithm)
+        simulation = get_irf(𝓂, parameters = break_points, shocks = shocks, algorithm = algorithm, levels = true, periods = 0)[:, :, 1]
+        return simulation, KeyedArray(collect(simulation([:c, :q], :)), Variables = [:c, :q], Periods = 1:35)
+    end
+
+    @testset "Likelihood: $algorithm, $filter" for (algorithm, filter) in [(:first_order, :kalman), (:first_order, :inversion), (:pruned_second_order, :inversion), (:second_order, :inversion), (:pruned_third_order, :inversion), (:third_order, :inversion)]
+        _, data = simulated_data(algorithm)
+
+        with_gaps = KeyedArray(Matrix{Union{Missing, Float64}}(collect(data)), Variables = [:c, :q], Periods = 1:35)
+        with_gaps[1, 5] = missing
+        with_gaps[:, 12] .= missing
+
+        for observations in (data, with_gaps)
+            likelihood(parameter_values) = get_loglikelihood(𝓂, observations, parameter_values, break_points = [12, 25], algorithm = algorithm, filter = filter)
+
+            @test isapprox(likelihood(hcat(original_parameters, original_parameters, original_parameters)),
+                            get_loglikelihood(𝓂, observations, original_parameters, algorithm = algorithm, filter = filter), rtol = 1e-8)
+
+            # the data was simulated with break points
+            @test likelihood(parameters_by_regime) > get_loglikelihood(𝓂, observations, original_parameters, algorithm = algorithm, filter = filter)
+
+            finite_difference_gradient = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), likelihood, parameters_by_regime)[1]
+
+            @test isapprox(Zygote.gradient(likelihood, parameters_by_regime)[1], finite_difference_gradient, rtol = 1e-5)
+            algorithm == :first_order && @test isapprox(ForwardDiff.gradient(likelihood, parameters_by_regime), finite_difference_gradient, rtol = 1e-5)
+        end
+
+        @test 𝓂.parameter_values == original_parameters
+    end
+
+    @testset "Likelihood: invalid input" begin
+        _, data = simulated_data(:first_order)
+
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [25, 12])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime[2:end, :], break_points = [12, 25])
+    end
+
+    @testset "Estimates: $algorithm, $filter" for (algorithm, filter) in [(:first_order, :kalman), (:first_order, :inversion), (:pruned_second_order, :inversion), (:second_order, :inversion), (:pruned_third_order, :inversion), (:third_order, :inversion)]
+        simulation, data = simulated_data(algorithm)
+        options = (algorithm = algorithm, filter = filter)
+
+        @test maximum_gap(get_estimated_variables(𝓂, data; options...), get_estimated_variables(𝓂, data; parameters = no_change, options...)) < 1e-8
+        @test maximum_gap(get_estimated_shocks(𝓂, data; options...), get_estimated_shocks(𝓂, data; parameters = no_change, options...)) < 1e-6
+
+        variables = get_estimated_variables(𝓂, data; parameters = break_points, options...)
+        estimated_shocks = get_estimated_shocks(𝓂, data; parameters = break_points, options...)
+
+        @test maximum_gap(variables([:c, :q], :), data) < 1e-8
+
+        if filter == :inversion
+            @test maximum_gap(variables, simulation) < 1e-8
+            @test maximum_gap(estimated_shocks, shocks) < 1e-6
+        else
+            @test maximum_gap(get_estimated_variable_standard_deviations(𝓂, data), get_estimated_variable_standard_deviations(𝓂, data, parameters = no_change)) < 1e-6
+        end
+
+        # data in deviations from the steady state of the respective period
+        deviations = get_estimated_variables(𝓂, data; parameters = break_points, levels = false, options...)
+        @test maximum_gap(get_estimated_shocks(𝓂, KeyedArray(collect(deviations([:c, :q], :)), Variables = [:c, :q], Periods = 1:35); parameters = break_points, data_in_levels = false, options...), estimated_shocks) < 1e-6
+
+        if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
+            standard = get_shock_decomposition(𝓂, data; options...)
+            unchanged = get_shock_decomposition(𝓂, data; parameters = no_change, options...)
+
+            @test maximum_gap(standard, unchanged(:, [name for name in axiskeys(unchanged, 2) if name != :Break_points], :)) < 1e-8
+            @test maximum(abs, unchanged(:, :Break_points, :)) < 1e-10
+
+            decomposition = get_shock_decomposition(𝓂, data; parameters = break_points, options...)
+            initial_steady_state = collect(get_irf(𝓂, shocks = :none, algorithm = algorithm, levels = true)[:, 1, 1])
+            path_without_shocks = get_irf(𝓂, parameters = break_points, shocks = :none, algorithm = algorithm, levels = true, periods = 10)[:, :, 1]
+
+            @test maximum_gap(sum(decomposition, dims = 2)[:, 1, :], collect(variables) .- initial_steady_state) < 1e-8
+            @test maximum_gap(decomposition(:, :Break_points, :), collect(path_without_shocks) .- initial_steady_state) < 1e-8
+        end
+
+        @test 𝓂.parameter_values == original_parameters
+    end
+
+    @testset "Estimates: limits" begin
+        _, data = simulated_data(:first_order)
+
+        # break points up to the first period apply to the whole sample
+        whole_sample = get_estimated_variables(𝓂, data, parameters = Dict(1 => :α => 0.48))
+        standard = get_estimated_variables(𝓂, data, parameters = :α => 0.48)
+        get_irf(𝓂, parameters = original_parameters)
+
+        @test maximum_gap(whole_sample, standard) < 1e-8
+
+        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = Dict(36 => :α => 0.48))
+        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = break_points, smooth = false)
+        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = break_points, filter = :inversion, warmup_iterations = 2)
+        @test 𝓂.parameter_values == original_parameters
+    end
+
+    conditions = KeyedArray(Matrix{Union{Nothing, Float64}}(nothing, 2, 30), Variables = [:c, :q], Periods = 1:30)
+    conditions[1, 3] = 0.02
+    conditions[2, 12] = -0.01
+    conditions[1, 14] = 0.01
+    conditions[1, 26] = 0.0
+    conditions[2, 26] = 0.01
+
+    @testset "Conditional forecast: $algorithm" for algorithm in [:first_order, :pruned_second_order, :second_order, :pruned_third_order, :third_order]
+        options = (algorithm = algorithm, conditions_in_levels = false)
+
+        @test maximum_gap(get_conditional_forecast(𝓂, conditions; options...), get_conditional_forecast(𝓂, conditions; parameters = no_change, options...)) < 1e-8
+
+        deviations = get_conditional_forecast(𝓂, conditions; parameters = break_points, options...)
+        levels = get_conditional_forecast(𝓂, conditions; parameters = break_points, levels = true, options...)
+
+        @test all(isapprox(deviations(name, t), conditions(name, t), atol = 1e-8) for name in [:c, :q], t in 1:30 if !isnothing(conditions(name, t)))
+
+        # the implied shocks give the same path
+        path = get_irf(𝓂, parameters = break_points, shocks = collect(levels[end-1:end, :]), algorithm = algorithm, levels = true, periods = 0)
+
+        @test maximum_gap(levels[1:end-2, :], path[:, :, 1]) < 1e-8
+        @test 𝓂.parameter_values == original_parameters
+    end
+
+    @testset "Generalised IRF: $algorithm" for algorithm in [:pruned_second_order, :second_order]
+        options = (algorithm = algorithm, generalised_irf = true, generalised_irf_draws = 200)
+
+        standard = get_irf(𝓂; periods = 10, options...)
+        unchanged = get_irf(𝓂; periods = 5, parameters = Dict(5 => :α => 0.5), options...)
+        broken = get_irf(𝓂; periods = 5, parameters = Dict(5 => :α => 0.48), options...)
+        deterministic = get_irf(𝓂, algorithm = algorithm, periods = 5, parameters = Dict(5 => :α => 0.48))
+
+        @test maximum_gap(standard, unchanged) < 0.1 * maximum(abs, standard)
+        @test maximum_gap(broken, deterministic) < 0.05 * maximum(abs, deterministic)
+    end
+
+    @testset "Plots: $algorithm" for algorithm in [:first_order, :pruned_second_order]
+        _, data = simulated_data(algorithm)
+        options = (algorithm = algorithm, show_plots = false)
+
+        @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...))
+        @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shocks = :eps_z, shock_decomposition = true, options...))
+        @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = false, presample_periods = 3, options...))
+        @test !isempty(plot_model_estimates!(𝓂, data; forecast_periods = 5, options...))
+
+        @test !isempty(plot_conditional_forecast(𝓂, conditions; parameters = break_points, conditions_in_levels = false, options...))
+        @test !isempty(plot_conditional_forecast!(𝓂, conditions; conditions_in_levels = false, options...))
+        @test !isempty(plot_conditional_forecast!(𝓂, conditions; parameters = Dict(12 => :α => 0.49), conditions_in_levels = false, plot_type = :stack, options...))
+
+        if algorithm != :first_order
+            @test !isempty(plot_irf(𝓂; parameters = break_points, generalised_irf = true, generalised_irf_draws = 10, options...))
+            @test !isempty(plot_irf!(𝓂; parameters = Dict(5 => :α => 0.48), generalised_irf = true, generalised_irf_draws = 10, options...))
+        end
+
+        @test 𝓂.parameter_values == original_parameters
     end
 end
 

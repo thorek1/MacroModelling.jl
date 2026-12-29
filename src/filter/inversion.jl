@@ -1739,6 +1739,7 @@ end
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{:first_order}, # algo
                                 ::Val{:inversion}; # filter
+                                starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
                                 smooth::Bool = true,
                                 opts::CalculationOptions = merge_calculation_options())
@@ -1758,7 +1759,7 @@ end
         return variables, shocks, zeros(0,0), decomposition
     end
 
-    state = zeros(T.nVars)
+    state = isnothing(starting_state) ? zeros(T.nVars) : deepcopy(starting_state)
 
     initial_state = zeros(T.nVars)
 
@@ -1924,6 +1925,7 @@ end
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{:second_order}, # algo
                                 ::Val{:inversion}; # filter
+                                starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
@@ -1947,7 +1949,7 @@ end
     ms = constants.post_complete_parameters
     all_SS = expand_steady_state(SS_and_pars, ms)
 
-    full_state = collect(sss) - all_SS
+    full_state = isnothing(starting_state) ? collect(sss) - all_SS : deepcopy(starting_state)
 
     observables = get_and_check_observables(T, data_in_deviations)
 
@@ -2231,6 +2233,7 @@ end
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{:pruned_second_order}, # algo
                                 ::Val{:inversion}; # filter
+                                starting_state::Union{Nothing,Vector{Vector{Float64}}} = nothing,
                                 warmup_iterations::Int = 0,
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
@@ -2259,7 +2262,7 @@ end
 
     all_SS = expand_steady_state(SS_and_pars, ms)
 
-    state = [zeros(𝓂.constants.post_model_macro.nVars), collect(sss) - all_SS]
+    state = isnothing(starting_state) ? [zeros(𝓂.constants.post_model_macro.nVars), collect(sss) - all_SS] : deepcopy(starting_state)
      
     n_obs = size(data_in_deviations,2)
 
@@ -2642,6 +2645,7 @@ end
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{:third_order}, # algo
                                 ::Val{:inversion}; # filter
+                                starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
@@ -2668,7 +2672,7 @@ end
     
     all_SS = expand_steady_state(SS_and_pars, ms)
 
-    state = collect(sss) - all_SS
+    state = isnothing(starting_state) ? collect(sss) - all_SS : deepcopy(starting_state)
 
 
     n_obs = size(data_in_deviations,2)
@@ -3060,6 +3064,7 @@ end
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{:pruned_third_order}, # algo
                                 ::Val{:inversion}; # filter
+                                starting_state::Union{Nothing,Vector{Vector{Float64}}} = nothing,
                                 warmup_iterations::Int = 0,
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
@@ -3088,7 +3093,7 @@ end
 
     all_SS = expand_steady_state(SS_and_pars, ms)
 
-    state = [zeros(T.nVars), collect(sss) - all_SS, zeros(T.nVars)]
+    state = isnothing(starting_state) ? [zeros(T.nVars), collect(sss) - all_SS, zeros(T.nVars)] : deepcopy(starting_state)
 
     n_obs = size(data_in_deviations,2)
 
@@ -4212,6 +4217,23 @@ function solve_third_order_joint_warmup_shocks_with_jacobian(state0::AbstractVec
     return solve_joint_warmup_shocks(observe, target, size(𝐒¹ᵉ, 2), warmup_iterations; max_iter = max_iter, tol = tol)
 end
 
+# Write the state after the last period into `final_state`, so that a filter with other
+# parameters can continue from there (see break_points.jl). Rows which are not states stay as they are.
+store_final_state!(::Nothing, state_idx::Vector{Int}, states...) = nothing
+
+function store_final_state!(final_state::Vector{<:Real}, state_idx::Vector{Int}, state::AbstractVector)
+    final_state[state_idx] .= state
+    return nothing
+end
+
+function store_final_state!(final_state::Vector{<:Vector}, state_idx::Vector{Int}, states...)
+    for (target, state) in zip(final_state, states)
+        target[state_idx] .= state
+    end
+    return nothing
+end
+
+
 function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:first_order},
                                                     observables_index::Vector{Int},
                                                     𝐒::Matrix{R},
@@ -4225,7 +4247,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:first_or
                                                     initial_covariance::Symbol = :theoretical,
                                                     on_failure_loglikelihood::U = -Inf,
                                                     opts::CalculationOptions = merge_calculation_options(),
-                                                    filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
+                                                    filter_algorithm::Symbol = :LagrangeNewton,
+                                                    final_state::Union{Nothing,Vector{R},Vector{Vector{R}}} = nothing)::R where {R <: Real, U <: AbstractFloat}
     T = constants.post_model_macro
     ws = (R === Float64 ? workspaces.inversion : Inversion_workspace(R))::inversion_workspace{R}
 
@@ -4356,6 +4379,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:first_or
         mul_dense!(state, 𝐒past, state_concat)
     end
 
+    store_final_state!(final_state, T.past_not_future_and_mixed_idx, state)
+
     return -(2 * logabsdets + shocks² + (n_hidden_warmup_shock_dims + n_obs_total) * log(2π)) / 2
 end
 
@@ -4373,7 +4398,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_s
                                                     initial_covariance::Symbol = :theoretical,
                                                     on_failure_loglikelihood::U = -Inf,
                                                     opts::CalculationOptions = merge_calculation_options(),
-                                                    filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
+                                                    filter_algorithm::Symbol = :LagrangeNewton,
+                                                    final_state::Union{Nothing,Vector{R},Vector{Vector{R}}} = nothing)::R where {R <: Real, U <: AbstractFloat}
     use_joint_warmup = warmup_iterations > 1
     T = constants.post_model_macro
     n_exo  = T.nExo
@@ -4556,6 +4582,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_s
         mul_dense!(state₂, 𝐒⁻², kronaug_state₁, 1/2, 1)
     end
 
+    store_final_state!(final_state, T.past_not_future_and_mixed_idx, state₁, state₂)
+
     return -(2 * logabsdets + shocks² + (n_obs_total + n_hidden_warmup_shock_dims) * log(2π)) / 2
 end
 
@@ -4573,7 +4601,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:second_o
                                                     initial_covariance::Symbol = :theoretical,
                                                     on_failure_loglikelihood::U = -Inf,
                                                     opts::CalculationOptions = merge_calculation_options(),
-                                                    filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
+                                                    filter_algorithm::Symbol = :LagrangeNewton,
+                                                    final_state::Union{Nothing,Vector{R},Vector{Vector{R}}} = nothing)::R where {R <: Real, U <: AbstractFloat}
     use_joint_warmup = warmup_iterations > 1
     T = constants.post_model_macro
     n_exo  = T.nExo
@@ -4738,6 +4767,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:second_o
         mul_dense!(st, 𝐒⁻², kronaug_state, 1/2, 1)
     end
 
+    store_final_state!(final_state, T.past_not_future_and_mixed_idx, st)
+
     return -(2 * logabsdets + shocks² + (n_obs_total + n_hidden_warmup_shock_dims) * log(2π)) / 2
 end
 
@@ -4755,7 +4786,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_t
                                                     initial_covariance::Symbol = :theoretical,
                                                     on_failure_loglikelihood::U = -Inf,
                                                     opts::CalculationOptions = merge_calculation_options(),
-                                                    filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
+                                                    filter_algorithm::Symbol = :LagrangeNewton,
+                                                    final_state::Union{Nothing,Vector{R},Vector{Vector{R}}} = nothing)::R where {R <: Real, U <: AbstractFloat}
     use_joint_warmup = warmup_iterations > 1
     T = constants.post_model_macro
     n_exo  = T.nExo
@@ -5025,6 +5057,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:pruned_t
         mul_dense!(st3, 𝐒⁻³, kron_kron_aug_state₁, 1/6, 1)
     end
 
+    store_final_state!(final_state, T.past_not_future_and_mixed_idx, st1, st2, st3)
+
     return -(2 * logabsdets + shocks² + (n_obs_total + n_hidden_warmup_shock_dims) * log(2π)) / 2
 end
 
@@ -5042,7 +5076,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:third_or
                                                     initial_covariance::Symbol = :theoretical,
                                                     on_failure_loglikelihood::U = -Inf,
                                                     opts::CalculationOptions = merge_calculation_options(),
-                                                    filter_algorithm::Symbol = :LagrangeNewton)::R where {R <: Real, U <: AbstractFloat}
+                                                    filter_algorithm::Symbol = :LagrangeNewton,
+                                                    final_state::Union{Nothing,Vector{R},Vector{Vector{R}}} = nothing)::R where {R <: Real, U <: AbstractFloat}
     use_joint_warmup = warmup_iterations > 1
     T = constants.post_model_macro
     n_exo  = T.nExo
@@ -5263,6 +5298,8 @@ function calculate_loglikelihood_with_missing(::Val{:inversion}, ::Val{:third_or
         mul_dense!(st, 𝐒⁻², kronaug_state, 1/2, 1)
         mul_dense!(st, 𝐒⁻³, kron_kron_aug_state, 1/6, 1)
     end
+
+    store_final_state!(final_state, T.past_not_future_and_mixed_idx, st)
 
     return -(2 * logabsdets + shocks² + (n_obs_total + n_hidden_warmup_shock_dims) * log(2π)) / 2
 end

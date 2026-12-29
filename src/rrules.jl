@@ -2162,6 +2162,64 @@ function rrule(::typeof(calculate_loglikelihood_with_missing),
     return ll, cotangent -> (pullback(cotangent)..., NoTangent())
 end
 
+# Loglikelihood with break points: one column of parameter values per regime (see break_points.jl).
+function rrule(::typeof(get_loglikelihood),
+                𝓂::ℳ,
+                data::KeyedArray,
+                parameter_values::Matrix{Float64};
+                break_points::AbstractVector{Int},
+                steady_state_function::SteadyStateFunctionType = missing,
+                algorithm::Symbol = DEFAULT_ALGORITHM,
+                filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
+                on_failure_loglikelihood::AbstractFloat = DEFAULT_ON_FAILURE_LOGLIKELIHOOD_SELECTOR(filter),
+                warmup_iterations::Int = DEFAULT_WARMUP_ITERATIONS,
+                presample_periods::Int = DEFAULT_PRESAMPLE_PERIODS,
+                initial_covariance::Union{Symbol,AbstractMatrix{<:Real}} = :theoretical,
+                filter_algorithm::Symbol = :LagrangeNewton,
+                measurement_error::Union{Symbol,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = DEFAULT_MEASUREMENT_ERROR,
+                tol::Tolerances = Tolerances(),
+                quadratic_matrix_equation_algorithm::Symbol = DEFAULT_QME_SELECTOR(𝓂),
+                lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
+                sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
+                verbose::Bool = DEFAULT_VERBOSE,
+                rescue_shocks::Bool = false)
+    opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks)
+
+    llh, filter_pullback, solutions, used_algorithm = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values;
+                                                    break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, opts)
+
+    if !isfinite(llh)
+        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values))
+    end
+
+    function break_point_loglikelihood_pullback(∂llh_bar)
+        ∂llh = unthunk(∂llh_bar)
+
+        ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state = filter_pullback()
+
+        ∂parameter_values = zero(parameter_values)
+
+        expand_matrix = 𝓂.constants.post_complete_parameters.steady_state_expand_matrix
+
+        # The solution runs again for each regime because the buffers of its backward pass are shared across regimes.
+        for k in eachindex(solutions)
+            _, solution_pullback = rrule(get_relevant_steady_state_and_state_update, Val(used_algorithm), parameter_values[:, k], 𝓂; opts = opts, estimation = true)
+
+            solution_grads = solution_pullback((NoTangent(),
+                                                ∂SS_and_pars[k] + expand_matrix' * ∂NSSS[k],
+                                                ∂𝐒[k],
+                                                k == 1 ? ∂state : zero.(solutions[k].state),
+                                                NoTangent()))
+
+            ∂parameter_values[:, k] = solution_grads[3] * ∂llh
+        end
+
+        return NoTangent(), NoTangent(), NoTangent(), ∂parameter_values
+    end
+
+    return llh, break_point_loglikelihood_pullback
+end
+
 # 3-arg shim: preserves the original (no AD through initial_state) contract so
 # that the 3-arg @from_rrule wrapper (and any caller dispatching on the 3-arg
 # form) sees a pullback returning exactly 4 tangents. Delegates to the 4-arg
@@ -9148,6 +9206,23 @@ function rrule(::typeof(find_shocks),
 end
 
 
+# Start the backward pass of the inversion filter from the cotangent of the state after the last
+# period. The backward pass scales the state cotangents by the cotangent of the loglikelihood at
+# the end, so `∂final_state` has to be given per unit of the loglikelihood cotangent.
+load_final_state_cotangent!(::Nothing, state_idx::Vector{Int}, ∂states...) = nothing
+
+function load_final_state_cotangent!(∂final_state::Vector{<:Real}, state_idx::Vector{Int}, ∂state::AbstractVector)
+    @views copyto!(∂state, ∂final_state[state_idx])
+    return nothing
+end
+
+function load_final_state_cotangent!(∂final_state::Vector{<:Vector}, state_idx::Vector{Int}, ∂states...)
+    for (∂state, source) in zip(∂states, ∂final_state)
+        @views copyto!(∂state, source[state_idx])
+    end
+    return nothing
+end
+
 function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}, ::Val{:first_order},
                                        observables_index::Vector{Int},
                                               𝐒::Matrix{Float64},
@@ -9362,10 +9437,11 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
     inversion_pullback_missing = let ∂state_t⁻ = ∂state_t⁻, state_seq = state_seq, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_x = warmup_x, warmup_y = warmup_y, warmup_jac = warmup_jac, warmup_idx0 = warmup_idx0
-    function inversion_pullback_missing_inner(∂llh)
+    function inversion_pullback_missing_inner(∂llh, ∂final_state = nothing)
         fill!(∂𝐒, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂state_t⁻, 0)
+        load_final_state_cotangent!(∂final_state, Tcc.past_not_future_and_mixed_idx, ∂state_t⁻)
         fill!(v_buf, 0)
         fill!(∂state_full_next, 0)
         fill!(∂v, 0)
@@ -10266,7 +10342,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
     pruned2_missing_pullback = let ∂kron_sv = ∂kron_sv, ∂state₂_contrib = ∂state₂_contrib, warmup_jac = warmup_jac, x_warmup = x_warmup, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_m = warmup_m, warmup_idx0 = warmup_idx0
-    function pruned2_missing_pullback_inner(∂llh)
+    function pruned2_missing_pullback_inner(∂llh, ∂final_state = nothing)
         local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0)
@@ -10274,6 +10350,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         fill!(∂𝐒²⁻ᵛ, 0); fill!(∂𝐒²⁻ᵉ, 0); fill!(∂𝐒ⁱ²ᵉ, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂state₁_next, 0); fill!(∂state₂_next, 0)
+        load_final_state_cotangent!(∂final_state, Tcc.past_not_future_and_mixed_idx, ∂state₁_next, ∂state₂_next)
         fill!(kronaug_buf, 0); fill!(∂kronaug, 0)
         fill!(∂aug_state₁, 0); fill!(∂aug_state₂, 0)
         fill!(∂kronstate, 0); fill!(∂state¹⁻_vol, 0); fill!(∂kronIstate, 0)
@@ -12949,7 +13026,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
     second_missing_pullback = let warmup_jac = warmup_jac, x_warmup = x_warmup, n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_m = warmup_m, warmup_idx0 = warmup_idx0
-    function second_missing_pullback_inner(∂llh)
+    function second_missing_pullback_inner(∂llh, ∂final_state = nothing)
         local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0)
@@ -12957,6 +13034,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         fill!(∂𝐒²⁻ᵛ, 0); fill!(∂𝐒²⁻ᵉ, 0); fill!(∂𝐒ⁱ²ᵉ, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂st_next, 0)
+        load_final_state_cotangent!(∂final_state, Tcc.past_not_future_and_mixed_idx, ∂st_next)
         fill!(kronaug_buf, 0); fill!(∂kronaug, 0)
         fill!(∂aug_state, 0); fill!(∂kronstate, 0); fill!(∂state¹⁻_vol, 0)
         fill!(∂𝐒ⁱ_full_buf, 0); fill!(∂shock_independent, 0)
@@ -14244,7 +14322,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
     pruned3_missing_pullback = let n_exo³ = n_exo³, n_exo² = n_exo², n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_m0 = warmup_m0, warmup_idx0 = warmup_idx0, warmup_state30 = warmup_state30, warmup_state20 = warmup_state20, warmup_state10 = warmup_state10
-    function pruned3_missing_pullback_inner(∂llh)
+    function pruned3_missing_pullback_inner(∂llh, ∂final_state = nothing)
         local state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0); fill!(∂𝐒_3, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0); fill!(∂𝐒⁻³, 0)
@@ -14253,6 +14331,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         fill!(∂𝐒³⁻ᵛ, 0); fill!(∂𝐒³⁻ᵉ², 0); fill!(∂𝐒³⁻ᵉ, 0); fill!(∂𝐒ⁱ³ᵉ, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂state₁_next, 0); fill!(∂state₂_next, 0); fill!(∂state₃_next, 0)
+        load_final_state_cotangent!(∂final_state, Tcc.past_not_future_and_mixed_idx, ∂state₁_next, ∂state₂_next, ∂state₃_next)
         fill!(kronaug_buf, 0); fill!(∂kronaug, 0)
         fill!(∂aug_state₁, 0); fill!(∂aug_state₁̂, 0); fill!(∂aug_state₂, 0); fill!(∂aug_state₃, 0)
         fill!(∂aug_state₂_cross, 0)
@@ -15886,7 +15965,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
     third_order_missing_pullback = let n_hidden_warmup_shock_dims = n_hidden_warmup_shock_dims, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_m0 = warmup_m0, warmup_idx0 = warmup_idx0, warmup_state0 = warmup_state0
-    function third_order_missing_pullback_inner(∂llh)
+    function third_order_missing_pullback_inner(∂llh, ∂final_state = nothing)
         local aug_state, state¹⁻_vol  # per-period temporaries of the pullback
         fill!(∂𝐒_1, 0); fill!(∂𝐒_2, 0); fill!(∂𝐒_3, 0)
         fill!(∂𝐒⁻¹, 0); fill!(∂𝐒⁻², 0); fill!(∂𝐒⁻³, 0)
@@ -15895,6 +15974,7 @@ function rrule(::typeof(calculate_loglikelihood_with_missing), ::Val{:inversion}
         fill!(∂𝐒³⁻ᵛ, 0); fill!(∂𝐒³⁻ᵉ², 0); fill!(∂𝐒³⁻ᵉ, 0); fill!(∂𝐒ⁱ³ᵉ, 0)
         fill!(∂data_in_deviations, 0)
         fill!(∂st_next, 0)
+        load_final_state_cotangent!(∂final_state, Tcc.past_not_future_and_mixed_idx, ∂st_next)
         fill!(kronaug_buf, 0); fill!(∂kronaug, 0)
         fill!(∂aug_state, 0); fill!(∂kronstate, 0); fill!(∂state¹⁻_vol, 0)
         fill!(∂aug_state_pair_third, 0)

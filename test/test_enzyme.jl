@@ -39,6 +39,14 @@ end
         @test isapprox(enzyme_gradient(loglikelihood, parameters), ForwardDiff.gradient(loglikelihood, parameters), rtol = 1e-6)
     end
 
+    @testset "get_loglikelihood with break points" begin
+        loglikelihood(p) = get_loglikelihood(FS2000, data, p, break_points = [50])
+
+        parameters_by_regime = hcat(parameters, 1.01 * parameters)
+
+        @test isapprox(enzyme_gradient(loglikelihood, parameters_by_regime), ForwardDiff.gradient(loglikelihood, parameters_by_regime), rtol = 1e-6)
+    end
+
     @testset "get_solution" begin
         function solution_summary(p)
             steady_state, solution_matrices, solved = get_solution(FS2000, p)

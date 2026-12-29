@@ -66,6 +66,8 @@ Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_solutio
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}} where {T<:Base.IEEEFloat} true
 # 4-arg positional path (AD through initial_state)
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
+# Parameters by regime (one column each) with the periods of the break points as keyword argument
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}} where {T<:Base.IEEEFloat} true
 # Nested Vector{Vector} initial_state needs a manual rrule!! below because Mooncake
 # cannot increment rdata for Vector{Vector{Float64}} through @from_rrule.
 

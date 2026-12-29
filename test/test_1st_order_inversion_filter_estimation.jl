@@ -132,6 +132,17 @@ println("Mode variable values: $(modeFS2000i.params); Mode loglikelihood: $(mode
     end
 end
 
+@testset "Mooncake vs FiniteDifferences gradient (break points)" begin
+    loglikelihood(x) = get_loglikelihood(FS2000, data, x, filter = :inversion, break_points = [50])
+
+    parameters_by_regime = hcat(FS2000.parameter_values, 1.01 * FS2000.parameter_values)
+
+    back_grad = DifferentiationInterface.gradient(loglikelihood, ADTypes.AutoMooncake(config = nothing), parameters_by_regime)
+    fin_grad = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), loglikelihood, parameters_by_regime)
+
+    @test isapprox(back_grad, fin_grad[1], rtol = 1e-4)
+end
+
 
 # ---------------------------------------------------------------------------
 # Replicate the estimation problem on data with missing observations.

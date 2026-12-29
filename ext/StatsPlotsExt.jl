@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®, filter_data_with_break_points, break_point_steady_states, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -647,7 +647,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $FILTER®
@@ -728,9 +728,48 @@ plot_filter_label(filter::Symbol) = filter === :inversion ? "inv" :
     filter === :tempered_particle ? "temp" :
     filter === :guided_particle ? "guide" : string(filter)
 
+# Estimates, shock decomposition, data, and forecast relative to the relevant steady state before the first break point.
+# The forecast uses the parameters after the last break point.
+function estimates_with_break_points(𝓂::ℳ,
+                                data::KeyedArray,
+                                obs_idx::Vector{Int},
+                                break_points::BreakPointType;
+                                forecast_periods::Int,
+                                forecast_options::NamedTuple,
+                                algorithm::Symbol,
+                                filter_options...)
+    estimates = filter_data_with_break_points(𝓂, data, break_points; algorithm = algorithm, filter_options...)
+
+    steady_state_path = estimates.relevant_steady_states
+    reference_steady_state = steady_state_path[:, 1]
+
+    variables = estimates.variables + estimates.steady_states
+    data_in_deviations = collect(estimates.data_in_deviations) + estimates.steady_states[obs_idx, :] .- reference_steady_state[obs_idx]
+
+    forecast = nothing
+
+    if forecast_periods > 0
+        last_parameters = Dict(0 => collect(merge(last.(parse_break_points(break_points))...)))
+
+        forecast = get_irf(𝓂;
+                            parameters = last_parameters,
+                            algorithm = algorithm,
+                            shocks = :none,
+                            periods = forecast_periods,
+                            variables = :all,
+                            initial_state = variables[:, end],
+                            levels = true,
+                            forecast_options...) .- reference_steady_state
+
+        steady_state_path = hcat(steady_state_path, repeat(steady_state_path[:, end], 1, forecast_periods))
+    end
+
+    return variables .- reference_steady_state, estimates.shocks, estimates.decomposition, data_in_deviations, forecast, reference_steady_state, steady_state_path
+end
+
 function plot_model_estimates(𝓂::ℳ,
                                 data::KeyedArray;
-                                parameters::ParameterType = nothing,
+                                parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM, 
                                 filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -809,7 +848,7 @@ function plot_model_estimates(𝓂::ℳ,
                                smooth_label, " · ", attribution_label)
 
     solve!(𝓂, 
-            parameters = parameters, 
+            parameters = parameters isa BreakPointType ? nothing : parameters, 
             steady_state_function = steady_state_function,
             algorithm = algorithm, 
             opts = opts, 
@@ -853,9 +892,12 @@ function plot_model_estimates(𝓂::ℳ,
     
     processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
 
+    # columns of the decomposition besides the shocks, the initial values, and the sum
+    n_other_components = pruning + (parameters isa BreakPointType)
+
     legend_columns = 1
 
-    legend_items = length(shock_idx) + 3 + pruning + (forecast_periods > 0 ? 1 : 0) + (mc ? 1 : 0)
+    legend_items = length(shock_idx) + 3 + n_other_components + (forecast_periods > 0 ? 1 : 0) + (mc ? 1 : 0)
 
     max_columns = min(legend_items, max_elements_per_legend_row)
     
@@ -907,46 +949,64 @@ function plot_model_estimates(𝓂::ℳ,
         extra_kw = merge(extra_kw, (; initial_covariance))
     end
 
-    variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; extra_kw...)
-
-    if is_pruned
-        if mc
-            decomposition[:, end - 1, :] .+= SSS_delta
-        else
-            decomposition[:,1:(end - 2 - pruning),:]    .+= SSS_delta
-            decomposition[:,end - 2,:]                  .-= SSS_delta * (size(decomposition,2) - 4)
-            decomposition[:,end,:]                      .+= SSS_delta
-        end
-    end
-    
-    variables_to_plot                           .+= SSS_delta
-    data_in_deviations                          .+= SSS_delta[obs_idx]
-
     # Compute unconditional forecast if forecast_periods > 0
+    forecast_options = (; quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, tol, verbose, caching, use_workspaces)
+
     forecast_irf = nothing
     forecast_data = nothing
+    steady_state_path = nothing
     extended_x_axis = x_axis
-    if forecast_periods > 0
-        # Get the final state from the last period of filtered data
-        final_filtered_state = variables_to_plot[:, end] .+ NSSS .- SSS_delta
-        
-        # Compute the unconditional forecast (IRF with no shocks from the final state)
-        forecast_irf = get_irf(𝓂,
-                               parameters = parameters,
-                               algorithm = algorithm,
-                               shocks = :none,
-                               periods = forecast_periods,
-                               variables = :all,
-                               initial_state = final_filtered_state,
-                               levels = false,
-                               quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
-                               sylvester_algorithm = sylvester_algorithm,
-                               lyapunov_algorithm = lyapunov_algorithm,
-                               tol = tol,
-                               verbose = verbose,
-                               caching = caching,
-                               use_workspaces = use_workspaces)
 
+    if parameters isa BreakPointType
+        @assert !mc "`marginal_contribution = true` is not available with break points."
+
+        variables_to_plot, shocks_to_plot, decomposition, data_in_deviations, forecast_irf, reference_steady_state, steady_state_path = estimates_with_break_points(𝓂, data, obs_idx, parameters;
+                                                                                                        forecast_periods = forecast_periods,
+                                                                                                        forecast_options = forecast_options,
+                                                                                                        algorithm = algorithm,
+                                                                                                        filter = filter,
+                                                                                                        steady_state_function = steady_state_function,
+                                                                                                        data_in_levels = data_in_levels,
+                                                                                                        warmup_iterations = warmup_iterations,
+                                                                                                        smooth = smooth,
+                                                                                                        initial_covariance = initial_covariance,
+                                                                                                        measurement_error = measurement_error,
+                                                                                                        shock_decomposition = shock_decomposition,
+                                                                                                        opts = opts)
+    else
+        variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; extra_kw...)
+
+        if is_pruned
+            if mc
+                decomposition[:, end - 1, :] .+= SSS_delta
+            else
+                decomposition[:,1:(end - 2 - pruning),:]    .+= SSS_delta
+                decomposition[:,end - 2,:]                  .-= SSS_delta * (size(decomposition,2) - 4)
+                decomposition[:,end,:]                      .+= SSS_delta
+            end
+        end
+    
+        variables_to_plot                           .+= SSS_delta
+        data_in_deviations                          .+= SSS_delta[obs_idx]
+
+        if forecast_periods > 0
+            # Get the final state from the last period of filtered data
+            final_filtered_state = variables_to_plot[:, end] .+ NSSS .- SSS_delta
+        
+            # Compute the unconditional forecast (IRF with no shocks from the final state)
+            forecast_irf = get_irf(𝓂;
+                                   parameters = parameters,
+                                   algorithm = algorithm,
+                                   shocks = :none,
+                                   periods = forecast_periods,
+                                   variables = :all,
+                                   initial_state = final_filtered_state,
+                                   levels = false,
+                                   forecast_options...)
+        end
+    end
+
+    if forecast_periods > 0
         forecast_data = collect(forecast_irf)
         
         # Create extended x-axis for plotting (including forecast periods)
@@ -972,6 +1032,7 @@ function plot_model_estimates(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :warmup_iterations => warmup_iterations,
@@ -993,6 +1054,7 @@ function plot_model_estimates(𝓂::ℳ,
                            :data_in_deviations => data_in_deviations,
                            :shocks_to_plot => shocks_to_plot,
                            :reference_steady_state => reference_steady_state[var_idx],
+                           :steady_state_path => isnothing(steady_state_path) ? nothing : steady_state_path[var_idx, :],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
                            :x_axis => x_axis,
@@ -1048,25 +1110,21 @@ function plot_model_estimates(𝓂::ℳ,
                 SS = reference_steady_state[var_idx[i]]
 
                 if shock_decomposition
-                    if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - pruning) # not showing all shocks
+                    if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - n_other_components) # not showing all shocks
                         decomp_of_nonzero_shocks = decomposition[var_idx[i],non_zero_shock_idx,periods]
                         sum_of_other_shocks = decomposition[var_idx[i],[end],periods] .- decomposition[var_idx[i],[end-1],periods] .- sum(decomp_of_nonzero_shocks, dims = 1)
 
-                        if pruning
-                            sum_of_other_shocks .-= decomposition[var_idx[i],[end-2],periods]
+                        for k in 1:n_other_components
+                            sum_of_other_shocks .-= decomposition[var_idx[i],[end-1-k],periods]
                         end
                         
-                        decomp = cat(decomp_of_nonzero_shocks, sum_of_other_shocks, decomposition[var_idx[i],(size(decomposition,2) - 1 - pruning):end,periods], dims = 1)
+                        decomp = cat(decomp_of_nonzero_shocks, sum_of_other_shocks, decomposition[var_idx[i],(size(decomposition,2) - 1 - n_other_components):end,periods], dims = 1)
                     else
                         decomp = decomposition[var_idx[i],:,periods]
                     end
 
                     initial_value_idx = size(decomp,1) - 1
-                    shock_component_idx = 1:(size(decomp,1) - 2 - Int(pruning && !mc))
-                    component_order = vcat(initial_value_idx, shock_component_idx)
-                    if pruning && !mc
-                        component_order = vcat(component_order, size(decomp,1) - 2)
-                    end
+                    component_order = vcat(initial_value_idx, 1:(size(decomp,1) - 2))
                     
                     # Prepare data with NaN padding for forecast extension
                     decomp_padded = if forecast_periods > 0
@@ -1127,6 +1185,7 @@ function plot_model_estimates(𝓂::ℳ,
                                         variable_names_display[i], 
                                         gr_back,
                                         pal = shock_decomposition ? StatsPlots.palette([estimate_color]) : pal,
+                                        steady_state_path = isnothing(steady_state_path) ? nothing : steady_state_path[var_idx[i], presample_periods+1:end],
                                         xvals = extended_x_axis)
 
                     if var_idx[i] ∈ obs_idx
@@ -1206,8 +1265,9 @@ function plot_model_estimates(𝓂::ℳ,
             if shock_decomposition
                 additional_labels_prefix = ["Initial value"]
                 additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
+                if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
                 
-                if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - pruning) # not showing all shocks
+                if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - n_other_components) # not showing all shocks
                     other_shocks = ["Other shocks (net)"]
                 else
                     other_shocks = []
@@ -1285,8 +1345,9 @@ function plot_model_estimates(𝓂::ℳ,
         if shock_decomposition
             additional_labels_prefix = ["Initial value"]
             additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
+            if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
 
-            if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - pruning) # not showing all shocks
+            if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - n_other_components) # not showing all shocks
                 other_shocks = ["Other shocks (net)"]
             else
                 other_shocks = []
@@ -1353,7 +1414,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $MODEL®
 - $DATA®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $FILTER®
@@ -1438,7 +1499,7 @@ plot_model_estimates!(RBC_CME, simulation([:k],:,:simulate), parameters = :beta 
 """
 function plot_model_estimates!(𝓂::ℳ,
                                 data::KeyedArray;
-                                parameters::ParameterType = nothing,
+                                parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM,
                                 filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -1499,7 +1560,7 @@ function plot_model_estimates!(𝓂::ℳ,
     filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
 
     solve!(𝓂, 
-            parameters = parameters, 
+            parameters = parameters isa BreakPointType ? nothing : parameters, 
             steady_state_function = steady_state_function,
             algorithm = algorithm, 
             opts = opts, 
@@ -1598,41 +1659,57 @@ function plot_model_estimates!(𝓂::ℳ,
         particle_kw = merge(particle_kw, (; initial_covariance))
     end
 
-    variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; particle_kw...)
-    
-    if pruning
-        decomposition[:,1:(end - 2 - pruning),:]    .+= SSS_delta
-        decomposition[:,end - 2,:]                  .-= SSS_delta * (size(decomposition,2) - 4)
-    end
-
-    variables_to_plot                           .+= SSS_delta
-    data_in_deviations                          .+= SSS_delta[obs_idx]
-
     # Compute unconditional forecast if forecast_periods > 0
+    forecast_options = (; quadratic_matrix_equation_algorithm, sylvester_algorithm, lyapunov_algorithm, tol, verbose, caching, use_workspaces)
+
     forecast_irf = nothing
     forecast_data = nothing
+    steady_state_path = nothing
     extended_x_axis = x_axis
+
+    if parameters isa BreakPointType
+        variables_to_plot, shocks_to_plot, decomposition, data_in_deviations, forecast_irf, reference_steady_state, steady_state_path = estimates_with_break_points(𝓂, data, obs_idx, parameters;
+                                                                                                        forecast_periods = forecast_periods,
+                                                                                                        forecast_options = forecast_options,
+                                                                                                        algorithm = algorithm,
+                                                                                                        filter = filter,
+                                                                                                        steady_state_function = steady_state_function,
+                                                                                                        data_in_levels = data_in_levels,
+                                                                                                        warmup_iterations = warmup_iterations,
+                                                                                                        smooth = smooth,
+                                                                                                        initial_covariance = initial_covariance,
+                                                                                                        measurement_error = measurement_error,
+                                                                                                        shock_decomposition = false,
+                                                                                                        opts = opts)
+    else
+        variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; particle_kw...)
+    
+        if pruning
+            decomposition[:,1:(end - 2 - pruning),:]    .+= SSS_delta
+            decomposition[:,end - 2,:]                  .-= SSS_delta * (size(decomposition,2) - 4)
+        end
+
+        variables_to_plot                           .+= SSS_delta
+        data_in_deviations                          .+= SSS_delta[obs_idx]
+
+        if forecast_periods > 0
+            # Get the final state from the last period of filtered data
+            final_filtered_state = variables_to_plot[:, end] .+ NSSS .- SSS_delta
+        
+            # Compute the unconditional forecast (IRF with no shocks from the final state)
+            forecast_irf = get_irf(𝓂;
+                                   parameters = parameters,
+                                   algorithm = algorithm,
+                                   shocks = :none,
+                                   periods = forecast_periods,
+                                   variables = :all,
+                                   initial_state = final_filtered_state,
+                                   levels = false,
+                                   forecast_options...)
+        end
+    end
+
     if forecast_periods > 0
-        # Get the final state from the last period of filtered data
-        final_filtered_state = variables_to_plot[:, end] .+ NSSS .- SSS_delta
-        
-        # Compute the unconditional forecast (IRF with no shocks from the final state)
-        forecast_irf = get_irf(𝓂,
-                               parameters = parameters,
-                               algorithm = algorithm,
-                               shocks = :none,
-                               periods = forecast_periods,
-                               variables = :all,
-                               initial_state = final_filtered_state,
-                               levels = false,
-                               quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
-                               sylvester_algorithm = sylvester_algorithm,
-                               lyapunov_algorithm = lyapunov_algorithm,
-                               tol = tol,
-                               verbose = verbose,
-                               caching = caching,
-                               use_workspaces = use_workspaces)
-        
         forecast_data = collect(forecast_irf)
         
         # Create extended x-axis for plotting (including forecast periods)
@@ -1654,6 +1731,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :warmup_iterations => warmup_iterations,
@@ -1675,6 +1753,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            :data_in_deviations => data_in_deviations,
                            :shocks_to_plot => shocks_to_plot,
                            :reference_steady_state => reference_steady_state[var_idx],
+                           :steady_state_path => isnothing(steady_state_path) ? nothing : steady_state_path[var_idx, :],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
                            :x_axis => x_axis,
@@ -1786,7 +1865,7 @@ function plot_model_estimates!(𝓂::ℳ,
          :tol, :label,
          :shocks, :shock_names,
          :variables, :variable_names,
-         :rename_dictionary, :forecast_periods, :forecast_data, :extended_x_axis])
+         :rename_dictionary, :forecast_periods, :forecast_data, :extended_x_axis, :steady_state_path])
 
     annotate_tol_diff!(annotate_diff_input, model_estimates_active_plot_container)
     
@@ -1926,9 +2005,13 @@ function plot_model_estimates!(𝓂::ℳ,
 
         variables_to_plot_s = AbstractVector{eltype(model_estimates_active_plot_container[1][:variables_to_plot])}[]
 
+        steady_state_paths = Union{Nothing, Vector{Float64}}[]
+
         for k in model_estimates_active_plot_container
             # periods = min_presample_periods + 1:length(combined_x_axis)
             periods = (1:length(k[:x_axis])) .+ k[:presample_periods]
+
+            steady_state_path = nothing
 
             if i > length(joint_non_zero_variables)
                 shock_idx = findfirst(==(var), apply_custom_name.(k[:shock_names], Ref(Dict(k[:rename_dictionary]))))
@@ -1973,8 +2056,16 @@ function plot_model_estimates!(𝓂::ℳ,
                     variables_to_plot[idx] = k[:variables_to_plot][var_idx, periods]
 
                     push!(variables_to_plot_s, variables_to_plot)#k[:variables_to_plot][var_idx, periods])
+
+                    if !isnothing(k[:steady_state_path])
+                        steady_state_path = fill(NaN, length(extended_combined_x_axis))
+                        steady_state_path[idx] = k[:steady_state_path][var_idx, periods]
+                        steady_state_path[maximum(idx) .+ (1:k[:forecast_periods])] .= k[:steady_state_path][var_idx, end]
+                    end
                 end
             end
+
+            push!(steady_state_paths, steady_state_path)
         end
 
         if i > length(joint_non_zero_variables)
@@ -2018,6 +2109,7 @@ function plot_model_estimates!(𝓂::ℳ,
                                     same_ss,
                                     pal = pal,
                                     xvals = subplot_x_axis,
+                                    steady_state_paths = steady_state_paths,
                                     # transparency = transparency
                                     has_data = has_data
                                     )
@@ -2292,6 +2384,8 @@ function plot_irf(𝓂::ℳ;
                                     shock_size = shock_size,
                                     negative_shock = negative_shock,
                                     generalised_irf = generalised_irf,
+                                    generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
+                                    generalised_irf_draws = generalised_irf_draws,
                                     enforce_obc = occasionally_binding_constraints,
                                     obc_shocks_included = obc_shocks_included,
                                     algorithm = algorithm,
@@ -2653,7 +2747,7 @@ function standard_subplot(::Val{:compare},
 
     for (i, path) in enumerate(steady_state_paths)
         if !isnothing(path)
-            StatsPlots.plot!(1:length(path),
+            StatsPlots.plot!(xvals[1:length(path)],
                             (same_ss || has_data) ? path : path .- steady_state[i],
                             seriestype = :steppost,
                             linestyle = :dash,
@@ -2991,6 +3085,8 @@ function plot_irf!(𝓂::ℳ;
                                     shock_size = shock_size,
                                     negative_shock = negative_shock,
                                     generalised_irf = generalised_irf,
+                                    generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
+                                    generalised_irf_draws = generalised_irf_draws,
                                     enforce_obc = occasionally_binding_constraints,
                                     obc_shocks_included = obc_shocks_included,
                                     algorithm = algorithm,
@@ -4687,7 +4783,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $SHOCK_CONDITIONS®
 - $INITIAL_STATE®
 - `periods` [Default: `40`, Type: `Int`]: the total number of periods is the sum of the argument provided here and the maximum of periods of the shocks or conditions argument.
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
 - $CONDITIONS_IN_LEVELS®
@@ -4770,7 +4866,7 @@ function plot_conditional_forecast(𝓂::ℳ,
                                     shocks::Union{Matrix{Union{Nothing,Float64}}, SparseMatrixCSC{Float64}, KeyedArray{Union{Nothing,Float64}}, KeyedArray{Float64}, Nothing} = nothing, 
                                     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                     periods::Int = DEFAULT_PERIODS, 
-                                    parameters::ParameterType = nothing,
+                                    parameters::Union{ParameterType, BreakPointType} = nothing,
                                     steady_state_function::SteadyStateFunctionType = missing,
                                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
                                     conditions_in_levels::Bool = DEFAULT_CONDITIONS_IN_LEVELS,
@@ -4825,7 +4921,7 @@ function plot_conditional_forecast(𝓂::ℳ,
                                 use_workspaces = use_workspaces)
     warn_irrelevant_tol(tol, algorithm; needs_covariance = true)
 
-    periods += max(size(conditions,2), isnothing(shocks) ? 1 : size(shocks,2))
+    periods = size(Y, 2)
 
     full_SS = vcat(sort(union(𝓂.constants.post_model_macro.var,𝓂.constants.post_model_macro.aux,𝓂.constants.post_model_macro.exo_present)),map(x->Symbol(string(x) * "₍ₓ₎"),𝓂.constants.post_model_macro.exo))
 
@@ -4870,6 +4966,25 @@ function plot_conditional_forecast(𝓂::ℳ,
     end
 
     reference_steady_state = [s ∈ union(map(x -> Symbol(string(x) * "₍ₓ₎"), 𝓂.constants.post_model_macro.exo), 𝓂.constants.post_model_macro.exo_present) ? 0.0 : relevant_SS(s) for s in full_var_SS_copy]
+
+    steady_state_path = nothing
+
+    if parameters isa BreakPointType
+        opts = merge_calculation_options(tol = tol, verbose = verbose,
+                                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                                        sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
+                                        sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2])
+
+        steady_states, initial_steady_state = break_point_steady_states(𝓂, parameters, periods; algorithm = algorithm, opts = opts)
+
+        # the steady state of the shocks is zero
+        n_shocks = 𝓂.constants.post_model_macro.nExo
+        steady_state_path = vcat(steady_states, zeros(n_shocks, periods))
+        reference_steady_state = vcat(initial_steady_state, zeros(n_shocks))
+
+        # plot relative to the steady state before the first break point
+        Y = Y .+ steady_state_path[var_idx, :] .- reference_steady_state[var_idx]
+    end
 
     var_length = length(full_SS) - 𝓂.constants.post_model_macro.nExo
     
@@ -4973,6 +5088,7 @@ function plot_conditional_forecast(𝓂::ℳ,
                            :initial_state => initial_state_input,
                            :periods => periods_input,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :variables => variables,
                            :var_idx => var_idx,
                            :algorithm => algorithm,
@@ -4984,6 +5100,7 @@ function plot_conditional_forecast(𝓂::ℳ,
 
                            :plot_data => Y,
                            :reference_steady_state => reference_steady_state,
+                           :steady_state_path => steady_state_path,
                            :variable_names => var_names_sorted, # Use the new sorted variable names
                            :shock_names => shock_names_sorted,       # Use the new sorted shock names
                            :rename_dictionary => processed_rename_dictionary
@@ -5019,12 +5136,12 @@ function plot_conditional_forecast(𝓂::ℳ,
                 subplot_title = apply_custom_name(replace(string(replace_indices_in_symbol(full_SS[v])), "₍ₓ₎" => ""), rename_dictionary) * "₍ₓ₎"
             end
 
-            p = standard_subplot(Y[i,:], SS, subplot_title, gr_back, pal = pal)
+            p = standard_subplot(Y[i,:], SS, subplot_title, gr_back, pal = pal, steady_state_path = isnothing(steady_state_path) ? nothing : steady_state_path[v,:])
             
             if length(cond_idx) > 0
                 StatsPlots.scatter!(p,
                                     cond_idx, 
-                                    conditions_in_levels ? vcat(conditions,shocks)[v,cond_idx] : vcat(conditions,shocks)[v,cond_idx] .+ SS, 
+                                    conditions_in_levels ? vcat(conditions,shocks)[v,cond_idx] : vcat(conditions,shocks)[v,cond_idx] .+ (isnothing(steady_state_path) ? SS : steady_state_path[v,cond_idx]), 
                                     label = "",
                                     markerstrokewidth = 0,
                                     marker = gr_back ? :star8 : :pentagon, 
@@ -5124,7 +5241,7 @@ This function shares most of the signature and functionality of [`plot_condition
 - $SHOCK_CONDITIONS®
 - $INITIAL_STATE®
 - `periods` [Default: `40`, Type: `Int`]: the total number of periods is the sum of the argument provided here and the maximum of periods of the shocks or conditions argument.
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
 - $CONDITIONS_IN_LEVELS®
@@ -5209,7 +5326,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
                                     shocks::Union{Matrix{Union{Nothing,Float64}}, SparseMatrixCSC{Float64}, KeyedArray{Union{Nothing,Float64}}, KeyedArray{Float64}, Nothing} = nothing, 
                                     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                     periods::Int = DEFAULT_PERIODS, 
-                                    parameters::ParameterType = nothing,
+                                    parameters::Union{ParameterType, BreakPointType} = nothing,
                                     steady_state_function::SteadyStateFunctionType = missing,
                                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
                                     conditions_in_levels::Bool = DEFAULT_CONDITIONS_IN_LEVELS,
@@ -5268,7 +5385,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
                                 use_workspaces = use_workspaces)
 
     warn_irrelevant_tol(tol, algorithm; needs_covariance = true)
-    periods += max(size(conditions,2), isnothing(shocks) ? 1 : size(shocks,2))
+    periods = size(Y, 2)
 
     full_SS = vcat(sort(union(𝓂.constants.post_model_macro.var,𝓂.constants.post_model_macro.aux,𝓂.constants.post_model_macro.exo_present)),map(x->Symbol(string(x) * "₍ₓ₎"),𝓂.constants.post_model_macro.exo))
 
@@ -5313,6 +5430,25 @@ function plot_conditional_forecast!(𝓂::ℳ,
     end
 
     reference_steady_state = [s ∈ union(map(x -> Symbol(string(x) * "₍ₓ₎"), 𝓂.constants.post_model_macro.exo), 𝓂.constants.post_model_macro.exo_present) ? 0.0 : relevant_SS(s) for s in full_var_SS_copy]
+
+    steady_state_path = nothing
+
+    if parameters isa BreakPointType
+        opts = merge_calculation_options(tol = tol, verbose = verbose,
+                                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                                        sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
+                                        sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2])
+
+        steady_states, initial_steady_state = break_point_steady_states(𝓂, parameters, periods; algorithm = algorithm, opts = opts)
+
+        # the steady state of the shocks is zero
+        n_shocks = 𝓂.constants.post_model_macro.nExo
+        steady_state_path = vcat(steady_states, zeros(n_shocks, periods))
+        reference_steady_state = vcat(initial_steady_state, zeros(n_shocks))
+
+        # plot relative to the steady state before the first break point
+        Y = Y .+ steady_state_path[var_idx, :] .- reference_steady_state[var_idx]
+    end
 
     var_length = length(full_SS) - 𝓂.constants.post_model_macro.nExo
     
@@ -5414,6 +5550,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
                            :initial_state => initial_state_input,
                            :periods => periods_input,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :variables => variables,
                            :var_idx => var_idx,
                            :algorithm => algorithm,
@@ -5425,6 +5562,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
 
                            :plot_data => Y,
                            :reference_steady_state => reference_steady_state,
+                           :steady_state_path => steady_state_path,
                            :variable_names => var_names_sorted, # Use the new sorted variable names
                            :shock_names => shock_names_sorted,       # Use the new sorted shock names
                            :rename_dictionary => processed_rename_dictionary
@@ -5577,7 +5715,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
     same_shock_direction = true
     
     if annotate_default_kwarg_diffs!(annotate_diff_input, args_and_kwargs, diffdict,
-            [:run_id, :parameters, :plot_data, :tol, :reference_steady_state, :initial_state, :conditions, :conditions_in_levels, :label,
+            [:run_id, :parameters, :plot_data, :tol, :reference_steady_state, :initial_state, :conditions, :conditions_in_levels, :label, :steady_state_path,
              :shocks, :shock_names,
              :variables, :variable_names, :var_idx,
              :rename_dictionary])
@@ -5682,6 +5820,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
     for var in joint_non_zero_variables
         SSs = eltype(conditional_forecast_active_plot_container[1][:reference_steady_state])[]
         Ys = AbstractVector{eltype(conditional_forecast_active_plot_container[1][:plot_data])}[]
+        steady_state_paths = Union{Nothing, Vector{Float64}}[]
 
         subplot_title = ""
         
@@ -5695,11 +5834,13 @@ function plot_conditional_forecast!(𝓂::ℳ,
                 # we skip this iteration.
                 push!(SSs, NaN)
                 push!(Ys, zeros(max_periods))
+                push!(steady_state_paths, nothing)
             else
                 dat = fill(NaN, max_periods)
                 dat[1:length(k[:plot_data][var_idx,:])] .= k[:plot_data][var_idx,:]
                 push!(SSs, k[:reference_steady_state][k[:var_idx][var_idx]])
                 push!(Ys, dat) # k[:plot_data][var_idx,:])
+                push!(steady_state_paths, isnothing(k[:steady_state_path]) ? nothing : k[:steady_state_path][k[:var_idx][var_idx],:])
             end
 
         
@@ -5724,6 +5865,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
                                 gr_back,
                                 same_ss,
                                 pal = pal,
+                                steady_state_paths = steady_state_paths,
                                 transparency = transparency)
 
         if plot_type == :compare
@@ -5740,6 +5882,8 @@ function plot_conditional_forecast!(𝓂::ℳ,
 
                     if k[:conditions_in_levels]
                         vals .-= SS
+                    elseif !isnothing(k[:steady_state_path])
+                        vals .+= k[:steady_state_path][k[:var_idx][var_idx], cond_idx] .- SS
                     end
 
                     if same_ss

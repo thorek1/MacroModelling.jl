@@ -147,17 +147,74 @@ end
 end
 
 
+# Break points of a specific model
+@unstable function parse_break_points(break_points::BreakPointType, 𝓂::ℳ)
+    @assert isempty(𝓂.constants.post_complete_parameters.missing_parameters) "Define all parameters before using break points. Missing: $(𝓂.constants.post_complete_parameters.missing_parameters)."
+
+    regimes = parse_break_points(break_points)
+
+    unknown_parameters = setdiff(union(keys.(last.(regimes))...), 𝓂.constants.post_complete_parameters.parameters)
+
+    @assert isempty(unknown_parameters) "Break points contain names which are not parameters of the model: $(replace_indices_in_symbol.(unknown_parameters)). Use `get_parameters(𝓂)` to list valid parameter names."
+
+    return regimes
+end
+
+
+# Solve the model for one regime after the other and call `f(k)` while the model holds the solution
+# of regime `k`. The parameter values of the model are the same before and after the call.
+@unstable function solve_by_regime(f::Function,
+                                𝓂::ℳ,
+                                regimes;
+                                algorithm::Symbol,
+                                steady_state_function::SteadyStateFunctionType,
+                                opts::CalculationOptions,
+                                obc::Bool = false)
+    model_parameters = 𝓂.constants.post_complete_parameters.parameters
+
+    initial_parameter_values = copy(𝓂.parameter_values)
+
+    try
+        for (k, (period, values)) in enumerate(regimes)
+            solve!(𝓂,
+                    parameters = values,
+                    steady_state_function = k == 1 ? steady_state_function : missing,
+                    opts = opts,
+                    dynamics = true,
+                    algorithm = algorithm,
+                    obc = obc)
+
+            @assert all(𝓂.parameter_values[findfirst(==(name), model_parameters)] == value for (name, value) in values) "Parameter values of the break point in period $period are out of bounds."
+
+            f(k)
+        end
+    finally
+        copyto!(𝓂.parameter_values, initial_parameter_values)
+    end
+
+    return nothing
+end
+
+
 # Keep the level of the variables when the non-stochastic steady state changes. With pruning
 # only the first order component changes, the higher order components carry over.
-shift_state(state::Vector{Float64}, ΔNSSS::Vector{Float64}) = state + ΔNSSS
+shift_state(state::Vector{<:Real}, ΔNSSS::Vector{<:Real}) = state + ΔNSSS
 
-shift_state(state::Vector{Vector{Float64}}, ΔNSSS::Vector{Float64}) = [state[1] + ΔNSSS, state[2:end]...]
+shift_state(state::Vector{<:Vector{<:Real}}, ΔNSSS::Vector{<:Real}) = [state[1] + ΔNSSS, state[2:end]...]
+
+# Deviation of the variables from the non-stochastic steady state for a given state
+deviation_from_NSSS(state::Vector{<:Real}) = state
+
+deviation_from_NSSS(state::Vector{<:Vector{<:Real}}) = sum(state)
 
 
 """
 Simulate the model with parameters that change at given periods. The model is solved and
 simulated regime by regime, because enforcing occasionally binding constraints relies on the
 solution cached in the model.
+
+Generalised IRFs are the average over random draws of the difference between the path with
+shocks and break points and the path without both.
 
 Returns the deviations from the relevant steady state of the respective regime (variables,
 periods, shocks), this steady state (variables, periods), and the relevant steady state before
@@ -173,34 +230,29 @@ the first break point.
                                 shock_size::Real,
                                 negative_shock::Bool,
                                 generalised_irf::Bool,
+                                generalised_irf_warmup_iterations::Int,
+                                generalised_irf_draws::Int,
                                 enforce_obc::Bool,
                                 obc_shocks_included::Bool,
                                 algorithm::Symbol,
                                 steady_state_function::SteadyStateFunctionType,
                                 opts::CalculationOptions)
-    @assert !generalised_irf "Generalised IRFs are not available with break points. Use `generalised_irf = false`."
     @assert !obc_shocks_included || enforce_obc || algorithm == :first_order "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
 
     T = 𝓂.constants.post_model_macro
-    model_parameters = 𝓂.constants.post_complete_parameters.parameters
 
-    @assert isempty(𝓂.constants.post_complete_parameters.missing_parameters) "Define all parameters before using break points. Missing: $(𝓂.constants.post_complete_parameters.missing_parameters)."
-
-    regimes = parse_break_points(break_points)
-
-    unknown_parameters = setdiff(union(keys.(last.(regimes))...), model_parameters)
-
-    @assert isempty(unknown_parameters) "Break points contain names which are not parameters of the model: $(replace_indices_in_symbol.(unknown_parameters)). Use `get_parameters(𝓂)` to list valid parameter names."
+    regimes = parse_break_points(break_points, 𝓂)
 
     provided_shock_periods = shocks isa AbstractMatrix{Float64} ? size(shocks, 2) : 0
 
     total_periods = periods + max(provided_shock_periods, regimes[end][1])
 
+    is_obc_shock = contains.(string.(T.exo), "ᵒᵇᶜ")
+
     if shocks isa AbstractMatrix{Float64}
         shock_histories = [hcat(shock_history[:, 1:provided_shock_periods], zeros(T.nExo, total_periods - provided_shock_periods))]
     elseif shocks == :simulate
-        shock_histories = [randn(T.nExo, total_periods) * shock_size]
-        shock_histories[1][contains.(string.(T.exo), "ᵒᵇᶜ"), :] .= 0
+        shock_histories = [randn(T.nExo, total_periods) * shock_size .* .!is_obc_shock]
     elseif shocks == :none
         shock_histories = [zeros(T.nExo, total_periods)]
     else
@@ -211,66 +263,99 @@ the first break point.
         end
     end
 
-    deviations = fill(NaN, T.nVars, total_periods, length(shock_histories))
+    draws = generalised_irf ? generalised_irf_draws : 1
+
+    # The random shocks of a draw hit the paths with and without shocks and break points alike.
+    noise = [generalised_irf ? randn(T.nExo, total_periods) .* .!is_obc_shock : zeros(T.nExo, total_periods) for _ in 1:draws]
+    baselines = [zeros(T.nVars, total_periods) for _ in 1:draws]
+
+    deviations = fill(NaN, T.nVars, total_periods, length(shock_histories), draws)
+    solved = fill(true, length(shock_histories), draws)
+    states = Matrix{Any}(undef, length(shock_histories), draws)
+
     steady_states = zeros(T.nVars, total_periods)
     initial_steady_state = zeros(T.nVars)
     previous_NSSS = zeros(T.nVars)
-    states = []
-    solved = fill(true, length(shock_histories))
 
-    initial_parameter_values = copy(𝓂.parameter_values)
+    solve_by_regime(𝓂, regimes; algorithm = algorithm, steady_state_function = steady_state_function, opts = opts, obc = enforce_obc || obc_shocks_included) do k
+        reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
 
-    try
-        for (k, (period, values)) in enumerate(regimes)
-            solve!(𝓂,
-                    parameters = values,
-                    steady_state_function = k == 1 ? steady_state_function : missing,
-                    opts = opts,
-                    dynamics = true,
-                    algorithm = algorithm,
-                    obc = enforce_obc || obc_shocks_included)
+        state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, enforce_obc || obc_shocks_included)
 
-            @assert all(𝓂.parameter_values[findfirst(==(name), model_parameters)] == value for (name, value) in values) "Parameter values of the break point in period $period are out of bounds."
-
-            reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
-
-            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, enforce_obc || obc_shocks_included)
-
-            if k == 1
-                initial_steady_state = reference_steady_state
-                states = fill(adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state), length(shock_histories))
+        function advance(state, shock)
+            if enforce_obc
+                next_state, _, success = obc_state_update(state, shock, state_update, 𝓂, algorithm)
             else
-                states = [shift_state(state, previous_NSSS - NSSS) for state in states]
+                next_state = state_update(state, shock)
+                success = !generalised_irf || all(isfinite, deviation_from_NSSS(next_state))
             end
 
-            previous_NSSS = NSSS
+            return next_state, success
+        end
 
-            for t in max(period, 1):(k == length(regimes) ? total_periods : regimes[k + 1][1] - 1)
-                steady_states[:, t] = reference_steady_state
+        if k == 1
+            initial_steady_state .= reference_steady_state
 
-                for (i, history) in enumerate(shock_histories)
-                    solved[i] || continue
+            for d in 1:draws
+                state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
+                success = true
 
-                    if enforce_obc
-                        states[i], _, solved[i] = obc_state_update(states[i], history[:, t], state_update, 𝓂, algorithm)
-
-                        if !solved[i]
-                            @warn "No solution in period: $t"
-                            continue
-                        end
-                    else
-                        states[i] = state_update(states[i], history[:, t])
+                if generalised_irf
+                    for _ in 1:generalised_irf_warmup_iterations + 1
+                        state, success = advance(state, randn(T.nExo) .* .!is_obc_shock)
+                        success || break
                     end
-
-                    deviations[:, t, i] = (states[i] isa Vector{Float64} ? states[i] : sum(states[i])) + SSS_delta
                 end
+
+                states[:, d] .= Ref(state)
+
+                if generalised_irf
+                    for t in 1:total_periods
+                        success || break
+                        state, success = advance(state, noise[d][:, t])
+                        baselines[d][:, t] = deviation_from_NSSS(state) + SSS_delta
+                    end
+                end
+
+                solved[:, d] .= success
+            end
+        else
+            for i in eachindex(states)
+                states[i] = shift_state(states[i], previous_NSSS - NSSS)
             end
         end
-    finally
-        copyto!(𝓂.parameter_values, initial_parameter_values)
+
+        previous_NSSS .= NSSS
+
+        for t in max(regimes[k][1], 1):(k == length(regimes) ? total_periods : regimes[k + 1][1] - 1)
+            steady_states[:, t] = reference_steady_state
+
+            for d in 1:draws, (i, history) in enumerate(shock_histories)
+                solved[i, d] || continue
+
+                states[i, d], solved[i, d] = advance(states[i, d], history[:, t] + noise[d][:, t])
+
+                if !solved[i, d]
+                    generalised_irf || @warn "No solution in period: $t"
+                    continue
+                end
+
+                deviations[:, t, i, d] = deviation_from_NSSS(states[i, d]) + SSS_delta - baselines[d][:, t]
+            end
+        end
     end
 
-    return deviations, steady_states, initial_steady_state
+    if !generalised_irf
+        return deviations[:, :, :, 1], steady_states, initial_steady_state
+    end
+
+    if !all(solved)
+        @info "$(minimum(sum(solved, dims = 2))) of $draws draws accepted."
+    end
+
+    average_deviations = [sum(deviations[:, :, i, solved[i, :]], dims = 3)[:, :, 1] / sum(solved[i, :]) for i in eachindex(shock_histories)]
+
+    return cat(average_deviations..., dims = 3), steady_states, initial_steady_state
 end
 
 
