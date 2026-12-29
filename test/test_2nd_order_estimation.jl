@@ -82,6 +82,15 @@ Random.seed!(30)
     println()
     println("Mean variable values (filter-free, second order): $(collect(values(FlexiChains.mean(ff_samps); parameters_only = true)))")
     @test size(ff_samps, 1) == n_samples
+
+    # The estimated variables of a draw are the path behind its likelihood
+    all_params = ff_samps[:all_params][end]
+    me_std = ff_samps[:me_std][end]
+    shocks = collect(reshape(ff_samps[:shocks_vec][end], nExo_ff_2nd, T_ff_2nd))
+    path = get_estimated_variables(FS2000, data_ff_2nd, shocks, parameters = all_params, algorithm = :second_order)
+    residuals = collect(data_ff_2nd) .- collect(path(observables, :))
+    @test sum(@. -log(2π) / 2 - log(me_std) - abs2(residuals / me_std) / 2) ≈
+            get_loglikelihood(FS2000, data_ff_2nd, all_params, shocks, me_std, algorithm = :second_order)
 end
 
 

@@ -7,6 +7,38 @@
 # method and it follows the same conventions for shocks, warmup, initial state,
 # and measurement error standard deviations.
 
+# Options for functions which accept a shock path instead of a filter. A given
+# shock path needs no filter. It has the same options as the inversion filter:
+# all algorithms, warmup, and no smoothing.
+function normalize_estimation_options(filter::Symbol,
+                                        smooth::Bool,
+                                        algorithm::Symbol,
+                                        shock_decomposition::Bool,
+                                        warmup_iterations::Int,
+                                        filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}},
+                                        initial_state::Union{Vector{Vector{Float64}},Vector{Float64}})
+    filter_free = !isnothing(filter_free_shocks)
+
+    if !filter_free && !is_default_initial_state(initial_state)
+        @info "`initial_state` is only used together with `filter_free_shocks`. Ignoring input." maxlog = DEFAULT_MAXLOG
+    end
+
+    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_filtering_options(filter_free ? :inversion : filter, !filter_free && smooth, algorithm, shock_decomposition, warmup_iterations)
+
+    return filter_free ? :filter_free : filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations
+end
+
+# Keyword arguments of `filter_data_with_model` for a given shock path.
+@unstable function filter_free_keywords(𝓂::ℳ,
+                                data::KeyedArray,
+                                filter_free_shocks::AbstractMatrix{<:Real},
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}},
+                                warmup_iterations::Int)
+    period_range = informative_period_range(missing_data_to_nan(data))
+
+    return (; structural_shocks = align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.nExo, size(data, 2), period_range, warmup_iterations), initial_state)
+end
+
 # Check the shock path against the full sample and align it with the retained
 # sample. The leading warmup columns are always kept.
 function align_filter_free_shocks(shocks::AbstractMatrix{<:Real},
@@ -120,3 +152,8 @@ end
 end
 
 end # dispatch_doctor
+
+# The shock path can also be given as positional argument after the data.
+for f in (:get_shock_decomposition, :get_estimated_shocks, :get_estimated_variables, :get_model_estimates)
+    @eval $f(𝓂::ℳ, data::KeyedArray, filter_free_shocks::AbstractMatrix{<:Real}; kwargs...) = $f(𝓂, data; filter_free_shocks = filter_free_shocks, kwargs...)
+end

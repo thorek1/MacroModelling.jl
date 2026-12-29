@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_estimation_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -693,7 +693,7 @@ If occasionally binding constraints are present in the model, they are not taken
 # Arguments
 - $MODEL®
 - $DATA®
-- `filter_free_shocks` [Optional, Type: `AbstractMatrix{<:Real}`]: path of structural shocks, e.g. from filter-free estimation. If provided, no filter is used and the estimates are the variables implied by simulating the model along this path. The matrix has one row per exogenous shock (in the order of `get_shocks`) and one column per data period, preceded by `max(warmup_iterations - 1, 0)` columns with warmup shocks. This is the convention of the filter-free [`get_loglikelihood`](@ref) method. The input can also be given as keyword argument.
+- $(MacroModelling.FILTER_FREE_SHOCKS®)
 - `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
@@ -701,7 +701,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- `initial_state` [Default: `$(DEFAULT_INITIAL_STATE)`, Type: `Union{Vector{Vector{Float64}},Vector{Float64}}`]: state before the first period (including warmup periods) of `filter_free_shocks`, with the same conventions as the filter-free [`get_loglikelihood`](@ref) method. The default is the relevant steady state. Only used together with `filter_free_shocks`.
+- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the ommitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -834,21 +834,11 @@ function plot_model_estimates(𝓂::ℳ,
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    # A given shock path needs no filter. It has the same options as the inversion
-    # filter: all algorithms, warmup, and no smoothing.
-    filter_free = !isnothing(filter_free_shocks)
+    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations, filter_free_shocks, initial_state)
 
-    if filter_free
-        filter = :inversion
-        smooth = false
-    elseif initial_state != DEFAULT_INITIAL_STATE
-        @info "`initial_state` is only used together with `filter_free_shocks`. Ignoring input." maxlog = MacroModelling.DEFAULT_MAXLOG
-        initial_state = DEFAULT_INITIAL_STATE
-    end
+    filter_free = filter == :filter_free
 
-    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations)
-
-    if filter_free filter = :filter_free end
+    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
 
     if marginal_contribution && shock_decomposition && !pruning
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
@@ -1450,7 +1440,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 # Arguments
 - $MODEL®
 - $DATA®
-- `filter_free_shocks` [Optional, Type: `AbstractMatrix{<:Real}`]: path of structural shocks, e.g. from filter-free estimation. If provided, no filter is used and the estimates are the variables implied by simulating the model along this path. The matrix has one row per exogenous shock (in the order of `get_shocks`) and one column per data period, preceded by `max(warmup_iterations - 1, 0)` columns with warmup shocks. This is the convention of the filter-free [`get_loglikelihood`](@ref) method. The input can also be given as keyword argument.
+- $(MacroModelling.FILTER_FREE_SHOCKS®)
 - `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
@@ -1458,7 +1448,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- `initial_state` [Default: `$(DEFAULT_INITIAL_STATE)`, Type: `Union{Vector{Vector{Float64}},Vector{Float64}}`]: state before the first period (including warmup periods) of `filter_free_shocks`, with the same conventions as the filter-free [`get_loglikelihood`](@ref) method. The default is the relevant steady state. Only used together with `filter_free_shocks`.
+- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -1600,21 +1590,11 @@ function plot_model_estimates!(𝓂::ℳ,
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    # A given shock path needs no filter. It has the same options as the inversion
-    # filter: all algorithms, warmup, and no smoothing.
-    filter_free = !isnothing(filter_free_shocks)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
 
-    if filter_free
-        filter = :inversion
-        smooth = false
-    elseif initial_state != DEFAULT_INITIAL_STATE
-        @info "`initial_state` is only used together with `filter_free_shocks`. Ignoring input." maxlog = MacroModelling.DEFAULT_MAXLOG
-        initial_state = DEFAULT_INITIAL_STATE
-    end
+    filter_free = filter == :filter_free
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
-
-    if filter_free filter = :filter_free end
+    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
 
     solve!(𝓂, 
             parameters = parameters, 

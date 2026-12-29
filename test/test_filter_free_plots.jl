@@ -91,6 +91,58 @@ end
         end
     end
 
+    # The numbers behind the plots
+    @testset "get functions: $algorithm" for algorithm in [:first_order, :second_order, :pruned_second_order, :third_order, :pruned_third_order]
+        warmup_iterations = 3
+        shocks = randn(T.nExo, n_periods + warmup_iterations - 1) ./ 2
+        initial_state = NSSS .* 1.02
+        parameters = 𝓂.parameter_values .* 1.01
+        old_parameters = copy(𝓂.parameter_values)
+
+        for data_in_levels in [true, false]
+            input = data_in_levels ? data : data .- collect(get_steady_state(𝓂, parameters = parameters, stochastic = false, derivatives = false)(observables))
+            kwargs = (; algorithm, warmup_iterations, initial_state, data_in_levels, parameters)
+
+            variables = get_estimated_variables(𝓂, input, shocks; kwargs...)
+
+            @test gaussian_llh(collect(data) .- collect(variables(observables, :)), data_std) ≈
+                    get_loglikelihood(𝓂, data, parameters, shocks, data_std, initial_state; algorithm, warmup_iterations)
+
+            # keyword instead of positional argument
+            @test get_estimated_variables(𝓂, input; filter_free_shocks = shocks, kwargs...) == variables
+
+            new_NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(T.var))
+            @test get_estimated_variables(𝓂, input, shocks; levels = false, kwargs...) ≈ variables .- new_NSSS
+
+            # without the warmup shocks
+            estimated_shocks = get_estimated_shocks(𝓂, input, shocks; kwargs...)
+            @test collect(estimated_shocks) == shocks[:, warmup_iterations:end]
+            @test get_model_estimates(𝓂, input, shocks; kwargs...) == vcat(collect(variables), collect(estimated_shocks))
+
+            if algorithm in [:second_order, :third_order]
+                @test_throws AssertionError get_shock_decomposition(𝓂, input, shocks; kwargs...)
+            else
+                SSS = collect(get_steady_state(𝓂, stochastic = algorithm != :first_order, algorithm = algorithm, derivatives = false)(T.var))
+
+                for marginal_contribution in (algorithm == :first_order ? [false] : [false, true])
+                    decomposition = get_shock_decomposition(𝓂, input, shocks; marginal_contribution, kwargs...)
+                    @test isapprox(dropdims(sum(decomposition, dims = 2), dims = 2), collect(variables) .- SSS, atol = 1e-8)
+                end
+            end
+        end
+
+        # The shocks of the inversion filter reproduce its estimates
+        kwargs = (; algorithm, parameters = old_parameters)
+        inversion_shocks = get_estimated_shocks(𝓂, data; filter = :inversion, smooth = false, kwargs...)
+        @test isapprox(get_estimated_variables(𝓂, data, inversion_shocks; kwargs...),
+                        get_estimated_variables(𝓂, data; filter = :inversion, smooth = false, kwargs...), rtol = 1e-6)
+
+        if algorithm ∉ [:second_order, :third_order]
+            @test isapprox(get_shock_decomposition(𝓂, data, inversion_shocks; kwargs...),
+                            get_shock_decomposition(𝓂, data; filter = :inversion, smooth = false, kwargs...), rtol = 1e-6)
+        end
+    end
+
     @testset "unobserved periods" begin
         shocks = randn(T.nExo, n_periods + 1)
         data_missing = KeyedArray(Matrix{Union{Missing,Float64}}(collect(data)); Variable = observables, Time = 1:n_periods)
@@ -107,6 +159,10 @@ end
         @test size(residual, 2) == n_periods - 3
         @test gaussian_llh(residual[observed], run[:measurement_error_std][observed]) ≈
                 get_loglikelihood(𝓂, data_missing, 𝓂.parameter_values, shocks, data_std; algorithm = :first_order, warmup_iterations = 2)
+
+        # the numbers cover the same periods as the plot
+        @test get_estimated_variables(𝓂, data_missing, shocks; warmup_iterations = 2, levels = false)(observables, :) ≈ path
+        @test get_estimated_shocks(𝓂, data_missing, shocks; warmup_iterations = 2) == shocks[:, 4:n_periods]
 
         # comparison with a run on other data
         plot_model_estimates!(𝓂, data, shocks, data_std; warmup_iterations = 2, show_plots = false)
@@ -165,6 +221,7 @@ end
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks[1:1, :], show_plots = false)
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks[:, 1:end-1], show_plots = false)
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, warmup_iterations = 3, show_plots = false)
+        @test_throws AssertionError get_estimated_variables(𝓂, data, shocks[:, 1:end-1])
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, -0.1, show_plots = false)
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, [0.1, 0.1, 0.1], show_plots = false)
         @test_throws AssertionError plot_model_estimates(𝓂, data, shocks, initial_state = [1.0, 2.0], show_plots = false)
