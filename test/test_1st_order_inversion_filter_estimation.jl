@@ -141,6 +141,15 @@ end
     fin_grad = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), loglikelihood, parameters_by_regime)
 
     @test isapprox(back_grad, fin_grad[1], rtol = 1e-4)
+
+    # given shocks (filter-free)
+    shocks = fill(0.1, length(get_shocks(FS2000)), size(data, 2))
+    filter_free_loglikelihood(x) = get_loglikelihood(FS2000, data, x, shocks, 0.05, algorithm = :first_order, break_points = [50])
+
+    back_grad = DifferentiationInterface.gradient(filter_free_loglikelihood, ADTypes.AutoMooncake(config = nothing), parameters_by_regime)
+    fin_grad = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), filter_free_loglikelihood, parameters_by_regime)
+
+    @test isapprox(back_grad, fin_grad[1], rtol = 1e-4)
 end
 
 

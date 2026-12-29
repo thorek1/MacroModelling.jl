@@ -87,6 +87,10 @@ const LOGLIKELIHOOD_ARGUMENTS = (
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64})),
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}})),
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}})),
+    # (data, parameters by regime, shocks, measurement_error_std)
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64})),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}})),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}})),
 )
 
 for argument_types in LOGLIKELIHOOD_ARGUMENTS

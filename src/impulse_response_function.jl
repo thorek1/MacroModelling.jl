@@ -114,24 +114,45 @@ end
 end
 
 
+# Period of a break point as a count of the periods. `data_periods` are the labels of the periods in the data.
+break_point_period(period::Integer, data_periods)::Int = period
+
+# The first period of the data at or after the date
+function break_point_period(date::Dates.TimeType, data_periods)::Int
+    @assert eltype(data_periods) <: Dates.TimeType "Break points can only be dates if the periods of the data are dates. Provided break point: $date."
+
+    period = findfirst(>=(date), data_periods)
+
+    @assert !isnothing(period) "Break points must not be after the last period of the data ($(last(data_periods))). Provided: $date."
+
+    return period
+end
+
+function break_point_period(label, data_periods)::Int
+    period = findfirst(isequal(label), data_periods)
+
+    @assert !isnothing(period) "Break points must be integers or labels of the periods in the data. Provided break point: $(repr(label))."
+
+    return period
+end
+
+
 # Break points as (period, parameter values) pairs in chronological order. The first entry is
 # always period 0, i.e. the parameters which apply before the first break point.
-@unstable function parse_break_points(break_points::BreakPointType)
+@unstable function parse_break_points(break_points::BreakPointType; data_periods = Int[])
     values_by_period = Dict{Int, Dict{Symbol, Float64}}(0 => Dict{Symbol, Float64}())
 
     if break_points isa KeyedArray
         @assert ndims(break_points) == 2 "Break points must have two dimensions: parameters in rows and periods in columns."
 
-        periods_of_change = axiskeys(break_points, 2)
-
-        @assert eltype(periods_of_change) <: Integer "The columns of the break points must be periods of type `Int`. Parameters go in rows and periods in columns."
-
-        entries = [period => [name => break_points[i, t] for (i, name) in enumerate(axiskeys(break_points, 1))] for (t, period) in enumerate(periods_of_change)]
+        entries = [label => [name => break_points[i, t] for (i, name) in enumerate(axiskeys(break_points, 1))] for (t, label) in enumerate(axiskeys(break_points, 2))]
     else
-        entries = [period => (values isa Pair ? [values] : collect(values)) for (period, values) in break_points]
+        entries = [label => (values isa Pair ? [values] : collect(values)) for (label, values) in sort!(collect(break_points), by = first)]
     end
 
-    for (period, values) in entries
+    for (label, values) in entries
+        period = break_point_period(label, data_periods)
+
         @assert period >= 0 "Break points must not have negative periods. Provided period: $period."
 
         for value in values
@@ -148,10 +169,10 @@ end
 
 
 # Break points of a specific model
-@unstable function parse_break_points(break_points::BreakPointType, 𝓂::ℳ)
+@unstable function parse_break_points(break_points::BreakPointType, 𝓂::ℳ; data_periods = Int[])
     @assert isempty(𝓂.constants.post_complete_parameters.missing_parameters) "Define all parameters before using break points. Missing: $(𝓂.constants.post_complete_parameters.missing_parameters)."
 
-    regimes = parse_break_points(break_points)
+    regimes = parse_break_points(break_points, data_periods = data_periods)
 
     unknown_parameters = setdiff(union(keys.(last.(regimes))...), 𝓂.constants.post_complete_parameters.parameters)
 

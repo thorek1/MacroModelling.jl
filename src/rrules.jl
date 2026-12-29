@@ -2167,7 +2167,7 @@ function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray,
                 parameter_values::Matrix{Float64};
-                break_points::AbstractVector{Int},
+                break_points::AbstractVector,
                 steady_state_function::SteadyStateFunctionType = missing,
                 algorithm::Symbol = DEFAULT_ALGORITHM,
                 filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -2177,6 +2177,16 @@ function rrule(::typeof(get_loglikelihood),
                 initial_covariance::Union{Symbol,AbstractMatrix{<:Real}} = :theoretical,
                 filter_algorithm::Symbol = :LagrangeNewton,
                 measurement_error::Union{Symbol,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = DEFAULT_MEASUREMENT_ERROR,
+                ivashchenko_gaussian_closure::Symbol = :exact,
+                n_particles::Int = DEFAULT_N_PARTICLES,
+                particle_resampling::Symbol = DEFAULT_PARTICLE_RESAMPLING,
+                particle_resampling_threshold::Real = DEFAULT_PARTICLE_RESAMPLING_THRESHOLD,
+                particle_initial_state_scaling::Real = DEFAULT_PARTICLE_INITIAL_STATE_SCALING,
+                particle_rng::Random.AbstractRNG = Random.default_rng(),
+                particle_target_ratio::Real = DEFAULT_PARTICLE_TARGET_RATIO,
+                particle_mh_steps::Int = DEFAULT_PARTICLE_MH_STEPS_SELECTOR(filter),
+                particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
+                particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
                 tol::Tolerances = Tolerances(),
                 quadratic_matrix_equation_algorithm::Symbol = DEFAULT_QME_SELECTOR(𝓂),
                 lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
@@ -2186,7 +2196,8 @@ function rrule(::typeof(get_loglikelihood),
     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks)
 
     llh, filter_pullback, solutions, used_algorithm = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values;
-                                                    break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, opts)
+                                                    break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale), opts)
 
     if !isfinite(llh)
         return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values))
@@ -2195,29 +2206,72 @@ function rrule(::typeof(get_loglikelihood),
     function break_point_loglikelihood_pullback(∂llh_bar)
         ∂llh = unthunk(∂llh_bar)
 
-        ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state = filter_pullback()
-
-        ∂parameter_values = zero(parameter_values)
-
-        expand_matrix = 𝓂.constants.post_complete_parameters.steady_state_expand_matrix
-
-        # The solution runs again for each regime because the buffers of its backward pass are shared across regimes.
-        for k in eachindex(solutions)
-            _, solution_pullback = rrule(get_relevant_steady_state_and_state_update, Val(used_algorithm), parameter_values[:, k], 𝓂; opts = opts, estimation = true)
-
-            solution_grads = solution_pullback((NoTangent(),
-                                                ∂SS_and_pars[k] + expand_matrix' * ∂NSSS[k],
-                                                ∂𝐒[k],
-                                                k == 1 ? ∂state : zero.(solutions[k].state),
-                                                NoTangent()))
-
-            ∂parameter_values[:, k] = solution_grads[3] * ∂llh
-        end
-
-        return NoTangent(), NoTangent(), NoTangent(), ∂parameter_values
+        return NoTangent(), NoTangent(), NoTangent(), ∂llh * break_point_solution_pullback(𝓂, parameter_values, solutions, used_algorithm, opts, filter_pullback()...)
     end
 
     return llh, break_point_loglikelihood_pullback
+end
+
+# Cotangent of the parameter values of all regimes for the cotangents of their solutions
+@unstable function break_point_solution_pullback(𝓂::ℳ, parameter_values::Matrix{Float64}, solutions, algorithm::Symbol, opts::CalculationOptions, ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state)
+    ∂parameter_values = zero(parameter_values)
+
+    expand_matrix = 𝓂.constants.post_complete_parameters.steady_state_expand_matrix
+
+    # The solution runs again for each regime because the buffers of its backward pass are shared across regimes.
+    for k in eachindex(solutions)
+        _, solution_pullback = rrule(get_relevant_steady_state_and_state_update, Val(algorithm), parameter_values[:, k], 𝓂; opts = opts, estimation = true)
+
+        solution_grads = solution_pullback((NoTangent(),
+                                            ∂SS_and_pars[k] + expand_matrix' * ∂NSSS[k],
+                                            ∂𝐒[k],
+                                            k == 1 ? ∂state : zero.(solutions[k].state),
+                                            NoTangent()))
+
+        ∂parameter_values[:, k] = solution_grads[3]
+    end
+
+    return ∂parameter_values
+end
+
+# Loglikelihood with break points for given shocks (filter-free)
+function rrule(::typeof(get_loglikelihood),
+                𝓂::ℳ,
+                data::KeyedArray,
+                parameter_values::Matrix{Float64},
+                shocks::AbstractMatrix{Float64},
+                measurement_error_std::Union{Float64, AbstractVector{Float64}, AbstractMatrix{Float64}};
+                break_points::AbstractVector,
+                steady_state_function::SteadyStateFunctionType = missing,
+                algorithm::Symbol = :second_order,
+                warmup_iterations::Int = DEFAULT_WARMUP_ITERATIONS,
+                on_failure_loglikelihood::AbstractFloat = -Inf,
+                tol::Tolerances = Tolerances(),
+                quadratic_matrix_equation_algorithm::Symbol = DEFAULT_QME_SELECTOR(𝓂),
+                lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
+                sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
+                verbose::Bool = DEFAULT_VERBOSE,
+                rescue_shocks::Bool = false)
+    opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks)
+
+    llh, filter_free_pullback, solutions = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, shocks, measurement_error_std;
+                                                    break_points, steady_state_function, algorithm, warmup_iterations, opts)
+
+    if !isfinite(llh)
+        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values), zero(shocks), zero(measurement_error_std))
+    end
+
+    function filter_free_break_point_loglikelihood_pullback(∂llh_bar)
+        ∂llh = unthunk(∂llh_bar)
+
+        ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state, ∂shocks, ∂measurement_error_std = filter_free_pullback()
+
+        ∂parameter_values = break_point_solution_pullback(𝓂, parameter_values, solutions, algorithm, opts, ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state)
+
+        return NoTangent(), NoTangent(), NoTangent(), ∂llh * ∂parameter_values, ∂llh * ∂shocks, ∂llh * ∂measurement_error_std
+    end
+
+    return llh, filter_free_break_point_loglikelihood_pullback
 end
 
 # 3-arg shim: preserves the original (no AD through initial_state) contract so

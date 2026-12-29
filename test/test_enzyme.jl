@@ -100,4 +100,18 @@ end
 
         @test isapprox(enzyme_gradient(filter_free_loglikelihood, x), ForwardDiff.gradient(filter_free_loglikelihood, x), rtol = 1e-6)
     end
+
+    @testset "get_loglikelihood with shocks (filter free) and break points" begin
+        Random.seed!(1)
+
+        shocks = 0.1 * randn(length(get_shocks(FS2000)), size(data, 2))
+
+        function filter_free_loglikelihood(x)
+            return get_loglikelihood(FS2000, data, hcat(x[1:end - 1], 1.01 * x[1:end - 1]), x[end] * shocks, x[end], algorithm = :first_order, break_points = [50])
+        end
+
+        x = [parameters; 0.05]
+
+        @test isapprox(enzyme_gradient(filter_free_loglikelihood, x), ForwardDiff.gradient(filter_free_loglikelihood, x), rtol = 1e-6)
+    end
 end

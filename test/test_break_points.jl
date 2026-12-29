@@ -2,6 +2,7 @@ using Test
 using MacroModelling
 using AxisKeys
 import StatsPlots
+import Dates
 import Random
 import FiniteDifferences
 import ForwardDiff
@@ -188,6 +189,7 @@ end
     𝓂 = RBC_break_points_two_shocks
     original_parameters = copy(𝓂.parameter_values)
     parameter_names = get_parameters(𝓂)
+    algorithms = [:first_order, :second_order, :pruned_second_order, :third_order, :pruned_third_order]
 
     break_points = Dict(12 => [:α => 0.48, :std_z => 0.015], 25 => [:α => 0.5, :std_z => 0.01])
     no_change = Dict(12 => :α => 0.5, 25 => :std_z => 0.01)
@@ -281,6 +283,129 @@ end
         @test 𝓂.parameter_values == original_parameters
     end
 
+    @testset "Likelihood for given shocks: $algorithm" for algorithm in algorithms
+        _, data = simulated_data(algorithm)
+
+        with_gaps = KeyedArray(Matrix{Union{Missing, Float64}}(collect(data)), Variables = [:c, :q], Periods = 1:35)
+        with_gaps[1, 5] = missing
+        with_gaps[:, 12] .= missing
+
+        for (observations, warmup_iterations, measurement_error_std) in [(data, 0, 0.02), (with_gaps, 3, [0.02, 0.03]), (with_gaps, 0, fill(0.02, 1, 35))]
+            given_shocks = 0.9 * hcat(shocks[:, 1:max(warmup_iterations - 1, 0)], shocks)
+            options = (algorithm = algorithm, warmup_iterations = warmup_iterations)
+
+            likelihood(parameter_values, shocks, measurement_error_std) = get_loglikelihood(𝓂, observations, parameter_values, shocks, measurement_error_std; break_points = [12, 25], options...)
+
+            @test isapprox(likelihood(hcat(original_parameters, original_parameters, original_parameters), given_shocks, measurement_error_std),
+                            get_loglikelihood(𝓂, observations, original_parameters, given_shocks, measurement_error_std; options...), rtol = 1e-8)
+
+            arguments = (parameters_by_regime, given_shocks, measurement_error_std)
+            finite_difference_gradients = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), likelihood, arguments...)
+
+            for (gradient, finite_difference_gradient) in zip(Zygote.gradient(likelihood, arguments...), finite_difference_gradients)
+                @test isapprox(gradient, finite_difference_gradient, rtol = 1e-5)
+            end
+        end
+
+        # with the shocks of the simulation the data is matched exactly
+        σ = 0.02
+        @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime, shocks, σ, break_points = [12, 25], algorithm = algorithm), -length(data) * (log(2π) / 2 + log(σ)), rtol = 1e-8)
+        @test 𝓂.parameter_values == original_parameters
+    end
+
+    @testset "Estimates: filtered instead of smoothed" begin
+        _, data = simulated_data(:first_order)
+
+        for f in (get_estimated_variables, get_estimated_shocks, get_estimated_variable_standard_deviations, get_shock_decomposition)
+            standard = f(𝓂, data, smooth = false)
+            unchanged = f(𝓂, data, parameters = no_change, smooth = false)
+
+            if f == get_shock_decomposition
+                unchanged = unchanged(:, [name for name in axiskeys(unchanged, 2) if name != :Break_points], :)
+            end
+
+            @test maximum_gap(standard, unchanged) < 1e-6
+        end
+
+        # without measurement error the estimates match the data
+        @test maximum_gap(get_estimated_variables(𝓂, data, smooth = false)([:c, :q], :), data) < 1e-8
+        @test maximum_gap(get_estimated_variables(𝓂, data, parameters = break_points, smooth = false)([:c, :q], :), data) < 1e-8
+
+        # the filtered estimate of a period uses the data up to this period, so it equals the smoothed estimate of a sample which ends there
+        filtered = get_estimated_variables(𝓂, data, parameters = break_points, smooth = false)
+        smoothed = get_estimated_variables(𝓂, data[:, 1:27], parameters = break_points)
+
+        @test maximum_gap(filtered[:, 27], smoothed[:, 27]) < 1e-8
+    end
+
+    @testset "Estimates: warmup iterations: $algorithm" for algorithm in algorithms
+        simulation, data = simulated_data(algorithm)
+        options = (algorithm = algorithm, filter = :inversion, warmup_iterations = 3)
+
+        @test maximum_gap(get_estimated_variables(𝓂, data; options...), get_estimated_variables(𝓂, data; parameters = no_change, options...)) < 1e-8
+        @test maximum_gap(get_estimated_shocks(𝓂, data; options...), get_estimated_shocks(𝓂, data; parameters = no_change, options...)) < 1e-6
+
+        estimates = get_estimated_variables(𝓂, data; parameters = break_points, options...)
+        @test maximum_gap(estimates([:c, :q], :), data) < 1e-8
+
+        if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
+            standard = get_shock_decomposition(𝓂, data; options...)
+            unchanged = get_shock_decomposition(𝓂, data; parameters = no_change, options...)
+
+            @test maximum_gap(standard, unchanged(:, [name for name in axiskeys(unchanged, 2) if name != :Break_points], :)) < 1e-8
+        end
+    end
+
+    @testset "Marginal contributions: $algorithm" for algorithm in [:pruned_second_order, :pruned_third_order]
+        _, data = simulated_data(algorithm)
+        options = (algorithm = algorithm, marginal_contribution = true)
+
+        standard = get_shock_decomposition(𝓂, data; options...)
+        unchanged = get_shock_decomposition(𝓂, data; parameters = no_change, options...)
+
+        @test maximum_gap(standard, unchanged(:, [name for name in axiskeys(unchanged, 2) if name != :Break_points], :)) < 1e-8
+
+        marginal = get_shock_decomposition(𝓂, data; parameters = break_points, options...)
+        sequential = get_shock_decomposition(𝓂, data; parameters = break_points, algorithm = algorithm)
+
+        @test :Nonlinearities ∉ axiskeys(marginal, 2)
+        @test maximum_gap(sum(marginal, dims = 2), sum(sequential, dims = 2)) < 1e-8
+        @test maximum_gap(marginal(:, :Break_points, :), sequential(:, :Break_points, :)) < 1e-8
+        @test maximum(abs, marginal(:, :Initial_values, :)) < 1e-6
+    end
+
+    @testset "Dates and other labels of the data as break points" begin
+        _, data = simulated_data(:first_order)
+
+        quarters = Dates.Date(2000, 1, 1) .+ Dates.Month.(3 .* (0:34))
+        dated_data = KeyedArray(collect(data), Variables = [:c, :q], Periods = quarters)
+        dated_break_points = Dict(quarters[12] => break_points[12], quarters[25] - Dates.Day(20) => break_points[25])
+
+        labelled_data = KeyedArray(collect(data), Variables = [:c, :q], Periods = ["period $t" for t in 1:35])
+        labelled_break_points = KeyedArray([0.48 0.5; 0.015 0.01], Parameters = [:α, :std_z], Periods = ["period 12", "period 25"])
+
+        for f in (get_estimated_variables, get_estimated_shocks, get_shock_decomposition)
+            expected = f(𝓂, data, parameters = break_points)
+
+            @test collect(f(𝓂, dated_data, parameters = break_points)) == collect(expected)
+            @test collect(f(𝓂, dated_data, parameters = dated_break_points)) == collect(expected)
+            @test collect(f(𝓂, labelled_data, parameters = labelled_break_points)) == collect(expected)
+        end
+
+        likelihood = get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12, 25])
+
+        @test get_loglikelihood(𝓂, dated_data, parameters_by_regime, break_points = quarters[[12, 25]]) == likelihood
+        @test get_loglikelihood(𝓂, labelled_data, parameters_by_regime, break_points = ["period 12", "period 25"]) == likelihood
+
+        @test !isempty(plot_model_estimates(𝓂, dated_data, parameters = dated_break_points, show_plots = false))
+
+        @test_throws AssertionError get_estimated_variables(𝓂, dated_data, parameters = Dict(Dates.Date(2020, 1, 1) => :α => 0.48))
+        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = Dict(Dates.Date(2002, 1, 1) => :α => 0.48))
+        @test_throws AssertionError get_loglikelihood(𝓂, labelled_data, parameters_by_regime, break_points = ["period 12", "period 36"])
+        @test_throws AssertionError get_irf(𝓂, parameters = Dict(Dates.Date(2002, 1, 1) => :α => 0.48))
+        @test 𝓂.parameter_values == original_parameters
+    end
+
     @testset "Estimates: limits" begin
         _, data = simulated_data(:first_order)
 
@@ -292,8 +417,6 @@ end
         @test maximum_gap(whole_sample, standard) < 1e-8
 
         @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = Dict(36 => :α => 0.48))
-        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = break_points, smooth = false)
-        @test_throws AssertionError get_estimated_variables(𝓂, data, parameters = break_points, filter = :inversion, warmup_iterations = 2)
         @test 𝓂.parameter_values == original_parameters
     end
 
@@ -347,6 +470,7 @@ end
         @test !isempty(plot_conditional_forecast!(𝓂, conditions; parameters = Dict(12 => :α => 0.49), conditions_in_levels = false, plot_type = :stack, options...))
 
         if algorithm != :first_order
+            @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = true, marginal_contribution = true, options...))
             @test !isempty(plot_irf(𝓂; parameters = break_points, generalised_irf = true, generalised_irf_draws = 10, options...))
             @test !isempty(plot_irf!(𝓂; parameters = Dict(5 => :α => 0.48), generalised_irf = true, generalised_irf_draws = 10, options...))
         end

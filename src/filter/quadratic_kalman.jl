@@ -469,10 +469,12 @@ The quadratic Kalman recursion, given the augmented system in the form the
 reverse-mode rule needs. Split out from `run_quadratic_kalman` so that the part
 that scales with the sample length — and dominates the cost at O(T·nz³) — carries
 a hand-written adjoint, while the one-off construction of the system matrices is
-left to ordinary AD.
+left to ordinary AD. `final_state` receives the updated mean and covariance of the
+last period.
 """
 function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ0, nz::Int, nExo::Int,
-                                    presample_periods::Int, on_failure_loglikelihood::Real)
+                                    presample_periods::Int, on_failure_loglikelihood::Real;
+                                    final_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing)
     n_obs, nT = size(Y)
     # Promote over every differentiable input, not just a few: the preallocated
     # buffers below fix the element type, so missing one makes forward-mode AD
@@ -583,6 +585,11 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
         end
     end
 
+    if final_state !== nothing
+        copyto!(final_state[1], z)
+        copyto!(final_state[2], Pc)
+    end
+
     return ll
 end
 
@@ -665,11 +672,13 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         return Float64(on_failure_loglikelihood), _ -> nt
     end
 
-    function quadratic_kalman_recursion_pullback(∂ll_bar)
+    # `∂final_mean` and `∂final_covariance` are the cotangents of the updated state of the last period.
+    function quadratic_kalman_recursion_pullback(∂ll_bar, ∂final_mean::Vector{Float64} = zeros(nz),
+                                                 ∂final_covariance::Matrix{Float64} = zeros(nz, nz))
         ∂ll = unthunk(∂ll_bar)
         𝒜̄ = zeros(nz, nz); c̄ = zeros(nz); Q̄H = zeros(nz, nz)
         ḡ0 = zeros(length(g0)); Λ̄ = zeros(size(Λ)); H̄m = zeros(n_obs, n_obs)
-        Ȳ = zeros(size(Y)); z̄ = zeros(nz); P̄ = zeros(nz, nz)
+        Ȳ = zeros(size(Y)); z̄ = copy(∂final_mean); P̄ = (∂final_covariance + ∂final_covariance') / 2
 
         # Reuse reverse-sweep buffers. The old implementation constructed several
         # large temporaries inside every period; on SW07 that dominated the
@@ -793,7 +802,9 @@ the same order as `observables_index` used to build `sys`).
 The filter is initialised at the ergodic mean and covariance of the augmented
 system. The mean solves `(I − 𝒜)z̄ = c` directly and the covariance
 `Σ = 𝒜Σ𝒜' + Q̄` by doubling — iterating either would need thousands of steps on a
-model with roots near unity.
+model with roots near unity. With `initial_state = (mean, covariance)` the filter
+starts there instead, and `final_state` receives the mean and covariance after the
+last period. Both require `reduce_state = false`.
 """
 function run_quadratic_kalman(sys,
                               data_in_deviations::AbstractMatrix{<:Real};
@@ -803,6 +814,8 @@ function run_quadratic_kalman(sys,
                               workspaces = nothing,
                               lyapunov_algorithm::Symbol = :doubling,
                               initial_covariance_out::Union{Nothing,Base.RefValue} = nothing,
+                              initial_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing,
+                              final_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing,
                               reduce_state::Bool = true)
     nz = sys.nz
     𝒜, c, 𝒞, QH = sys.𝒜, sys.c, sys.𝒞, sys.QH
@@ -834,11 +847,15 @@ function run_quadratic_kalman(sys,
     nz = fsys.nz
     𝒜, c, 𝒞, QH = fsys.𝒜, fsys.c, fsys.𝒞, fsys.QH
 
-    z̄ = (Matrix{Tv}(ℒ.I(nz)) - 𝒜) \ c
     Pz = fsys.P * [Matrix{Tv}(ℒ.I(fsys.nr)) zeros(Tv, fsys.nr, nz - fsys.nr)]
-    Σ, Σ1 = quadratic_kalman_initial_covariance(fsys, z̄, g0, Λ, Pz;
-                                                workspaces = workspaces,
-                                                lyapunov_algorithm = lyapunov_algorithm)
+    if initial_state === nothing
+        z̄ = (Matrix{Tv}(ℒ.I(nz)) - 𝒜) \ c
+        Σ, _ = quadratic_kalman_initial_covariance(fsys, z̄, g0, Λ, Pz;
+                                                   workspaces = workspaces,
+                                                   lyapunov_algorithm = lyapunov_algorithm)
+    else
+        z̄, Σ = initial_state
+    end
 
     # The reverse pass needs this exact matrix again. Handing it back lets the
     # pullback skip a second identical Lyapunov solve (a residual check on an
@@ -850,7 +867,8 @@ function run_quadratic_kalman(sys,
 
     return quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Matrix(data_in_deviations),
                                       𝒞, Pz, z̄, Σ, nz, sys.nExo,
-                                      presample_periods, on_failure_loglikelihood)
+                                      presample_periods, on_failure_loglikelihood;
+                                      final_state = final_state)
 end
 
 # Reachable pair block (exact state reduction, as in the Rust port).
@@ -1015,7 +1033,36 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
                                                       constants.post_complete_parameters.SS_and_pars_names))
     sys = build_quadratic_kalman_system_from_constants(constants, 𝐒[1], 𝐒[2], observables_index;
                                                        keep_all_rows = true)
-    n_obs = size(data_in_deviations, 1)
+    variables, shocks, standard_deviations = quadratic_kalman_estimates([sys], [1:nT], collect(data_in_deviations),
+                                                                        measurement_error, 𝓂.workspaces;
+                                                                        initial_covariance = initial_covariance,
+                                                                        smooth = smooth,
+                                                                        opts = opts)
+
+    sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
+                                           initial_state, 𝐒, T, T.nExo;
+                                           marginal_contribution = marginal_contribution,
+                                           verbose = opts.verbose)
+    return variables, shocks, standard_deviations, decomposition
+end
+
+# Filtered or smoothed variables, shocks, and standard deviations. With break points there is one
+# system per regime and `state_shifts[k] = (𝒯, 𝒹)` maps the state at the end of regime k - 1 to
+# deviations from the steady state of regime k.
+function quadratic_kalman_estimates(systems::Vector{<:NamedTuple},
+                                    regimes::Vector{UnitRange{Int}},
+                                    data::Matrix{Float64},
+                                    measurement_error,
+                                    workspaces::workspaces;
+                                    state_shifts::Vector{Tuple{Matrix{Float64},Vector{Float64}}} = Tuple{Matrix{Float64},Vector{Float64}}[],
+                                    initial_covariance = :theoretical,
+                                    smooth::Bool = false,
+                                    opts::CalculationOptions = merge_calculation_options())
+    sys = systems[1]
+    n_obs, nT = size(data)
+    variables = zeros(Float64, sys.nVars, nT)
+    shocks = zeros(Float64, sys.nExo, nT)
+    standard_deviations = zeros(Float64, sys.nVars, nT)
     Hm = if measurement_error === nothing
         zeros(Float64, n_obs, n_obs)
     elseif measurement_error isa Real
@@ -1033,7 +1080,7 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
     g0, Λ = quadratic_kalman_affine_G(sys)
     Pz = sys.P * [Matrix{Float64}(ℒ.I(sys.nr)) zeros(Float64, sys.nr, sys.nz - sys.nr)]
     Σ, _ = quadratic_kalman_initial_covariance(sys, z, g0, Λ, Pz;
-                                               workspaces = 𝓂.workspaces,
+                                               workspaces = workspaces,
                                                lyapunov_algorithm = opts.lyapunov_algorithm)
     if initial_covariance isa AbstractMatrix
         size(initial_covariance) == (sys.nz, sys.nz) ||
@@ -1059,7 +1106,6 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
     PzPc = zeros(Float64, sys.nPast, sys.nz)
     Pa = zeros(Float64, sys.nPast, sys.nPast)
     LPaAll = zeros(Float64, sys.nz * sys.nExo, sys.nPast)
-    data = collect(data_in_deviations)
 
     # The lifted transition is linear, so the same augmented-state RTS pass used
     # by the Gaussian filters applies after the QKF moment-matched forward pass.
@@ -1071,8 +1117,23 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
     predicted_covariances = smooth ? [zeros(Float64, sys.nz, sys.nz) for _ in 1:nT] : Vector{Matrix{Float64}}()
     innovation_loadings = smooth ? [zeros(Float64, sys.nz, sys.nExo) for _ in 1:nT] : Vector{Matrix{Float64}}()
     noise_covariances = smooth ? [zeros(Float64, sys.nz, sys.nz) for _ in 1:nT] : Vector{Matrix{Float64}}()
+    # transition from the filtered state of period t - 1 to the predicted state of period t
+    transitions = fill(sys.𝒜, nT)
+    constants = fill(sys.c, nT)
 
-    for t in 1:nT
+    for (k, regime) in enumerate(regimes), t in regime
+        if k > 1 && t == first(regime)
+            sys = systems[k]
+            g0, Λ = quadratic_kalman_affine_G(sys)
+            𝒯, 𝒹 = state_shifts[k]
+            transitions[t] = sys.𝒜 * 𝒯
+            constants[t] = sys.𝒜 * 𝒹 + sys.c
+            z = 𝒯 * z + 𝒹
+            Pc = 𝒯 * Pc * 𝒯'
+        elseif k > 1
+            transitions[t] = sys.𝒜
+            constants[t] = sys.c
+        end
         mul_dense!(x1p, Pz, z)
         copyto!(gv, g0)
         mul_dense!(gv, Λ, x1p, 1.0, 1.0)
@@ -1140,7 +1201,7 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
         smoothed_covariances = [copy(filtered_covariances[t]) for t in 1:nT]
         for t in nT-1:-1:1
             predicted_covariance = (predicted_covariances[t + 1] + predicted_covariances[t + 1]') / 2
-            cross = filtered_covariances[t] * sys.𝒜' * ℒ.pinv(predicted_covariance)
+            cross = filtered_covariances[t] * transitions[t + 1]' * ℒ.pinv(predicted_covariance)
             delta = smoothed_means[t + 1] - predicted_means[t + 1]
             smoothed_means[t] .+= cross * delta
             smoothed_covariances[t] .= filtered_covariances[t] +
@@ -1154,13 +1215,13 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
         # a Moore–Penrose regression is used rather than pretending that the full
         # non-Gaussian innovation is Gaussian.
         initial_covariance_predicted = (predicted_covariances[1] + predicted_covariances[1]') / 2
-        initial_cross = Σ * sys.𝒜' * ℒ.pinv(initial_covariance_predicted)
+        initial_cross = Σ * transitions[1]' * ℒ.pinv(initial_covariance_predicted)
         smoothed_initial_mean = initial_mean + initial_cross * (smoothed_means[1] - predicted_means[1])
         transition_residual = zeros(Float64, sys.nz)
         for t in 1:nT
             previous_mean = t == 1 ? smoothed_initial_mean : smoothed_means[t - 1]
-            mul_dense!(transition_residual, sys.𝒜, previous_mean)
-            transition_residual .= smoothed_means[t] .- transition_residual .- sys.c
+            mul_dense!(transition_residual, transitions[t], previous_mean)
+            transition_residual .= smoothed_means[t] .- transition_residual .- constants[t]
             noise_covariance = (noise_covariances[t] + noise_covariances[t]') / 2
             shock_regression = innovation_loadings[t]' * ℒ.pinv(noise_covariance)
             shocks[:, t] .= shock_regression * transition_residual
@@ -1176,11 +1237,7 @@ function quadratic_kalman_filter_data_with_model(𝓂::ℳ,
         end
     end
 
-    sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
-                                           initial_state, 𝐒, T, T.nExo;
-                                           marginal_contribution = marginal_contribution,
-                                           verbose = opts.verbose)
-    return variables, shocks, standard_deviations, decomposition
+    return variables, shocks, standard_deviations
 end
 
 @unstable function filter_data_with_model(𝓂::ℳ,
@@ -1259,8 +1316,7 @@ function quadratic_kalman_pullback(sys, data_in_deviations, Hm, presample_period
     g0_full, Λ_full = quadratic_kalman_affine_G(sys)
     reduced = reduce_state ? quadratic_kalman_reduced_system(sys, g0_full, Λ_full) : nothing
     fsys = reduced === nothing ? sys : reduced[1]
-    nr, nP, nE, na, nq, nz = fsys.nr, fsys.nPast, fsys.nExo, fsys.na, fsys.nq, fsys.nz
-    r1, r2, rq = fsys.r1, fsys.r2, fsys.rq
+    nz = fsys.nz
     g0, Λ = reduced === nothing ? (g0_full, Λ_full) : (reduced[2], reduced[3])
     Pz = qkf_Pz(fsys)
 
@@ -1269,14 +1325,36 @@ function quadratic_kalman_pullback(sys, data_in_deviations, Hm, presample_period
                                                   workspaces = workspaces,
                                                   lyapunov_algorithm = lyapunov_algorithm,
                                                   initial_guess = initial_covariance)
-    G0 = reshape(g0 + Λ * (Pz * z0), nz, nE)
 
     R = last(rrule(quadratic_kalman_recursion, fsys.𝒜, fsys.c, fsys.QH, g0, Λ, Hm,
-                   Matrix(data_in_deviations), fsys.𝒞, Pz, z0, Σ0, nz, nE,
+                   Matrix(data_in_deviations), fsys.𝒞, Pz, z0, Σ0, nz, fsys.nExo,
                    presample_periods, -Inf))(∂ll)
     𝒜̄ = copy(R[2]::AbstractArray); c̄ = copy(R[3]::AbstractArray); Q̄H = copy(R[4]::AbstractArray)
     ḡ0 = copy(R[5]::AbstractArray); Λ̄ = copy(R[6]::AbstractArray); Ȳ = copy(R[8]::AbstractArray)
     z̄0 = copy(R[11]::AbstractArray); Σ̄0 = copy(R[12]::AbstractArray)
+
+    Ā1_initial, Ḡ1_initial = quadratic_kalman_stationary_pullback!(𝒜̄, c̄, Q̄H, ḡ0, Λ̄, z̄0, Σ̄0, fsys, g0, Λ, Pz, z0, Σ0, Σ1;
+                                                                    workspaces = workspaces,
+                                                                    lyapunov_algorithm = lyapunov_algorithm)
+
+    P̄S1 = zeros(size(sys.PS1))
+    if reduced !== nothing
+        𝒜̄, c̄, Q̄H, ḡ0, Λ̄ = quadratic_kalman_lift_cotangents!(P̄S1, sys, reduced, g0_full, Λ_full,
+                                                              𝒜̄, c̄, Q̄H, ḡ0, Λ̄)
+    end
+
+    S̄1, S̄2 = quadratic_kalman_system_pullback!(P̄S1, sys, 𝒜̄, c̄, Q̄H, ḡ0, Λ̄, Ā1_initial, Ḡ1_initial)
+
+    return S̄1, S̄2, Ȳ
+end
+
+# Adjoint of the ergodic mean and covariance which start the recursion. Adds to the cotangents of the
+# augmented system and returns those of the first-order block, which only enter the initial covariance.
+function quadratic_kalman_stationary_pullback!(𝒜̄, c̄, Q̄H, ḡ0, Λ̄, z̄0, Σ̄0, fsys, g0, Λ, Pz, z0, Σ0, Σ1;
+                                               workspaces = nothing,
+                                               lyapunov_algorithm::Symbol = :doubling)
+    nP, nE, nz, r1 = fsys.nPast, fsys.nExo, fsys.nz, fsys.r1
+    G0 = reshape(g0 + Λ * (Pz * z0), nz, nE)
 
     # Σ0 = 𝒜Σ0𝒜' + Q0  ⇒  X solves X = 𝒜'X𝒜 + Σ̄0
     X = qkf_lyapunov(Matrix(fsys.𝒜'), (Σ̄0 + Σ̄0') / 2; workspaces = workspaces,
@@ -1309,14 +1387,13 @@ function quadratic_kalman_pullback(sys, data_in_deviations, Hm, presample_period
     λ = (Matrix{Float64}(ℒ.I(nz)) - fsys.𝒜)' \ z̄0
     c̄ .+= λ; 𝒜̄ .+= λ * z0'
 
-    P̄S1 = zeros(size(sys.PS1))
-    if reduced !== nothing
-        𝒜̄, c̄, Q̄H, ḡ0, Λ̄ = quadratic_kalman_lift_cotangents!(P̄S1, sys, reduced, g0_full, Λ_full,
-                                                              𝒜̄, c̄, Q̄H, ḡ0, Λ̄)
-    end
-    nr, nP, nE, na, nq, nz = sys.nr, sys.nPast, sys.nExo, sys.na, sys.nq, sys.nz
-    r1, r2, rq = sys.r1, sys.r2, sys.rq
+    return Ā1_initial, Ḡ1_initial
+end
 
+# Adjoint of `build_quadratic_kalman_system_from_constants` and `quadratic_kalman_affine_G`
+function quadratic_kalman_system_pullback!(P̄S1, sys, 𝒜̄, c̄, Q̄H, ḡ0, Λ̄, Ā1_initial, Ḡ1_initial)
+    nP, nE, nq, nz = sys.nPast, sys.nExo, sys.nq, sys.nz
+    r1, r2, rq = sys.r1, sys.r2, sys.rq
 
     S̄1 = zeros(size(sys.S1)); S̄2 = zeros(size(sys.S2))
     V̄ = zeros(size(sys.V))
@@ -1372,7 +1449,7 @@ function quadratic_kalman_pullback(sys, data_in_deviations, Hm, presample_period
     P̄S1 .+= V̄ * sys.S'
     S̄1  .+= sys.P' * P̄S1
 
-    return S̄1, S̄2, Ȳ
+    return S̄1, S̄2
 end
 
 

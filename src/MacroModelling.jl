@@ -124,8 +124,9 @@ const ParameterType = Union{Nothing,
                             Vector{Float64} } where S <: AbstractString
 
 # Break points: parameter values by period, either with parameters in rows and periods in
-# columns, or as a dictionary from period to parameter values.
-const BreakPointType = Union{KeyedArray, AbstractDict{Int}}
+# columns, or as a dictionary from period to parameter values. Periods are integers, dates, or
+# (as a `KeyedArray`) any other label of the periods in the data.
+const BreakPointType = Union{KeyedArray, AbstractDict{<:Union{Int, Dates.TimeType}}}
 
 # Type for steady state function argument
 # Accepts a function, `nothing` (explicitly clear)

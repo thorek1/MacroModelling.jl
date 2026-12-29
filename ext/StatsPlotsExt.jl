@@ -365,12 +365,14 @@ function build_extended_palette(attributes_redux::Dict; total_pal_len::Int = 100
     mapreduce(x -> StatsPlots.coloralpha.(orig_pal, alpha_reduction_factor ^ x), vcat, 0:(total_pal_len ÷ length(orig_pal)) - 1) |> StatsPlots.palette
 end
 
-# Break points as text for the comparison of inputs, e.g. "α = 0.4 (t = 5), 0.3 (t = 30)"
-function break_point_label(break_points::BreakPointType)
+# Break points as text for the comparison of inputs, e.g. "α = 0.4 (t = 5), 0.3 (t = 30)". `data_periods` are the labels of the periods in the data.
+function break_point_label(break_points::BreakPointType; data_periods = Int[])
     values_by_name = Dict{String, Vector{String}}()
 
-    for (period, values) in parse_break_points(break_points), (name, value) in values
-        push!(get!(values_by_name, replace_indices_in_symbol(name), String[]), string(value) * " (t = " * string(period) * ")")
+    for (period, values) in parse_break_points(break_points, data_periods = data_periods), (name, value) in values
+        label = period ∈ eachindex(data_periods) ? data_periods[period] : period
+
+        push!(get!(values_by_name, replace_indices_in_symbol(name), String[]), string(value) * " (t = " * string(label) * ")")
     end
 
     return join([name * " = " * join(values_by_name[name], ", ") for name in sort!(collect(keys(values_by_name)))], "; ")
@@ -749,7 +751,7 @@ function estimates_with_break_points(𝓂::ℳ,
     forecast = nothing
 
     if forecast_periods > 0
-        last_parameters = Dict(0 => collect(merge(last.(parse_break_points(break_points))...)))
+        last_parameters = Dict(0 => collect(merge(last.(parse_break_points(break_points, data_periods = axiskeys(data, 2)))...)))
 
         forecast = get_irf(𝓂;
                             parameters = last_parameters,
@@ -958,8 +960,6 @@ function plot_model_estimates(𝓂::ℳ,
     extended_x_axis = x_axis
 
     if parameters isa BreakPointType
-        @assert !mc "`marginal_contribution = true` is not available with break points."
-
         variables_to_plot, shocks_to_plot, decomposition, data_in_deviations, forecast_irf, reference_steady_state, steady_state_path = estimates_with_break_points(𝓂, data, obs_idx, parameters;
                                                                                                         forecast_periods = forecast_periods,
                                                                                                         forecast_options = forecast_options,
@@ -972,6 +972,8 @@ function plot_model_estimates(𝓂::ℳ,
                                                                                                         initial_covariance = initial_covariance,
                                                                                                         measurement_error = measurement_error,
                                                                                                         shock_decomposition = shock_decomposition,
+                                                                                                        marginal_contribution = mc,
+                                                                                                        particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                                                                         opts = opts)
     else
         variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; extra_kw...)
@@ -1032,7 +1034,7 @@ function plot_model_estimates(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
-                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :warmup_iterations => warmup_iterations,
@@ -1680,6 +1682,8 @@ function plot_model_estimates!(𝓂::ℳ,
                                                                                                         initial_covariance = initial_covariance,
                                                                                                         measurement_error = measurement_error,
                                                                                                         shock_decomposition = false,
+                                                                                                        marginal_contribution = false,
+                                                                                                        particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                                                                         opts = opts)
     else
         variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; particle_kw...)
@@ -1731,7 +1735,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
-                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :warmup_iterations => warmup_iterations,

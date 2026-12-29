@@ -1741,6 +1741,7 @@ end
                                 ::Val{:inversion}; # filter
                                 starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
+                                warmup_shocks_buffer::Matrix{Float64} = zeros(0, 0), # receives the shocks before the first period
                                 smooth::Bool = true,
                                 opts::CalculationOptions = merge_calculation_options())
     # Initialize constants at entry point
@@ -1810,6 +1811,7 @@ end
                 return variables, shocks, zeros(0,0), decomposition
             end
             warmup_shocks = reshape(x_warmup, T.nExo, warmup_iterations)
+            isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, warmup_shocks, 1, T.nExo * n_warm)
 
             for i in 1:n_warm
                 mul_dense!(state, 𝐒₁, vcat(state[T.past_not_future_and_mixed_idx], warmup_shocks[:,i]))
@@ -1834,6 +1836,7 @@ end
             end
         
             warmup_shocks = reshape(x_warmup, T.nExo, warmup_iterations)
+            isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, warmup_shocks, 1, T.nExo * n_warm)
         
             for i in 1:n_warm
                 mul_dense!(state, 𝐒₁, vcat(state[T.past_not_future_and_mixed_idx], warmup_shocks[:,i]))
@@ -1927,6 +1930,7 @@ end
                                 ::Val{:inversion}; # filter
                                 starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
+                                warmup_shocks_buffer::Matrix{Float64} = zeros(0, 0), # receives the shocks before the first period
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
                                 opts::CalculationOptions = merge_calculation_options())
@@ -2055,6 +2059,7 @@ end
         end
 
         warmup_shocks = reshape(x_warmup, n_exo, warmup_iterations)
+        isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, warmup_shocks, 1, T.nExo * n_warm)
         @inbounds for w in 1:n_warm
             copyto!(aug_state, 1, state, 1, n_past)
             aug_state[n_past + 1] = 1.0
@@ -2235,6 +2240,7 @@ end
                                 ::Val{:inversion}; # filter
                                 starting_state::Union{Nothing,Vector{Vector{Float64}}} = nothing,
                                 warmup_iterations::Int = 0,
+                                warmup_shocks_buffer::Matrix{Float64} = zeros(0, 0), # receives the shocks before the first period
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
                                 marginal_contribution::Bool = false,
@@ -2378,6 +2384,7 @@ end
         end
 
         joint_warmup_shocks = reshape(x_warmup, n_exo, warmup_iterations)
+        isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, joint_warmup_shocks, 1, T.nExo * n_warm)
         @inbounds for w in 1:n_warm
             xw = view(joint_warmup_shocks, :, w)
 
@@ -2647,6 +2654,7 @@ end
                                 ::Val{:inversion}; # filter
                                 starting_state::Union{Nothing,Vector{Float64}} = nothing,
                                 warmup_iterations::Int = 0,
+                                warmup_shocks_buffer::Matrix{Float64} = zeros(0, 0), # receives the shocks before the first period
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
                                 opts::CalculationOptions = merge_calculation_options())
@@ -2800,6 +2808,7 @@ end
         end
 
         joint_warmup_shocks = reshape(x_warmup, n_exo, warmup_iterations)
+        isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, joint_warmup_shocks, 1, T.nExo * n_warm)
         @inbounds for w in 1:n_warm
             xw = view(joint_warmup_shocks, :, w)
             copyto!(aug_state, 1, state, 1, n_past)
@@ -3066,6 +3075,7 @@ end
                                 ::Val{:inversion}; # filter
                                 starting_state::Union{Nothing,Vector{Vector{Float64}}} = nothing,
                                 warmup_iterations::Int = 0,
+                                warmup_shocks_buffer::Matrix{Float64} = zeros(0, 0), # receives the shocks before the first period
                                 filter_algorithm::Symbol = :LagrangeNewton,
                                 smooth::Bool = true,
                                 marginal_contribution::Bool = false,
@@ -3237,6 +3247,7 @@ end
         end
 
         joint_warmup_shocks = reshape(x_warmup, n_exo, warmup_iterations)
+        isempty(warmup_shocks_buffer) || copyto!(warmup_shocks_buffer, 1, joint_warmup_shocks, 1, T.nExo * n_warm)
         @inbounds for w in 1:n_warm
             xw = view(joint_warmup_shocks, :, w)
 

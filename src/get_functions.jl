@@ -354,8 +354,6 @@ And data, 4×2×40 Array{Float64, 3}:
     end
 
     if parameters isa BreakPointType
-        @assert !marginal_contribution "`marginal_contribution = true` is not available with break points."
-
         estimates = filter_data_with_break_points(𝓂, data, parameters;
                                                     algorithm = algorithm,
                                                     filter = filter,
@@ -366,13 +364,15 @@ And data, 4×2×40 Array{Float64, 3}:
                                                     initial_covariance = initial_covariance,
                                                     measurement_error = measurement_error,
                                                     shock_decomposition = true,
+                                                    marginal_contribution = marginal_contribution,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                     opts = opts)
 
         if !use_workspaces; 𝓂.workspaces = orig_ws; end
 
         ensure_name_display_constants!(𝓂)
 
-        axis2 = vcat(𝓂.constants.post_complete_parameters.exo_axis_with_subscript, pruning ? [:Nonlinearities] : Symbol[], :Break_points, :Initial_values)
+        axis2 = vcat(𝓂.constants.post_complete_parameters.exo_axis_with_subscript, pruning && !marginal_contribution ? [:Nonlinearities] : Symbol[], :Break_points, :Initial_values)
 
         return KeyedArray(estimates.decomposition[:, 1:end-1, :];  Variables = 𝓂.constants.post_complete_parameters.var_axis, Shocks = axis2, Periods = 1:size(estimates.variables, 2))
     end
@@ -559,6 +559,8 @@ And data, 1×40 Matrix{Float64}:
                                                     initial_covariance = initial_covariance,
                                                     measurement_error = measurement_error,
                                                     shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                     opts = opts)
 
         if !use_workspaces; 𝓂.workspaces = orig_ws; end
@@ -742,6 +744,8 @@ And data, 4×40 Matrix{Float64}:
                                                     initial_covariance = initial_covariance,
                                                     measurement_error = measurement_error,
                                                     shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                     opts = opts)
 
         if !use_workspaces; 𝓂.workspaces = orig_ws; end
@@ -1069,6 +1073,8 @@ And data, 4×40 Matrix{Float64}:
                                                     initial_covariance = initial_covariance,
                                                     measurement_error = measurement_error,
                                                     shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                     opts = opts)
 
         if !use_workspaces; 𝓂.workspaces = orig_ws; end
