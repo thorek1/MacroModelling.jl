@@ -11,7 +11,7 @@ Parses the model equations and assigns them to an object.
 - `ex`: equations
 
 # Optional arguments to be placed between `𝓂` and `ex`
-- `max_obc_horizon` [Default: `40`, Type: `Int`]: maximum length of anticipated shocks and corresponding unconditional forecast horizon over which the occasionally binding constraint is to be enforced. Increase this number if no solution is found to enforce the constraint.
+- `max_obc_horizon` [Default: `40`, Type: `Int`]: unconditional forecast horizon over which the occasionally binding constraint is to be enforced. Increase this number if no solution is found to enforce the constraint.
 
 Variables must be defined with their time subscript in square brackets.
 Endogenous variables can have the following:
@@ -105,7 +105,6 @@ macro model(𝓂, ex...)
                 zeros(0,0), # third_order_derivatives_parameters
                 zeros(0,0), # third_order_derivatives_SS_and_pars
                 zeros(0,0), # first_order_solution_matrix
-                zeros(0,0), # first_order_obc_solution_matrix
                 Dict{Int, PiecewiseObcSolution}(), # piecewise_obc_solutions
                 zeros(0,0), # qme_solution
                 Float64[],  # second_order_stochastic_steady_state
@@ -136,8 +135,6 @@ macro model(𝓂, ex...)
                 jacobian_functions(x->x, x->x, x->x),
                 hessian_functions(x->x, x->x, x->x),
                 third_order_derivatives_functions(x->x, x->x, x->x),
-                x->x, # obc_violation
-                Tuple{Int,Int,Float64}[], # obc_constraint_info
                 false, # functions_written
             ),
             SolveCounters(),

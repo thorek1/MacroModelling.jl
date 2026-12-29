@@ -56,19 +56,13 @@ end
                                 generalised_irf_warmup_iterations::Int,
                                 generalised_irf_draws::Int,
                                 enforce_obc::Bool,
-                                algorithm::Symbol,
-                                obc_algorithm::Symbol = DEFAULT_OBC_ALGORITHM)
+                                algorithm::Symbol)
 
     if enforce_obc
-        obc_update = if obc_algorithm == :piecewise
-            piecewise_obc_state_update(𝓂, algorithm)
-        else
-            (present_states, present_shocks, state_update) -> obc_state_update(present_states, present_shocks, state_update, 𝓂, algorithm)
-        end
+        obc_update = piecewise_obc_state_update(𝓂, algorithm)
 
         if generalised_irf
-            return girf(state_update,
-                        obc_update,
+            return obc_girf(obc_update,
                         initial_state,
                         level,
                         𝓂.constants;
@@ -80,8 +74,7 @@ end
                         warmup_periods = generalised_irf_warmup_iterations,
                         draws = generalised_irf_draws)
         else
-            return irf(state_update,
-                        obc_update,
+            return obc_irf(obc_update,
                         initial_state,
                         level,
                         𝓂.constants;
@@ -119,8 +112,7 @@ end
 end
 
 
-function irf(state_update::Function, 
-    obc_state_update::Function,
+function obc_irf(state_update::Function,
     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}}, 
     level::Vector{Float64},
     constants::constants; 
@@ -148,14 +140,12 @@ function irf(state_update::Function,
     if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
 
-        shock_history[contains.(string.(T.exo),"ᵒᵇᶜ"),:] .= 0
-
         Y = zeros(T.nVars,periods,1)
 
         past_states = initial_state
         
         for t in 1:periods
-            past_states, past_shocks, solved  = obc_state_update(past_states, shock_history[:,t], state_update)
+            past_states, solved = state_update(past_states, shock_history[:,t])
 
             if !solved @warn "No solution in period: $t" end#. Possible reasons: 1. infeasability 2. too long spell of binding constraint. To address the latter try setting max_obc_horizon to a larger value (default: 40): @model <name> max_obc_horizon=40 begin ... end" end
 
@@ -164,8 +154,6 @@ function irf(state_update::Function,
             if !always_solved break end
 
             Y[:,t,1] = pruning ? sum(past_states) : past_states
-
-            shock_history[:,t] = past_shocks
         end
 
         return KeyedArray(Y[var_idx,:,:] .+ level[var_idx];  Variables = axis1, Periods = 1:periods, Shocks = [:simulate])
@@ -177,7 +165,7 @@ function irf(state_update::Function,
         past_states = initial_state
         
         for t in 1:periods
-            past_states, _, solved  = obc_state_update(past_states, shck, state_update)
+            past_states, solved = state_update(past_states, shck)
 
             if !solved @warn "No solution in period: $t" end#. Possible reasons: 1. infeasability 2. too long spell of binding constraint. To address the latter try setting max_obc_horizon to a larger value (default: 40): @model <name> max_obc_horizon=40 begin ... end" end
 
@@ -201,7 +189,7 @@ function irf(state_update::Function,
             past_states = initial_state
             
             for t in 1:periods
-                past_states, past_shocks, solved = obc_state_update(past_states, shock_history[:,t], state_update)
+                past_states, solved = state_update(past_states, shock_history[:,t])
 
                 if !solved @warn "No solution in period: $t" end#. Possible reasons: 1. infeasability 2. too long spell of binding constraint. To address the latter try setting max_obc_horizon to a larger value (default: 40): @model <name> max_obc_horizon=40 begin ... end" end
 
@@ -210,8 +198,6 @@ function irf(state_update::Function,
                 if !always_solved break end
 
                 Y[:,t,i] = pruning ? sum(past_states) : past_states
-
-                shock_history[:,t] = past_shocks
             end
         end
 
@@ -251,8 +237,6 @@ end
 
     if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
-
-        shock_history[contains.(string.(T.exo),"ᵒᵇᶜ"),:] .= 0
 
         Y = zeros(T.nVars,periods,1)
 
@@ -466,8 +450,7 @@ function girf(state_update::Function,
 end
 
 
-function girf(state_update::Function,
-    obc_state_update::Function,
+function obc_girf(state_update::Function,
     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}}, 
     level::Vector{Float64}, 
     constants::constants; 
@@ -486,8 +469,6 @@ function girf(state_update::Function,
 
     if shocks == :simulate
         shock_history = randn(T.nExo,periods) * shock_size
-        
-        shock_history[contains.(string.(T.exo),"ᵒᵇᶜ"),:] .= 0
 
 
         shock_idx = Int[1]
@@ -510,11 +491,10 @@ function girf(state_update::Function,
             initial_state_copy² = deepcopy(initial_state_copy)
 
             warmup_shocks = randn(T.nExo)
-            warmup_shocks[contains.(string.(T.exo), "ᵒᵇᶜ")] .= 0
 
             # --- warmup ---
             for i_w in 1:warmup_periods
-                initial_state_copy², _, solved = obc_state_update(initial_state_copy², warmup_shocks, state_update)
+                initial_state_copy², solved = state_update(initial_state_copy², warmup_shocks)
                 if !solved
                     # @warn "No solution in warmup period: $i_w"
                     ok = false
@@ -528,7 +508,6 @@ function girf(state_update::Function,
             Y₂ = zeros(T.nVars, periods + 1)
 
             baseline_noise = randn(T.nExo)
-            baseline_noise[contains.(string.(T.exo), "ᵒᵇᶜ")] .= 0
 
             if shocks ∉ [:simulate, :none] && shocks isa Union{Symbol_input, String_input}
                 shock_history = zeros(T.nExo, periods)
@@ -540,7 +519,7 @@ function girf(state_update::Function,
 
             # --- period 1 ---
             if pruning
-                initial_state_copy², _, solved = obc_state_update(initial_state_copy², baseline_noise, state_update)
+                initial_state_copy², solved = state_update(initial_state_copy², baseline_noise)
 
                 initial_state₁ = deepcopy(initial_state_copy²)
                 initial_state₂ = deepcopy(initial_state_copy²)
@@ -550,27 +529,26 @@ function girf(state_update::Function,
                 Y₁[:, 1] = initial_state_copy² |> sum
                 Y₂[:, 1] = initial_state_copy² |> sum
             else
-                Y₁[:, 1], _, solved = obc_state_update(initial_state_copy², baseline_noise, state_update)
+                Y₁[:, 1], solved = state_update(initial_state_copy², baseline_noise)
                 if !solved continue end
 
-                Y₂[:, 1], _, solved = obc_state_update(initial_state_copy², baseline_noise, state_update)
+                Y₂[:, 1], solved = state_update(initial_state_copy², baseline_noise)
                 if !solved continue end
             end
 
             # --- remaining periods ---
             for t in 1:periods
                 baseline_noise = randn(T.nExo)
-                baseline_noise[contains.(string.(T.exo), "ᵒᵇᶜ")] .= 0
 
                 if pruning
-                    initial_state₁, _, solved = obc_state_update(initial_state₁, baseline_noise, state_update)
+                    initial_state₁, solved = state_update(initial_state₁, baseline_noise)
                     if !solved
                         # @warn "No solution in period: $t"
                         ok = false
                         break
                     end
 
-                    initial_state₂, _, solved = obc_state_update(initial_state₂, baseline_noise + shock_history[:, t], state_update)
+                    initial_state₂, solved = state_update(initial_state₂, baseline_noise + shock_history[:, t])
                     if !solved
                         # @warn "No solution in period: $t"
                         ok = false
@@ -580,14 +558,14 @@ function girf(state_update::Function,
                     Y₁[:, t + 1] = initial_state₁ |> sum
                     Y₂[:, t + 1] = initial_state₂ |> sum
                 else
-                    Y₁[:, t + 1], _, solved = obc_state_update(Y₁[:, t], baseline_noise, state_update)
+                    Y₁[:, t + 1], solved = state_update(Y₁[:, t], baseline_noise)
                     if !solved
                         # @warn "No solution in period: $t"
                         ok = false
                         break
                     end
 
-                    Y₂[:, t + 1], _, solved = obc_state_update(Y₂[:, t], baseline_noise + shock_history[:, t], state_update)
+                    Y₂[:, t + 1], solved = state_update(Y₂[:, t], baseline_noise + shock_history[:, t])
                     if !solved
                         # @warn "No solution in period: $t"
                         ok = false

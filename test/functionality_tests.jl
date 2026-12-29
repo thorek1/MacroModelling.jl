@@ -132,7 +132,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             
             if length(m2.constants.post_model_macro.exo) > 3
                 n_shocks_influence_var = vec(sum(abs.(sol2[end-length(m2.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_violation) > 0 ? 2 : end]]
+                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_constraints) > 0 ? 2 : end]]
             else
                 var_idxs = [1]
             end
@@ -159,7 +159,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             
             if length(m.constants.post_model_macro.exo) > 3
                 n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
             else
                 var_idxs = [1]
             end
@@ -1049,7 +1049,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             sol = get_solution(m2)
             # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m2.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_constraints) > 0 ? 2 : end]]
 
 
             stst  = get_irf(m2, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec
@@ -1103,7 +1103,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             sol = get_solution(m)
             # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
 
 
             stst  = get_irf(m, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec
@@ -1518,7 +1518,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         
         if length(m.constants.post_model_macro.exo) > 3
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
         elseif length(m.constants.post_model_macro.var) == 17
             var_idxs = [5]
         else
@@ -1543,7 +1543,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         boundary_cov = boundary_coverage_data(data_in_levels; n_periods = min(size(data_in_levels, 2), 12))
         ff_boundary_cov = boundary_coverage_data(data_in_levels; n_periods = min(size(data_in_levels, 2), 8))
 
-        if isempty(m.equations.obc_violation)
+        if isempty(m.equations.obc_constraints)
             clear_solution_caches!(m, algorithm)
             check_filter_free_boundary_cases(m, ff_boundary_cov, old_params;
                                              algorithm = algorithm,
@@ -1981,7 +1981,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
 
         if length(m.constants.post_model_macro.exo) > 3
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
         elseif length(m.constants.post_model_macro.var) == 17
             var_idxs = [5]
         else
@@ -2087,7 +2087,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         sol = get_solution(m)
         # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
         n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-        var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+        var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
 
 
         stst  = get_irf(m, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec

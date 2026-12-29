@@ -52,20 +52,19 @@ function piecewise_obc_residual(𝓂, algorithm, scale, start, regime)
     before[tax] = 0.002 * scale
 
     shock = innovation -> innovation * (T.exo .== :e)
-    full = values -> (all_variables = zeros(T.nVars); all_variables[sol.vars] = values; all_variables)
 
     today, regimes, misfit = MacroModelling.piecewise_obc_step(sol, [before], shock(0.3), nothing)
 
     @test length(regimes) >= 2 && regimes[1] == regime
     @test misfit < 1e-3
 
-    x = full(vec(today))
+    x = vec(today)
 
     euler, inflation = 0.0, 0.0
     for (node, weight) in ((0.0, 2 / 3), (sqrt(3), 1 / 6), (-sqrt(3), 1 / 6))
         next, next_regimes, _ = MacroModelling.piecewise_obc_step(sol, [x], shock(node), nothing)
         @test next_regimes == regimes[2:end]
-        x′ = full(vec(next)) + nsss
+        x′ = vec(next) + nsss
         euler += weight * exp(-x′[y] - x′[p])
         inflation += weight * (exp(x′[p]) - 1)
     end
@@ -158,13 +157,24 @@ end
             @test path(algorithm, ignore_obc = true)[2, 1] < 1.006
         end
 
-        # At first order both methods have the same solution.
-        @test isapprox(path(:first_order), path(:first_order, obc_algorithm = :anticipated_shocks), rtol = 1e-6)
-
-        # Both also agree where no constraint binds.
+        # Where no constraint binds, the solution is that of the model.
         shocks ./= 100
         for algorithm in PIECEWISE_OBC_ALGORITHMS
             @test isapprox(path(algorithm), path(algorithm, ignore_obc = true), rtol = 1e-10)
         end
+    end
+    # The constraints of an existing model are not parsed a second time.
+    @testset "Update equations" begin
+        𝓂 = Gali_2015_chapter_3_obc
+        path = () -> get_irf(𝓂, parameters = :R̄ => 1.006, shocks = :eps_z, shock_size = 4, variables = [:R, :Y], levels = true)
+
+        before = path()
+        update_equations!(𝓂, "C[0] = Y[0]", "C[0] = Y[0] + 0 * A[0]")
+        @test isapprox(path(), before, rtol = 1e-10)
+
+        # A second constraint, which does not bind
+        update_equations!(𝓂, "M_real[0] = Y[0] / R[0] ^ η", "M_real[0] = max(0.5, Y[0] / R[0] ^ η)")
+        @test length(𝓂.equations.obc_constraints) == 2
+        @test isapprox(path(), before, rtol = 1e-10)
     end
 end

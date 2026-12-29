@@ -108,7 +108,7 @@ mutable struct equations
     dynamic::Vector{Expr}
     steady_state::Vector{Expr}
     steady_state_aux::Vector{Expr}
-    obc_violation::Vector{Expr}
+    obc_constraints::Vector{Tuple{Int, Int, Float64}}
     calibration::Vector{Expr}
     calibration_no_var::Vector{Expr}
     calibration_parameters::Vector{Symbol}
@@ -909,7 +909,6 @@ mutable struct valid_for_caches
     hessian::Vector{Float64}
     third_order_derivatives::Vector{Float64}
     first_order_solution::Vector{Float64}
-    first_order_obc_solution::Vector{Float64}
     piecewise_obc_solutions::Vector{Float64}
     second_order_solution::Vector{Float64}
     pruned_second_order_solution::Vector{Float64}
@@ -947,7 +946,6 @@ valid_for_caches() = valid_for_caches(
     Float64[],
     Float64[],
     Float64[],
-    Float64[],
     Int[],
     Float64[],
     Int[],
@@ -956,16 +954,15 @@ valid_for_caches() = valid_for_caches(
 
 
 """
-An occasionally binding constraint on the reduced system of a
-`PiecewiseObcSolution`. All positions are rows of the reduced system.
+An occasionally binding constraint of a `PiecewiseObcSolution`. All positions are
+positions of variables, except for `equation`.
 
 The distance to a constraint is positive on the side where it is slack. It is
 `binding_constant + sign * active` in a period in which the constraint binds
 and `slack_constant + slack_slope * slack_row` in a period in which it does not.
 """
 struct PiecewiseObcConstraint
-    equation::Int                 # equation Χ[0] = max(χˡ[0], χʳ[0]) (or min)
-    maximum::Int                  # Χ
+    equation::Int                 # equation max(χˡ[0], χʳ[0]) = 0 (or min)
     active::Int                   # argument that holds at the steady state
     inactive::Int                 # the other argument
     sign::Float64                 # +1 for max, -1 for min
@@ -988,15 +985,13 @@ end
 
 """
 Piecewise perturbation solution of order 1 to 3 of a model with occasionally
-binding constraints (see `piecewise_perturbation.jl`). The reduced system leaves
-out the anticipated constraint shocks and the variables that carry them.
+binding constraints (see `piecewise_perturbation.jl`).
 """
 struct PiecewiseObcSolution
     order::Int
-    vars::Vector{Int}                              # variables of the model in the reduced system
-    exos::Vector{Int}                              # shocks of the model in the reduced system
-    lead_rows::Vector{Int}
-    state_rows::Vector{Int}
+    lead_rows::Vector{Int}                         # variables that enter with a lead
+    state_rows::Vector{Int}                        # variables that enter with a lag
+    n_shocks::Int
     ∇₊::Matrix{Float64}
     ∇₀::Matrix{Float64}
     ∇₋ₑ::Matrix{Float64}                           # derivatives in [states; σ; shocks]
@@ -1055,7 +1050,6 @@ mutable struct caches
     # Policy function coefficient matrices (𝐒₁, 𝐒₂, 𝐒₃)
     # =========================================================================
     first_order_solution_matrix::Matrix{<: Real}           # 𝐒₁ - first order policy
-    first_order_obc_solution_matrix::Matrix{<: Real}       # Ŝ₁ - first order OBC policy
     piecewise_obc_solutions::Dict{Int, PiecewiseObcSolution} # piecewise solutions by order
     qme_solution::Matrix{<: Real}                          # Quadratic matrix eqn solution
     second_order_stochastic_steady_state::Vector{<: Real}  # E[x] deviation from NSSS (2nd)
@@ -1120,9 +1114,6 @@ mutable struct model_functions
     jacobian::jacobian_functions
     hessian::hessian_functions
     third_order_derivatives::third_order_derivatives_functions
-    # OBC-related functions
-    obc_violation::Function
-    obc_constraint_info::Vector{Tuple{Int, Int, Float64}}
     # Whether all functions have been written/compiled
     functions_written::Bool
 end

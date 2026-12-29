@@ -46,9 +46,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
 
     model_ex = remove_nothing(model_ex::Expr)::Expr
 
-    model_ex = parse_occasionally_binding_constraints(model_ex::Expr, max_obc_horizon = max_obc_horizon)::Expr
-    
-    # obc_shock_bounds = Tuple{Symbol, Bool, Float64}[]
+    model_ex = parse_occasionally_binding_constraints(model_ex::Expr)::Expr
 
     # write down dynamic equations and add auxiliary variables for leads and lags > 1
     for (i,arg) in enumerate(model_ex.args)
@@ -769,7 +767,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
         dyn_eqs_vec,
         ss_eqs_vec,
         ss_aux_eqs_vec,
-        Expr[],            # obc_violation
+        obc_constraints(T.var),
         calib_eqs_vec,     # calibration (filled later by @parameters)
         Expr[],            # calibration_no_var
         Symbol[],          # calibration_parameters
@@ -1161,11 +1159,6 @@ function process_parameter_definitions(parameter_block_in::Expr, pmm::post_model
     # calib_eq_parameters, calib_equations, calib_equations_list,
     # calib_equations_no_var_list, ss_calib_list, par_calib_list,
     # par_no_var_calib_rhs_list, par_no_var_calib_list, bounds.
-
-    if any(contains.(string.(pmm.var), "ᵒᵇᶜ"))
-        push!(calib_parameters, :activeᵒᵇᶜshocks)
-        push!(calib_values, 0)
-    end
 
     pars_and_vars = [pmm.parameters_in_equations; pmm.var]
     calib_parameters, calib_values = expand_indices(calib_parameters, calib_values, pars_and_vars)
