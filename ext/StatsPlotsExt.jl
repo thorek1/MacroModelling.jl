@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -276,7 +276,7 @@ function compare_args_and_kwargs(dicts::Vector{S}) where S <: Dict
         diffs = Dict{Symbol,Any}()
         if N == 1
             for k in keys(dicts[1])
-                k in (:plot_data, :plot_type) && continue
+                k in (:plot_data, :plot_type, :steady_state_path) && continue
                 v = dicts[1][k]
                 if v isa Dict
                     diffs[k] = compare_args_and_kwargs([v])
@@ -293,7 +293,7 @@ function compare_args_and_kwargs(dicts::Vector{S}) where S <: Dict
     all_keys = reduce(union, keys.(dicts))
 
     for k in all_keys
-        if k in [:plot_data, :plot_type]
+        if k in [:plot_data, :plot_type, :steady_state_path]
             continue
         end
 
@@ -363,6 +363,17 @@ end
 function build_extended_palette(attributes_redux::Dict; total_pal_len::Int = 100, alpha_reduction_factor::Float64 = 0.7)
     orig_pal = StatsPlots.palette(attributes_redux[:palette])
     mapreduce(x -> StatsPlots.coloralpha.(orig_pal, alpha_reduction_factor ^ x), vcat, 0:(total_pal_len ÷ length(orig_pal)) - 1) |> StatsPlots.palette
+end
+
+# Break points as text for the comparison of inputs, e.g. "α = 0.4 (t = 5), 0.3 (t = 30)"
+function break_point_label(break_points::BreakPointType)
+    values_by_name = Dict{String, Vector{String}}()
+
+    for (period, values) in parse_break_points(break_points), (name, value) in values
+        push!(get!(values_by_name, replace_indices_in_symbol(name), String[]), string(value) * " (t = " * string(period) * ")")
+    end
+
+    return join([name * " = " * join(values_by_name[name], ", ") for name in sort!(collect(keys(values_by_name)))], "; ")
 end
 
 function process_rename_dictionary(rename_dictionary::AbstractDict, 𝓂::ℳ)
@@ -2165,7 +2176,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - $PERIODS®
 - $SHOCKS®
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC))
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $SHOCK_SIZE®
@@ -2219,7 +2230,7 @@ function plot_irf(𝓂::ℳ;
                     periods::Int = DEFAULT_PERIODS, 
                     shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCKS_EXCLUDING_OBC, 
                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC,
-                    parameters::ParameterType = nothing,
+                    parameters::Union{ParameterType, BreakPointType} = nothing,
                     steady_state_function::SteadyStateFunctionType = missing,
                     label::Union{Real, String, Symbol} = DEFAULT_LABEL,
                     show_plots::Bool = DEFAULT_SHOW_PLOTS,
@@ -2268,50 +2279,75 @@ function plot_irf(𝓂::ℳ;
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
-    solve!(𝓂, 
-            parameters = parameters, 
-            steady_state_function = steady_state_function,
-            opts = opts, 
-            dynamics = true, 
-            algorithm = algorithm, 
-            obc = occasionally_binding_constraints || obc_shocks_included)
-
-    reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
-    
     initial_state_input = copy(initial_state)
 
-    initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
+    if parameters isa BreakPointType
+        deviations, steady_states, reference_steady_state = compute_break_point_responses(𝓂,
+                                    parameters,
+                                    initial_state;
+                                    periods = periods,
+                                    shocks = shocks,
+                                    shock_idx = shock_idx,
+                                    shock_history = shock_history,
+                                    shock_size = shock_size,
+                                    negative_shock = negative_shock,
+                                    generalised_irf = generalised_irf,
+                                    enforce_obc = occasionally_binding_constraints,
+                                    obc_shocks_included = obc_shocks_included,
+                                    algorithm = algorithm,
+                                    steady_state_function = steady_state_function,
+                                    opts = opts)
+
+        # plot relative to the steady state before the first break point
+        Y = (deviations .+ steady_states .- reference_steady_state)[var_idx, :, :]
+
+        steady_state_path = steady_states[var_idx, :]
+    else
+        solve!(𝓂, 
+                parameters = parameters, 
+                steady_state_function = steady_state_function,
+                opts = opts, 
+                dynamics = true, 
+                algorithm = algorithm, 
+                obc = occasionally_binding_constraints || obc_shocks_included)
+
+        reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
+
+        initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
     
 
-    if occasionally_binding_constraints
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-    elseif obc_shocks_included
-        @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
+        if occasionally_binding_constraints
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
+        elseif obc_shocks_included
+            @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
 
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-    else
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
-    end
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
+        else
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
+        end
 
-    level = zeros(𝓂.constants.post_model_macro.nVars)
+        level = zeros(𝓂.constants.post_model_macro.nVars)
 
-    Y = compute_irf_responses(𝓂,
-                                state_update,
-                                initial_state,
-                                level;
-                                periods = periods_extended,
-                                shocks = shocks,
-                                variables = variables,
-                                shock_size = shock_size,
-                                negative_shock = negative_shock,
-                                generalised_irf = generalised_irf,
-                                generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
-                                generalised_irf_draws = generalised_irf_draws,
-                                enforce_obc = occasionally_binding_constraints,
-                                algorithm = algorithm)
+        Y = compute_irf_responses(𝓂,
+                                    state_update,
+                                    initial_state,
+                                    level;
+                                    periods = periods_extended,
+                                    shocks = shocks,
+                                    variables = variables,
+                                    shock_size = shock_size,
+                                    negative_shock = negative_shock,
+                                    generalised_irf = generalised_irf,
+                                    generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
+                                    generalised_irf_draws = generalised_irf_draws,
+                                    enforce_obc = occasionally_binding_constraints,
+                                    algorithm = algorithm)
 
-    if !generalised_irf || occasionally_binding_constraints
-        Y = Y .+ SSS_delta[var_idx]
+        if !generalised_irf || occasionally_binding_constraints
+            Y = Y .+ SSS_delta[var_idx]
+        end
+
+        steady_state_path = nothing
     end
 
     shock_dir = negative_shock ? "Shock⁻" : "Shock⁺"
@@ -2351,6 +2387,7 @@ function plot_irf(𝓂::ℳ;
     variable_names_display = variable_names_display[var_sort_perm]
     
     Y = Y[var_sort_perm, :, :]
+    steady_state_path = isnothing(steady_state_path) ? nothing : steady_state_path[var_sort_perm, :]
 
     processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
 
@@ -2366,6 +2403,7 @@ function plot_irf(𝓂::ℳ;
                            :shocks => shocks,
                            :variables => variables,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :algorithm => algorithm,
                            :shock_size => shock_size,
                            :negative_shock => negative_shock,
@@ -2382,6 +2420,7 @@ function plot_irf(𝓂::ℳ;
 
                            :plot_data => Y,
                            :reference_steady_state => reference_steady_state[var_idx],
+                           :steady_state_path => steady_state_path,
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
                            :rename_dictionary => processed_rename_dictionary
@@ -2411,7 +2450,7 @@ function plot_irf(𝓂::ℳ;
             if !(all(isapprox.(Y[i,:,shock],0,atol = eps(Float32))))
                 variable_name = variable_names_display[i]
 
-                push!(pp, standard_subplot(Y[i,:,shock], SS, variable_name, gr_back, pal = pal))
+                push!(pp, standard_subplot(Y[i,:,shock], SS, variable_name, gr_back, pal = pal, steady_state_path = isnothing(steady_state_path) ? nothing : steady_state_path[i,:]))
 
                 if !(plot_count % plots_per_page == 0)
                     plot_count += 1
@@ -2495,6 +2534,7 @@ function standard_subplot(irf_data::AbstractVector{S},
                             variable_name::R, 
                             gr_back::Bool;
                             pal::StatsPlots.ColorPalette = StatsPlots.palette(:auto),
+                            steady_state_path::Union{Nothing, AbstractVector{S}} = nothing,
                             xvals = 1:length(irf_data)) where {S <: AbstractFloat, R <: Union{String, Symbol}}
     finite_vals = filter(isfinite, irf_data)
     can_dual_axis = gr_back && !isempty(finite_vals) && all((finite_vals .+ steady_state) .> eps(Float32)) && (steady_state > eps(Float32))
@@ -2509,9 +2549,17 @@ function standard_subplot(irf_data::AbstractVector{S},
                         color = pal[1],
                         label = "")
                         
-    StatsPlots.hline!([steady_state], 
-                        color = :black, 
-                        label = "")
+    if isnothing(steady_state_path)
+        StatsPlots.hline!([steady_state], 
+                            color = :black, 
+                            label = "")
+    else
+        StatsPlots.plot!(xvals,
+                            steady_state_path,
+                            seriestype = :steppost,
+                            color = :black, 
+                            label = "")
+    end
 
     lo, hi = StatsPlots.ylims(p)
 
@@ -2547,6 +2595,7 @@ function standard_subplot(::Val{:compare},
                             same_ss::Bool; 
                             xvals = 1:maximum(length.(irf_data)),
                             has_data::Bool = false,
+                            steady_state_paths::Vector = fill(nothing, length(irf_data)),
                             pal::StatsPlots.ColorPalette = StatsPlots.palette(:auto),
                             transparency::Float64 = DEFAULT_TRANSPARENCY) where {S <: AbstractFloat, R <: Union{String, Symbol}}
     plot_dat = []
@@ -2602,6 +2651,17 @@ function standard_subplot(::Val{:compare},
                         label = "")
     end
 
+    for (i, path) in enumerate(steady_state_paths)
+        if !isnothing(path)
+            StatsPlots.plot!(1:length(path),
+                            (same_ss || has_data) ? path : path .- steady_state[i],
+                            seriestype = :steppost,
+                            linestyle = :dash,
+                            color = pal[mod1(i, length(pal))],
+                            label = "")
+        end
+    end
+
     lo, hi = StatsPlots.ylims(p)
 
     # if !(xvals isa UnitRange)
@@ -2637,6 +2697,7 @@ function standard_subplot(::Val{:stack},
                             color_total::Symbol = :black,
                             xvals = 1:length(irf_data[1]),
                             pal::StatsPlots.ColorPalette = StatsPlots.palette(:auto),
+                            steady_state_paths::Vector = fill(nothing, length(irf_data)), # only shown for plot_type = :compare
                             transparency::Float64 = DEFAULT_TRANSPARENCY) where S <: AbstractFloat
     plot_dat = []
     plot_ss = 0
@@ -2781,7 +2842,7 @@ This function shares most of the signature and functionality of [`plot_irf`](@re
 - $PERIODS®
 - $SHOCKS®
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC))
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $SHOCK_SIZE®
@@ -2862,7 +2923,7 @@ function plot_irf!(𝓂::ℳ;
                     periods::Int = DEFAULT_PERIODS, 
                     shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCKS_EXCLUDING_OBC, 
                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC,
-                    parameters::ParameterType = nothing,
+                    parameters::Union{ParameterType, BreakPointType} = nothing,
                     steady_state_function::SteadyStateFunctionType = missing,
                     label::Union{Real, String, Symbol} = length(irf_active_plot_container) + 1,
                     show_plots::Bool = DEFAULT_SHOW_PLOTS,
@@ -2917,50 +2978,75 @@ function plot_irf!(𝓂::ℳ;
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
-    solve!(𝓂, 
-            parameters = parameters, 
-            steady_state_function = steady_state_function,
-            opts = opts, 
-            dynamics = true, 
-            algorithm = algorithm, 
-            obc = occasionally_binding_constraints || obc_shocks_included)
-
-    reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
-    
     initial_state_input = copy(initial_state)
 
-    initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
+    if parameters isa BreakPointType
+        deviations, steady_states, reference_steady_state = compute_break_point_responses(𝓂,
+                                    parameters,
+                                    initial_state;
+                                    periods = periods,
+                                    shocks = shocks,
+                                    shock_idx = shock_idx,
+                                    shock_history = shock_history,
+                                    shock_size = shock_size,
+                                    negative_shock = negative_shock,
+                                    generalised_irf = generalised_irf,
+                                    enforce_obc = occasionally_binding_constraints,
+                                    obc_shocks_included = obc_shocks_included,
+                                    algorithm = algorithm,
+                                    steady_state_function = steady_state_function,
+                                    opts = opts)
 
+        # plot relative to the steady state before the first break point
+        Y = (deviations .+ steady_states .- reference_steady_state)[var_idx, :, :]
 
-    if occasionally_binding_constraints
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-    elseif obc_shocks_included
-        @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
-
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
+        steady_state_path = steady_states[var_idx, :]
     else
-        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
-    end
+        solve!(𝓂, 
+                parameters = parameters, 
+                steady_state_function = steady_state_function,
+                opts = opts, 
+                dynamics = true, 
+                algorithm = algorithm, 
+                obc = occasionally_binding_constraints || obc_shocks_included)
 
-    level = zeros(𝓂.constants.post_model_macro.nVars)
+        reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
 
-    Y = compute_irf_responses(𝓂,
-                                state_update,
-                                initial_state,
-                                level;
-                                periods = periods_extended,
-                                shocks = shocks,
-                                variables = variables,
-                                shock_size = shock_size,
-                                negative_shock = negative_shock,
-                                generalised_irf = generalised_irf,
-                                generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
-                                generalised_irf_draws = generalised_irf_draws,
-                                enforce_obc = occasionally_binding_constraints,
-                                algorithm = algorithm)
+        initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
 
-    if !generalised_irf || occasionally_binding_constraints
-        Y = Y .+ SSS_delta[var_idx]
+
+        if occasionally_binding_constraints
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
+        elseif obc_shocks_included
+            @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
+
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
+        else
+            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
+        end
+
+        level = zeros(𝓂.constants.post_model_macro.nVars)
+
+        Y = compute_irf_responses(𝓂,
+                                    state_update,
+                                    initial_state,
+                                    level;
+                                    periods = periods_extended,
+                                    shocks = shocks,
+                                    variables = variables,
+                                    shock_size = shock_size,
+                                    negative_shock = negative_shock,
+                                    generalised_irf = generalised_irf,
+                                    generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
+                                    generalised_irf_draws = generalised_irf_draws,
+                                    enforce_obc = occasionally_binding_constraints,
+                                    algorithm = algorithm)
+
+        if !generalised_irf || occasionally_binding_constraints
+            Y = Y .+ SSS_delta[var_idx]
+        end
+
+        steady_state_path = nothing
     end
 
     if shocks == :simulate
@@ -2986,6 +3072,7 @@ function plot_irf!(𝓂::ℳ;
     var_idx = var_idx[var_sort_perm]
     variable_names_display = variable_names_display[var_sort_perm]
     Y = Y[var_sort_perm, :, :]
+    steady_state_path = isnothing(steady_state_path) ? nothing : steady_state_path[var_sort_perm, :]
 
     processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
 
@@ -2997,6 +3084,7 @@ function plot_irf!(𝓂::ℳ;
                            :shocks => shocks,
                            :variables => variables,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                           :break_points => parameters isa BreakPointType ? break_point_label(parameters) : "none",
                            :algorithm => algorithm,
                            :shock_size => shock_size,
                            :negative_shock => negative_shock,
@@ -3012,6 +3100,7 @@ function plot_irf!(𝓂::ℳ;
                            :sylvester_algorithm => sylvester_algorithm,
                            :plot_data => Y,
                            :reference_steady_state => reference_steady_state[var_idx],
+                           :steady_state_path => steady_state_path,
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
                            :rename_dictionary => processed_rename_dictionary
@@ -3201,6 +3290,7 @@ function plot_irf!(𝓂::ℳ;
         for var in joint_non_zero_variables
             SSs = eltype(irf_active_plot_container[1][:reference_steady_state])[]
             Ys = AbstractVector{eltype(irf_active_plot_container[1][:plot_data])}[]
+            steady_state_paths = Union{Nothing, Vector{Float64}}[]
 
             for k in irf_active_plot_container
                 var_idx = findfirst(==(var), apply_custom_name.(k[:variable_names], Ref(Dict(k[:rename_dictionary]))))
@@ -3211,11 +3301,13 @@ function plot_irf!(𝓂::ℳ;
                     # we skip this iteration.
                     push!(SSs, NaN)
                     push!(Ys, zeros(max_periods))
+                    push!(steady_state_paths, nothing)
                 else
                     dat = fill(NaN, max_periods)
                     dat[1:length(k[:plot_data][var_idx,:,shock_idx])] .= k[:plot_data][var_idx,:,shock_idx]
                     push!(SSs, k[:reference_steady_state][var_idx])
                     push!(Ys, dat) # k[:plot_data][var_idx,:,shock_idx])
+                    push!(steady_state_paths, isnothing(k[:steady_state_path]) ? nothing : k[:steady_state_path][var_idx,:])
                 end
             end
             
@@ -3233,6 +3325,7 @@ function plot_irf!(𝓂::ℳ;
                                     gr_back,
                                     same_ss,
                                     pal = pal,
+                                    steady_state_paths = steady_state_paths,
                                     transparency = transparency))
             
             if !(plot_count % plots_per_page == 0)

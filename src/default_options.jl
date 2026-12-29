@@ -241,6 +241,7 @@ const DEFAULT_PLOT_ATTRIBUTES = Dict(
 const DEFAULT_ARGS_AND_KWARGS_NAMES = Dict(
     :model_name => "Model",
     :algorithm => "Algorithm",
+    :break_points => "Break points",
     :shock_names => "Shock",
     :shock_size => "Shock size",
     :negative_shock => "Negative shock",

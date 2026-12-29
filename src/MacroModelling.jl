@@ -123,6 +123,10 @@ const ParameterType = Union{Nothing,
                             Matrix{Real},
                             Vector{Float64} } where S <: AbstractString
 
+# Break points: parameter values by period, either with parameters in rows and periods in
+# columns, or as a dictionary from period to parameter values.
+const BreakPointType = Union{KeyedArray, AbstractDict{Int}}
+
 # Type for steady state function argument
 # Accepts a function, `nothing` (explicitly clear)
 const SteadyStateFunctionType = Union{Nothing, Function, Missing}

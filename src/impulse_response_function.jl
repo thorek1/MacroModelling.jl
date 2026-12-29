@@ -114,6 +114,166 @@ end
 end
 
 
+# Break points as (period, parameter values) pairs in chronological order. The first entry is
+# always period 0, i.e. the parameters which apply before the first break point.
+@unstable function parse_break_points(break_points::BreakPointType)
+    values_by_period = Dict{Int, Dict{Symbol, Float64}}(0 => Dict{Symbol, Float64}())
+
+    if break_points isa KeyedArray
+        @assert ndims(break_points) == 2 "Break points must have two dimensions: parameters in rows and periods in columns."
+
+        periods_of_change = axiskeys(break_points, 2)
+
+        @assert eltype(periods_of_change) <: Integer "The columns of the break points must be periods of type `Int`. Parameters go in rows and periods in columns."
+
+        entries = [period => [name => break_points[i, t] for (i, name) in enumerate(axiskeys(break_points, 1))] for (t, period) in enumerate(periods_of_change)]
+    else
+        entries = [period => (values isa Pair ? [values] : collect(values)) for (period, values) in break_points]
+    end
+
+    for (period, values) in entries
+        @assert period >= 0 "Break points must not have negative periods. Provided period: $period."
+
+        for value in values
+            @assert value isa Pair "Break points must be given as pairs of parameter name and value (e.g. `Dict(5 => :α => 0.4)`)."
+
+            (isnothing(value[2]) || ismissing(value[2]) || isnan(value[2])) && continue
+
+            get!(values_by_period, period, Dict{Symbol, Float64}())[replace_indices(string(value[1]))] = value[2]
+        end
+    end
+
+    return sort!(collect(values_by_period), by = first)
+end
+
+
+# Keep the level of the variables when the non-stochastic steady state changes. With pruning
+# only the first order component changes, the higher order components carry over.
+shift_state(state::Vector{Float64}, ΔNSSS::Vector{Float64}) = state + ΔNSSS
+
+shift_state(state::Vector{Vector{Float64}}, ΔNSSS::Vector{Float64}) = [state[1] + ΔNSSS, state[2:end]...]
+
+
+"""
+Simulate the model with parameters that change at given periods. The model is solved and
+simulated regime by regime, because enforcing occasionally binding constraints relies on the
+solution cached in the model.
+
+Returns the deviations from the relevant steady state of the respective regime (variables,
+periods, shocks), this steady state (variables, periods), and the relevant steady state before
+the first break point.
+"""
+@unstable function compute_break_point_responses(𝓂::ℳ,
+                                break_points::BreakPointType,
+                                initial_state::Union{Vector{<:Vector{<:Real}},Vector{<:Real}};
+                                periods::Int,
+                                shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}},
+                                shock_idx,
+                                shock_history::Matrix{Float64},
+                                shock_size::Real,
+                                negative_shock::Bool,
+                                generalised_irf::Bool,
+                                enforce_obc::Bool,
+                                obc_shocks_included::Bool,
+                                algorithm::Symbol,
+                                steady_state_function::SteadyStateFunctionType,
+                                opts::CalculationOptions)
+    @assert !generalised_irf "Generalised IRFs are not available with break points. Use `generalised_irf = false`."
+    @assert !obc_shocks_included || enforce_obc || algorithm == :first_order "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
+
+    T = 𝓂.constants.post_model_macro
+    model_parameters = 𝓂.constants.post_complete_parameters.parameters
+
+    @assert isempty(𝓂.constants.post_complete_parameters.missing_parameters) "Define all parameters before using break points. Missing: $(𝓂.constants.post_complete_parameters.missing_parameters)."
+
+    regimes = parse_break_points(break_points)
+
+    unknown_parameters = setdiff(union(keys.(last.(regimes))...), model_parameters)
+
+    @assert isempty(unknown_parameters) "Break points contain names which are not parameters of the model: $(replace_indices_in_symbol.(unknown_parameters)). Use `get_parameters(𝓂)` to list valid parameter names."
+
+    provided_shock_periods = shocks isa AbstractMatrix{Float64} ? size(shocks, 2) : 0
+
+    total_periods = periods + max(provided_shock_periods, regimes[end][1])
+
+    if shocks isa AbstractMatrix{Float64}
+        shock_histories = [hcat(shock_history[:, 1:provided_shock_periods], zeros(T.nExo, total_periods - provided_shock_periods))]
+    elseif shocks == :simulate
+        shock_histories = [randn(T.nExo, total_periods) * shock_size]
+        shock_histories[1][contains.(string.(T.exo), "ᵒᵇᶜ"), :] .= 0
+    elseif shocks == :none
+        shock_histories = [zeros(T.nExo, total_periods)]
+    else
+        shock_histories = [zeros(T.nExo, total_periods) for _ in shock_idx]
+
+        for (history, idx) in zip(shock_histories, shock_idx)
+            history[idx, 1] = negative_shock ? -shock_size : shock_size
+        end
+    end
+
+    deviations = fill(NaN, T.nVars, total_periods, length(shock_histories))
+    steady_states = zeros(T.nVars, total_periods)
+    initial_steady_state = zeros(T.nVars)
+    previous_NSSS = zeros(T.nVars)
+    states = []
+    solved = fill(true, length(shock_histories))
+
+    initial_parameter_values = copy(𝓂.parameter_values)
+
+    try
+        for (k, (period, values)) in enumerate(regimes)
+            solve!(𝓂,
+                    parameters = values,
+                    steady_state_function = k == 1 ? steady_state_function : missing,
+                    opts = opts,
+                    dynamics = true,
+                    algorithm = algorithm,
+                    obc = enforce_obc || obc_shocks_included)
+
+            @assert all(𝓂.parameter_values[findfirst(==(name), model_parameters)] == value for (name, value) in values) "Parameter values of the break point in period $period are out of bounds."
+
+            reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
+
+            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, enforce_obc || obc_shocks_included)
+
+            if k == 1
+                initial_steady_state = reference_steady_state
+                states = fill(adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state), length(shock_histories))
+            else
+                states = [shift_state(state, previous_NSSS - NSSS) for state in states]
+            end
+
+            previous_NSSS = NSSS
+
+            for t in max(period, 1):(k == length(regimes) ? total_periods : regimes[k + 1][1] - 1)
+                steady_states[:, t] = reference_steady_state
+
+                for (i, history) in enumerate(shock_histories)
+                    solved[i] || continue
+
+                    if enforce_obc
+                        states[i], _, solved[i] = obc_state_update(states[i], history[:, t], state_update, 𝓂, algorithm)
+
+                        if !solved[i]
+                            @warn "No solution in period: $t"
+                            continue
+                        end
+                    else
+                        states[i] = state_update(states[i], history[:, t])
+                    end
+
+                    deviations[:, t, i] = (states[i] isa Vector{Float64} ? states[i] : sum(states[i])) + SSS_delta
+                end
+            end
+        end
+    finally
+        copyto!(𝓂.parameter_values, initial_parameter_values)
+    end
+
+    return deviations, steady_states, initial_steady_state
+end
+
+
 function irf(state_update::Function, 
     obc_state_update::Function,
     initial_state::Union{Vector{Vector{Float64}},Vector{Float64}}, 

@@ -1731,7 +1731,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 # Keyword Arguments
 - $PERIODS®
 - $ALGORITHM®
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
 - $SHOCKS®
@@ -1789,7 +1789,7 @@ And data, 4×40×1 Array{Float64, 3}:
 @unstable function get_irf(𝓂::ℳ; 
                 periods::Int = DEFAULT_PERIODS, 
                 algorithm::Symbol = DEFAULT_ALGORITHM, 
-                parameters::ParameterType = nothing,
+                parameters::Union{ParameterType, BreakPointType} = nothing,
                 steady_state_function::SteadyStateFunctionType = missing,
                 variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
                 shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCKS_EXCLUDING_OBC,
@@ -1823,13 +1823,41 @@ And data, 4×40×1 Array{Float64, 3}:
 
     # @timeit_debug timer "Wrangling inputs" begin
 
-    shocks, negative_shock, shock_size, periods, _, _ = process_shocks_input(shocks, negative_shock, shock_size, periods, 𝓂)
+    shocks, negative_shock, shock_size, periods_extended, shock_idx, shock_history = process_shocks_input(shocks, negative_shock, shock_size, periods, 𝓂)
     
     ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
     # end # timeit_debug
+
+    if parameters isa BreakPointType
+        deviations, steady_states, _ = compute_break_point_responses(𝓂,
+                                        parameters,
+                                        initial_state;
+                                        periods = periods,
+                                        shocks = shocks,
+                                        shock_idx = shock_idx,
+                                        shock_history = shock_history,
+                                        shock_size = shock_size,
+                                        negative_shock = negative_shock,
+                                        generalised_irf = generalised_irf,
+                                        enforce_obc = occasionally_binding_constraints,
+                                        obc_shocks_included = obc_shocks_included,
+                                        algorithm = algorithm,
+                                        steady_state_function = steady_state_function,
+                                        opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        T = 𝓂.constants.post_model_macro
+
+        var_idx = parse_variables_input_to_index(variables, 𝓂.constants) |> sort
+
+        shock_names = shocks isa AbstractMatrix{Float64} ? [:Shock_matrix] : shocks ∈ (:simulate, :none) ? [shocks] : T.exo[collect(Int, shock_idx)]
+
+        return KeyedArray((levels ? deviations .+ steady_states : deviations)[var_idx,:,:];  Variables = display_names(T.var[var_idx]), Periods = 1:size(deviations, 2), Shocks = display_names(shock_names))
+    end
     
     # @timeit_debug timer "Solve model" begin
 
@@ -1868,7 +1896,7 @@ And data, 4×40×1 Array{Float64, 3}:
                                         state_update,
                                         initial_state,
                                         level;
-                                        periods = periods,
+                                        periods = periods_extended,
                                         shocks = shocks,
                                         variables = variables,
                                         shock_size = shock_size,
