@@ -157,6 +157,7 @@ struct post_model_macro
     aux_past::Vector{Symbol}
 
     ➕_vars::Vector{Symbol}
+    ➕_bounds::Dict{Symbol, Tuple{Float64, Float64}}
     
     nPresent_only::Int
     nMixed::Int
@@ -432,10 +433,31 @@ end
 
 
 """
-Pre-allocated workspace vectors and buffers for nonlinear solvers (Levenberg-Marquardt and Newton).
+Buffers used only by `trust_region` in nonlinear_solver.jl.
+Empty until the first `trust_region` call for a block, because most blocks never need it.
+"""
+mutable struct trust_region_workspace{T <: Real}
+    jacobian::Matrix{T}         # scaled Jacobian J
+    normal_matrix::Matrix{T}    # J' * J
+    factorization::Matrix{T}    # overwritten by the LU and Cholesky factorizations
+    residuals::Vector{T}        # unscaled residuals at the current point
+    scaled_residuals::Vector{T}
+    row_scale::Vector{T}
+    column_scale::Vector{T}
+    gradient::Vector{T}         # J' * scaled residuals
+    newton_step::Vector{T}
+    step::Vector{T}
+    damping::Vector{T}          # diagonal of the damping matrix
+    point::Vector{T}
+    trial_point::Vector{T}
+    at_bound::Vector{Bool}
+end
+
+"""
+Pre-allocated workspace vectors and buffers for nonlinear solvers (Levenberg-Marquardt, Newton, and trust region).
 All vectors are the same size as the problem dimension (number of unknowns).
 
-Used by `levenberg_marquardt` and `newton` in nonlinear_solver.jl.
+Used by `levenberg_marquardt`, `newton`, and `trust_region` in nonlinear_solver.jl.
 Avoids per-call allocations for temporary arrays.
 """
 mutable struct nonlinear_solver_workspace{T <: Real}
@@ -464,6 +486,9 @@ mutable struct nonlinear_solver_workspace{T <: Real}
     # Transformed bounds (for Levenberg-Marquardt with coordinate transformation)
     u_bounds::Vector{T}
     l_bounds::Vector{T}
+
+    # Trust region buffers (allocated on first use)
+    trust_region::trust_region_workspace{T}
 end
 
 
@@ -749,7 +774,6 @@ end
 
 struct ss_solve_block{T <: Real}
     ss_problem::function_and_jacobian{T}
-    extended_ss_problem::function_and_jacobian{T}
 end
 
 
@@ -844,6 +868,7 @@ mutable struct NSSSSolverWorkspace
     continuation::CircularBuffer{Vector{Vector{Float64}}} # continuation warm-start cache
     continuation_capacity::Int
     check_residual::Vector{Float64}  # for NSSS_check in get_NSSS_and_parameters (n_equations + n_calibration)
+    has_undefined_value::Bool        # solution of an equation was not finite and replaced by zero
 end
 
 
@@ -875,7 +900,7 @@ NSSSSolverWorkspace() = NSSSSolverWorkspace(
     [Float64[], Float64[Inf]],
     Float64[], Float64[], Float64[],
     Float64[], CircularBuffer{Vector{Vector{Float64}}}(1), 1,
-    Float64[],
+    Float64[], false,
 )
 
 mutable struct valid_for_caches

@@ -1490,7 +1490,8 @@ end
 
 function select_fastest_SS_solver_parameters!(𝓂::ℳ;
                                                 tol::Tolerances = Tolerances(),
-                                                n_samples::Int = 100)::Nothing
+                                                n_samples::Int = 100,
+                                                max_sampling_time::Real = 0.1)::Nothing
     @assert n_samples > 1 "n_samples must be greater than 1."
     @assert n_samples ÷ 2 >= 1 "n_samples must be at least 2."
 
@@ -1502,10 +1503,11 @@ function select_fastest_SS_solver_parameters!(𝓂::ℳ;
     solved_NSSS = 𝓂.caches.solver[end]
 
     for (i_param, p) in enumerate(DEFAULT_SOLVER_PARAMETERS)
-        times = Vector{Float64}(undef, n_samples)
+        times = Float64[]
         valid = true
         
-        for i in 1:n_samples
+        # large models take long enough for a few samples to be representative
+        while length(times) < n_samples && sum(times) < max_sampling_time
             start_time = time()
 
             reset_nsss_solver_cache!(𝓂)
@@ -1514,7 +1516,7 @@ function select_fastest_SS_solver_parameters!(𝓂::ℳ;
 
             elapsed_time = time() - start_time
 
-            times[i] = elapsed_time
+            push!(times, elapsed_time)
 
             if solution_error > tol.nsss.acceptance_tol
                 valid = false
@@ -1524,7 +1526,7 @@ function select_fastest_SS_solver_parameters!(𝓂::ℳ;
 
         if valid
             sort!(times)
-            score = times[n_samples ÷ 2]
+            score = times[(length(times) + 1) ÷ 2]
 
             if !isfinite(best_score) || score < best_score
                 best_score = score
@@ -2668,13 +2670,7 @@ function get_NSSS_and_parameters(𝓂::ℳ,
     else
         fastest_idx = 𝓂.constants.post_complete_parameters.nsss_fastest_solver_parameter_idx
         preferred_solver_parameter_idx = fastest_idx < 1 || fastest_idx > length(DEFAULT_SOLVER_PARAMETERS) ? 1 : fastest_idx
-        # A cache that holds only the guess seed (no solved point) gives the
-        # warm path nothing to continue from; it then needs the cold-start sweep.
-        no_solved_point = !cold_start && !any(c -> !isempty(c) && all(isfinite, c[end]), 𝓂.caches.solver)
         SS_and_pars, (solution_error, iters) = solve_nsss_wrapper(parameter_values, 𝓂, opts.tol, opts.verbose, cold_start, DEFAULT_SOLVER_PARAMETERS, preferred_solver_parameter_idx = preferred_solver_parameter_idx)
-        if no_solved_point && (solution_error > opts.tol.nsss.acceptance_tol || isnan(solution_error))
-            SS_and_pars, (solution_error, iters) = solve_nsss_wrapper(parameter_values, 𝓂, opts.tol, opts.verbose, true, DEFAULT_SOLVER_PARAMETERS, preferred_solver_parameter_idx = preferred_solver_parameter_idx)
-        end
     end
 
     # Update counters

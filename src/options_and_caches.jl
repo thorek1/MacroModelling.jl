@@ -222,7 +222,7 @@ end
 
 
 """
-Create a workspace for nonlinear solvers (Levenberg-Marquardt and Newton).
+Create a workspace for nonlinear solvers (Levenberg-Marquardt, Newton, and trust region).
 
 # Arguments
 - `func_buffer::Vector{T}`: Pre-allocated buffer for function evaluation
@@ -249,6 +249,26 @@ function Nonlinear_solver_workspace(func_buffer::Vector{T}, jac_buffer::Abstract
         zeros(T, n),          # factor
         zeros(T, n),          # u_bounds
         zeros(T, n),          # l_bounds
+        Trust_region_workspace(T, 0), # trust_region (allocated on first use)
+    )
+end
+
+function Trust_region_workspace(::Type{T}, n::Int) where T <: Real
+    trust_region_workspace{T}(
+        zeros(T, n, n),       # jacobian
+        zeros(T, n, n),       # normal_matrix
+        zeros(T, n, n),       # factorization
+        zeros(T, n),          # residuals
+        zeros(T, n),          # scaled_residuals
+        zeros(T, n),          # row_scale
+        zeros(T, n),          # column_scale
+        zeros(T, n),          # gradient
+        zeros(T, n),          # newton_step
+        zeros(T, n),          # step
+        zeros(T, n),          # damping
+        zeros(T, n),          # point
+        zeros(T, n),          # trial_point
+        fill(false, n),       # at_bound
     )
 end
 
@@ -2272,8 +2292,8 @@ function ensure_model_structure_constants!(constants::constants, calibration_par
         custom_ss_expand_matrix = create_selector_matrix(extended_SS_and_pars, vcat(vars_in_ss_equations, calibration_parameters))
 
         SS_and_pars_names_lead_lag = vcat(Symbol.(string.(sort(union(T.var, T.exo_past, T.exo_future)))), calibration_parameters)
-        SS_and_pars_names_no_exo = vcat(Symbol.(replace.(string.(sort(setdiff(T.var, T.exo_past, T.exo_future))), r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")), calibration_parameters)
-        SS_and_pars_no_exo_idx = Int.(indexin(unique(SS_and_pars_names_no_exo), SS_and_pars_names_lead_lag))
+        # positions of the arguments of the steady state check function and its derivatives (see write_ss_check_function!)
+        SS_and_pars_no_exo_idx = Int.(indexin(vcat(vars_in_ss_equations, calibration_parameters), SS_and_pars_names_lead_lag))
 
         vars_non_obc = T.var[.!contains.(string.(T.var), "ᵒᵇᶜ")]
         vars_idx_excluding_aux_obc = Int.(indexin(setdiff(vars_non_obc, union(T.aux, T.exo_present)), all_variables))

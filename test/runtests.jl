@@ -62,6 +62,7 @@ elseif test_set == "basic"
     include("test_second_order_schur.jl")
     include("test_symbolic_engine.jl")
     include("test_parser_edge_cases.jl")
+    include("test_nsss_solver.jl")
     include("test_basic.jl")
 elseif test_set == "system_prior_estimation"
     include("test_system_prior_estimation.jl")

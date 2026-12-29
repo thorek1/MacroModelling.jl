@@ -264,6 +264,7 @@ function build_nsss_solver!(𝓂::ℳ, b::NSSSSolverBuilder, param_prep!::Union{
         CircularBuffer{Vector{Vector{Float64}}}(1),
         1,
         zeros(Float64, length(𝓂.equations.steady_state) + length(𝓂.equations.calibration)),
+        false,
     )
     return nothing
 end
@@ -328,11 +329,9 @@ end
 
     sorted_vars = sort(Symbol.(vars_to_solve))
 
-    iii = 1
     for parss in union(𝓂.constants.post_complete_parameters.parameters, 𝓂.constants.post_parameters_macro.parameters_as_function_of_parameters)
         if :($parss) ∈ relevant_pars
             push!(calib_pars_input, :($parss))
-            iii += 1
         end
     end
 
@@ -356,7 +355,6 @@ end
 
     for var in other_vrs
         push!(other_vars_input,:($(var)))
-        iii += 1
     end
 
     parameters_and_solved_vars = vcat(calib_pars_input, other_vrs)
@@ -364,7 +362,6 @@ end
     ng = length(sorted_vars)
     np = length(parameters_and_solved_vars)
     nd = length(ss_and_aux_equations_dep)
-    nx = iii - 1
 
     𝔊 = symbolic_placeholders("𝔊", ng)
     𝔓 = symbolic_placeholders("𝔓", np)
@@ -428,39 +425,6 @@ end
 
     func_exprs = build_symbolic_function(derivatives_mat, [𝔊, 𝔓])
 
-    𝔊 = symbolic_placeholders("𝔊", ng + nx)
-
-    ext_diff = SymbolicNode[]
-    for i in 1:nx
-        push!(ext_diff, symbolic_difference(symbolic_symbol(𝔓[i]), symbolic_symbol(𝔊[ng + i])))
-    end
-    replaced_solved_vals_ext = vcat(replaced_solved_vals, ext_diff)
-
-    calc_ext_block! = build_symbolic_function(replaced_solved_vals_ext, [𝔊, 𝔓])
-
-    ϵᵉ = zeros(ng + nx)
-    ∂ext_block_∂parameters_and_solved_vars = symbolic_sparse_jacobian(replaced_solved_vals_ext, 𝔊)
-
-    lennz = nnz(∂ext_block_∂parameters_and_solved_vars)
-    if (lennz / length(∂ext_block_∂parameters_and_solved_vars) > density_threshold) || (length(∂ext_block_∂parameters_and_solved_vars) < min_length)
-        derivatives_mat_ext = convert(Matrix, ∂ext_block_∂parameters_and_solved_vars)
-        ext_buffer = zeros(Float64, size(∂ext_block_∂parameters_and_solved_vars))
-    else
-        derivatives_mat_ext = ∂ext_block_∂parameters_and_solved_vars
-        ext_buffer = similar(∂ext_block_∂parameters_and_solved_vars, Float64)
-        ext_buffer.nzval .= 1
-    end
-
-    ext_chol_buff = ext_buffer * ext_buffer'
-    ext_chol_buff += ℒ.I
-
-    ext_chol_buffer = cholesky_cache(ext_chol_buff, ϵᵉ)
-
-    ext_lu_buffer = lu_cache(ext_buffer, ϵᵉ)
-
-
-    ext_func_exprs = build_symbolic_function(derivatives_mat_ext, [𝔊, 𝔓])
-
     push!(nsss_solver_cache_init_tmp, [haskey(𝓂.constants.post_parameters_macro.guess, v) ? 𝓂.constants.post_parameters_macro.guess[v] : Inf for v in sorted_vars])
     push!(nsss_solver_cache_init_tmp, [Inf])
 
@@ -468,7 +432,7 @@ end
     ubs = Float64[]
     limit_boundaries = 1e12
 
-    for i in vcat(sorted_vars, calib_pars_input, other_vars_input)
+    for i in sorted_vars
         if haskey(𝓂.constants.post_parameters_macro.bounds,i)
             push!(lbs,𝓂.constants.post_parameters_macro.bounds[i][1])
             push!(ubs,𝓂.constants.post_parameters_macro.bounds[i][2])
@@ -481,12 +445,8 @@ end
     n_block = block_index
 
     workspace = Nonlinear_solver_workspace(ϵ, buffer, chol_buffer, lu_buffer)
-    ext_workspace = Nonlinear_solver_workspace(ϵᵉ, ext_buffer, ext_chol_buffer, ext_lu_buffer)
 
-    solve_block = ss_solve_block(
-            function_and_jacobian(calc_block!::Function, func_exprs::Function, workspace),
-            function_and_jacobian(calc_ext_block!::Function, ext_func_exprs::Function, ext_workspace)
-        )
+    solve_block = ss_solve_block(function_and_jacobian(calc_block!::Function, func_exprs::Function, workspace))
 
     return (sorted_vars = sorted_vars,
             calib_pars_input = Symbol.(calib_pars_input),
@@ -612,7 +572,7 @@ eliminated variables in reverse order.
                 too_large = false
                 for (k, other) in enumerate(remaining_eqs)
                     k == e && continue
-                    if other isa Expr && v ∈ get_symbols(other)
+                    if v ∈ symbols_of(other)
                         if has_minmax(other)
                             too_large = true
                             break
@@ -1221,15 +1181,11 @@ end
         push!(ext_param_sym_exprs, to_symbolic(bounded_param_exprs_for_sub[par]))
     end
 
-    calib_expr_replacements = Dict{Symbol, Union{Symbol, Expr}}()
+    param_replacements = Dict{Symbol, SymbolicNode}(zip(raw_param_names, ext_param_sym_exprs))
     for expr in 𝓂.equations.calibration_no_var
-        lhs = expr.args[1]
-        rhs = expr.args[2]
-        rhs_expanded = replace_symbols(rhs, calib_expr_replacements)
-        rhs_final = replace_symbols(rhs_expanded, bounded_param_exprs_for_sub)
-        calib_expr_replacements[lhs] = rhs_final
+        param_replacements[expr.args[1]] = substitute_symbolic(to_symbolic(expr.args[2]), param_replacements)
 
-        push!(ext_param_sym_exprs, to_symbolic(rhs_final))
+        push!(ext_param_sym_exprs, param_replacements[expr.args[1]])
     end
 
     param_prep_func! = build_symbolic_function(ext_param_sym_exprs, [P_raw])
@@ -1401,7 +1357,7 @@ end
                     widx = sol_name_to_index[var_name]
 
                     if (var_name ∈ 𝓂.constants.post_model_macro.➕_vars)::Bool
-                        bounds_tuple = get(𝓂.constants.post_parameters_macro.bounds, var_name, (eps(), 1e12))
+                        bounds_tuple = get(𝓂.constants.post_parameters_macro.bounds, var_name, get(𝓂.constants.post_model_macro.➕_bounds, var_name, (eps(), 1e12)))
                         lb, ub = Float64(bounds_tuple[1]), Float64(bounds_tuple[2])
 
                         eval_func! = compile_exprs_to_func([val_expr], 𝔖, 𝔓_ext, global_placeholder)
@@ -1773,6 +1729,9 @@ end
 # ============================================================================
 # Block solver helpers (moved from MacroModelling.jl — used only in NSSS pipeline)
 
+# marks entries of a guess without a value
+const UNSET_NSSS_GUESS = 1e12
+
 function update_init_buf!(init_buf::AbstractVector{T}, lbs, ubs, n_guess, ssv_val, sv_val, guess, use_ssv::Bool) where {T}
     @inbounds for i in 1:n_guess
         if use_ssv
@@ -1780,7 +1739,7 @@ function update_init_buf!(init_buf::AbstractVector{T}, lbs, ubs, n_guess, ssv_va
             init_buf[i] = ubs[i] <= one(T) ? T(0.1) : v
         else
             g = guess[i]
-            v = g < T(1e12) ? g : sv_val
+            v = g < T(UNSET_NSSS_GUESS) ? g : sv_val
             init_buf[i] = clamp(v, lbs[i], ubs[i])
         end
     end
@@ -1796,7 +1755,6 @@ end
 function solve_ss(SS_optimizer::F,
                     SS_solve_block::ss_solve_block{Float64},
                     parameters_and_solved_vars::Vector{T},
-                    closest_parameters_and_solved_vars::Vector{T},
                     lbs::Vector{T},
                     ubs::Vector{T},
                     tol::Tolerances,
@@ -1805,9 +1763,7 @@ function solve_ss(SS_optimizer::F,
                     verbose::Bool,
                     guess::Vector{T},
                     solver_params::solver_parameters,
-                    extended_problem::Bool,
-                    separate_starting_value::T)::Tuple{Vector{T}, Vector{Int}, T, T} where {F, T <: AbstractFloat}
-    ftol = tol.nsss.ftol
+                    separate_starting_value::T)::Tuple{Vector{T}, T} where {F, T <: AbstractFloat}
     n_guess = length(guess)
     init_buf = SS_solve_block.ss_problem.workspace.best_previous_guess
     use_ssv = !isnan(separate_starting_value)
@@ -1815,138 +1771,109 @@ function solve_ss(SS_optimizer::F,
     sv_val = T(solver_params.starting_value)
     update_init_buf!(init_buf, lbs, ubs, n_guess, ssv_val, sv_val, guess, use_ssv)
 
-    if !extended_problem
-        lb_core = SS_solve_block.ss_problem.workspace.l_bounds
-        ub_core = SS_solve_block.ss_problem.workspace.u_bounds
-        copyto!(lb_core, 1, lbs, 1, n_guess)
-        copyto!(ub_core, 1, ubs, 1, n_guess)
-    end
+    sol_new, info = SS_optimizer(SS_solve_block.ss_problem,
+                                    init_buf,
+                                    parameters_and_solved_vars,
+                                    lbs,
+                                    ubs,
+                                    solver_params,
+                                    tol = tol)
 
-    optimizer_init = if extended_problem
-        ext_init = SS_solve_block.extended_ss_problem.workspace.best_previous_guess
-        @inbounds begin
-            for i in 1:n_guess
-                ext_init[i] = init_buf[i]
-            end
-            for i in 1:length(closest_parameters_and_solved_vars)
-                ext_init[n_guess + i] = closest_parameters_and_solved_vars[i]
-            end
-        end
-        ext_init
-    else
-        init_buf
-    end
-
-    sol_new_tmp, info = SS_optimizer(   extended_problem ? SS_solve_block.extended_ss_problem : SS_solve_block.ss_problem,
-    # if extended_problem
-    #     function ext_function_to_optimize(guesses)
-    #         gss = guesses[1:length(guess)]
-    
-    #         parameters_and_solved_vars_guess = guesses[length(guess)+1:end]
-    
-    #         res = ss_solve_blocks(parameters_and_solved_vars, gss)
-    
-    #         return vcat(res, parameters_and_solved_vars .- parameters_and_solved_vars_guess)
-    #     end
-    # else
-    #     function function_to_optimize(guesses) ss_solve_blocks(parameters_and_solved_vars, guesses) end
-    # end
-
-    # sol_new_tmp, info = SS_optimizer(   extended_problem ? ext_function_to_optimize : function_to_optimize,
-                                        optimizer_init,
-                                        parameters_and_solved_vars,
-                                        extended_problem ? lbs : SS_solve_block.ss_problem.workspace.l_bounds,
-                                        extended_problem ? ubs : SS_solve_block.ss_problem.workspace.u_bounds,
-                                        solver_params,
-                                        tol = tol   )
-
-    sol_minimum = info[4] # isnan(sum(abs, info[4])) ? Inf : ℒ.norm(info[4])
-    
-    rel_sol_minimum = info[3]
+    sol_minimum = info[4]
     
     sol_values = SS_solve_block.ss_problem.workspace.best_current_guess
-    if isnothing(sol_new_tmp)
-        update_sol_values!(sol_values, init_buf, lbs, ubs, n_guess)
-    else
-        update_sol_values!(sol_values, sol_new_tmp, lbs, ubs, n_guess)
-    end
+    update_sol_values!(sol_values, sol_new, lbs, ubs, n_guess)
 
     total_iters[1] += info[1]
     total_iters[2] += info[2]
 
-    if sol_minimum < ftol && verbose
-        extended_problem_str = extended_problem ? "(extended problem) " : ""
+    if verbose && sol_minimum < tol.nsss.acceptance_tol
+        start_description = use_ssv ? "starting point: $separate_starting_value" : any(x -> x < UNSET_NSSS_GUESS, guess) ? "previous solution or provided guess" : "starting point: $sv_val"
 
-        if isnan(separate_starting_value)
-            starting_value_str = ""
-        else
-            starting_value_str = "and starting point: $separate_starting_value"
-        end
-
-        has_small_guess = false
-        all_small_guess = true
-        @inbounds for i in eachindex(guess)
-            is_small = guess[i] < T(1e12)
-            has_small_guess |= is_small
-            all_small_guess &= is_small
-        end
-
-        if all_small_guess && isnan(separate_starting_value)
-            any_guess_str = "previous solution, "
-        elseif has_small_guess && isnan(separate_starting_value)
-            any_guess_str = "provided guess, "
-        else
-            any_guess_str = ""
-        end
-
-        SS_solve_block.ss_problem.func(SS_solve_block.ss_problem.workspace.func_buffer, sol_values, parameters_and_solved_vars)
-        max_resid = maximum(abs, SS_solve_block.ss_problem.workspace.func_buffer)
-
-        println("Block: $n_block - Solved $(extended_problem_str) using ",string(SS_optimizer),", $(any_guess_str)$(starting_value_str); maximum residual = $max_resid")
+        println("Block: $n_block - Solved using $(string(SS_optimizer)) and $start_description; residual norm: $sol_minimum")
     end
     
-    return sol_values, total_iters, rel_sol_minimum, sol_minimum
+    return sol_values, sol_minimum
 end
 
+
+# Solver attempt: solver, index into the solver parameters, and starting point (NaN: start from the guess)
+const nsss_solver_attempt = Tuple{Symbol, Int, Float64}
+
+"""
+    nsss_solver_attempts(fail_fast_solvers_only, has_guess, n_unknowns, n_solver_parameters, preferred_solver_parameter_idx)
+
+Order in which `block_solver` tries the solvers. Levenberg-Marquardt comes first because it is faster. The trust region 
+solves large and badly scaled blocks which Levenberg-Marquardt does not solve from any starting point. Large blocks 
+therefore only try the preferred Levenberg-Marquardt parameters before the trust region.
+"""
+function nsss_solver_attempts(fail_fast_solvers_only::Bool, 
+                                has_guess::Bool, 
+                                n_unknowns::Int, 
+                                n_solver_parameters::Int, 
+                                preferred_solver_parameter_idx::Int)::Vector{nsss_solver_attempt}
+    attempts = nsss_solver_attempt[]
+
+    if has_guess
+        for algorithm in (:newton, :levenberg_marquardt, :trust_region_scaled, :trust_region)
+            push!(attempts, (algorithm, preferred_solver_parameter_idx, NaN))
+        end
+    end
+
+    if fail_fast_solvers_only return attempts end
+
+    parameter_order = sort(1:n_solver_parameters, by = !=(preferred_solver_parameter_idx))
+    n_before_trust_region = n_unknowns > 100 ? 1 : n_solver_parameters
+
+    for i in parameter_order[1:n_before_trust_region], s in (NaN, 1.206, 1.5, 0.7688, 2.0, 0.897, 0.0)
+        push!(attempts, (:levenberg_marquardt, i, s))
+    end
+
+    for s in (0.897, 0.7688, 1.5, 2.0), algorithm in (:trust_region_scaled, :trust_region)
+        push!(attempts, (algorithm, preferred_solver_parameter_idx, s))
+    end
+
+    for i in parameter_order[n_before_trust_region+1:end], s in (NaN, 1.206, 1.5, 0.7688, 2.0, 0.897, 0.0)
+        push!(attempts, (:levenberg_marquardt, i, s))
+    end
+
+    return attempts
+end
+
+
+function has_positive_variable_at_zero(sol_values::Vector{T}, lbs::Vector{T}, zero_tol::Float64)::Bool where T <: AbstractFloat
+    @inbounds for i in eachindex(lbs)
+        if 0 <= lbs[i] <= eps(T) && sol_values[i] <= zero_tol
+            return true
+        end
+    end
+    return false
+end
 
 function block_solver(parameters_and_solved_vars::Vector{T}, 
                         n_block::Int, 
                         SS_solve_block::ss_solve_block{Float64},
-                        # SS_optimizer, 
-                        # f::OptimizationFunction, 
                         guess_and_pars_solved_vars::Vector{Vector{T}}, 
                         lbs::Vector{T}, 
                         ubs::Vector{T},
                         parameters::Vector{solver_parameters},
                         preferred_solver_parameter_idx::Int,
                         fail_fast_solvers_only::Bool,
-                        cold_start::Bool,
                         verbose::Bool ;
-                        tol::Tolerances = Tolerances(),
-                        # rtol::AbstractFloat = sqrt(eps()),
-                        # timeout = 120,
-                        # starting_points::Vector{Float64} = [1.205996189998029, 0.7688, 0.897, 1.2],#, 0.9, 0.75, 1.5, -0.5, 2.0, .25]
-                        # verbose::Bool = false
+                        tol::Tolerances = Tolerances()
                         )::Tuple{Vector{T},Tuple{T, Int}} where T <: AbstractFloat
-
-    # tol = parameters[1].ftol
-    # rtol = parameters[1].rel_xtol
-
-    solved_yet = false
 
     guess = guess_and_pars_solved_vars[1]
 
     sol_values = guess
 
-    closest_parameters_and_solved_vars = sum(abs, guess_and_pars_solved_vars[2]) == Inf ? parameters_and_solved_vars : guess_and_pars_solved_vars[2]
-
-    # res = ss_solve_blocks(parameters_and_solved_vars, guess)
+    has_guess = any(x -> x < UNSET_NSSS_GUESS, guess)
 
     SS_solve_block.ss_problem.func(SS_solve_block.ss_problem.workspace.func_buffer, guess, parameters_and_solved_vars)
 
     res = SS_solve_block.ss_problem.workspace.func_buffer
 
-    sol_minimum  = ℒ.norm(res)
+    sol_minimum = has_guess ? ℒ.norm(res) : T(Inf)
 
     # Handle removable singularities: if residual contains NaN (from 0/0 forms
     # in symbolically simplified equations) but all finite residuals are below
@@ -1978,171 +1905,81 @@ function block_solver(parameters_and_solved_vars::Vector{T},
         end
     end
 
-    if !cold_start
-        if !isfinite(sol_minimum) || sol_minimum > tol.nsss.acceptance_tol
-            # ∇ = 𝒟.jacobian(x->(ss_solve_blocks(parameters_and_solved_vars, x)), backend, guess)
-
-            # ∇̂ = ℒ.lu!(∇, check = false)
-
-            SS_solve_block.ss_problem.jac(SS_solve_block.ss_problem.workspace.jac_buffer, guess, parameters_and_solved_vars)
-
-            ∇ = SS_solve_block.ss_problem.workspace.jac_buffer
-
-            sol_cache = SS_solve_block.ss_problem.workspace.lu_buffer
-            # sol_cache.A = sol_cache.alg isa 𝒮.FastLUFactorization ? copy(∇) : ∇
-            sol_cache.A = ∇
-            # copy!(sol_cache.A, ∇)
-            sol_cache.b = res
-            linear_solved = solve_linear_cache!(sol_cache)
-
-            if linear_solved
-                guess_update = sol_cache.u
-                if has_nonfinite(guess_update)
-                    rel_sol_minimum = one(T)
-                else
-                    new_guess = guess - guess_update
-                    rel_sol_minimum = ℒ.norm(guess_update) / max(ℒ.norm(new_guess), sol_minimum)
-                end
-            else
-                rel_sol_minimum = one(T)
-            end
-        else
-            rel_sol_minimum = zero(T)
-        end
-    else
-        rel_sol_minimum = one(T)
-    end
-    
     if isfinite(sol_minimum) && sol_minimum < tol.nsss.acceptance_tol
-        solved_yet = true
-
         if verbose
             println("Block: $n_block, - Solved using previous solution; residual norm: $sol_minimum")
         end
+
+        return sol_values, (sol_minimum, 0)
+    end
+
+    # the steady state of linear models written in deviations is zero; checking it costs one function evaluation
+    if !has_guess && all(<=(0), lbs) && all(>=(0), ubs)
+        zero_solution = zeros(T, length(guess))
+
+        SS_solve_block.ss_problem.func(res, zero_solution, parameters_and_solved_vars)
+
+        zero_minimum = ℒ.norm(res)
+
+        if isfinite(zero_minimum) && zero_minimum < tol.nsss.acceptance_tol
+            if verbose
+                println("Block: $n_block, - Solved at zero; residual norm: $zero_minimum")
+            end
+
+            return zero_solution, (zero_minimum, 0)
+        end
+    end
+
+    # fill the missing entries of a provided guess (e.g. auxiliary variables): minimise the residuals 
+    # over the missing entries, with the provided entries fixed by collapsed bounds
+    if has_guess && any(x -> x >= UNSET_NSSS_GUESS, guess)
+        fixed_lbs = [g < UNSET_NSSS_GUESS ? g : lb for (g, lb) in zip(guess, lbs)]
+        fixed_ubs = [g < UNSET_NSSS_GUESS ? g : ub for (g, ub) in zip(guess, ubs)]
+        initial_guess = clamp.(ones(T, length(guess)), fixed_lbs, fixed_ubs)
+
+        completed_guess, _ = trust_region(SS_solve_block.ss_problem, initial_guess, parameters_and_solved_vars, fixed_lbs, fixed_ubs, parameters[1], tol = tol)
+        copyto!(guess, completed_guess)
     end
 
     total_iters = [0,0]
     n_solver_parameters = length(parameters)
     @assert n_solver_parameters > 0 "At least one steady-state solver parameter set is required."
 
-    SS_optimizer = levenberg_marquardt
-    ext_candidates = (true, false)
-    algo_candidates = (newton, levenberg_marquardt)
+    # first solution with a variable at the limit of its domain, and its residual norm
+    degenerate_solution = T[]
+    degenerate_minimum = T(Inf)
 
-    if cold_start
-        guesses = any(x -> x < T(1e12), guess) ? [guess, fill(T(1e12), length(guess))] : [guess] # if guess were provided, loop over them, and then the starting points only
-        start_vals = fail_fast_solvers_only ? (T(NaN),) : (T(NaN), T(0.0), T(1.206), T(1.5), T(0.7688), T(2.0), T(0.897))
-        for g in guesses
-            for i in 1:n_solver_parameters
-                p = parameters[i == 1 ? preferred_solver_parameter_idx : (i <= preferred_solver_parameter_idx ? i - 1 : i)]
-                for ext in ext_candidates # try first the system where values and parameters can vary, next try the system where only values can vary
-                    for s in start_vals
-                        if !isfinite(sol_minimum) || sol_minimum > tol.nsss.acceptance_tol# || rel_sol_minimum > rtol
-                            if solved_yet continue end
+    for (algorithm, i, s) in nsss_solver_attempts(fail_fast_solvers_only, has_guess, length(guess), n_solver_parameters, preferred_solver_parameter_idx)
+        p = parameters[i]
 
-                            sol_values, total_iters, rel_sol_minimum, sol_minimum = solve_ss(SS_optimizer, SS_solve_block, parameters_and_solved_vars, closest_parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose,
-                            # sol_values, total_iters, rel_sol_minimum, sol_minimum = solve_ss(SS_optimizer, ss_solve_blocks, parameters_and_solved_vars, closest_parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose,
-                                                                g, 
-                                                                p,
-                                                                ext,
-                                                                s)
-                                                                
-                            if isfinite(sol_minimum) && sol_minimum < tol.nsss.acceptance_tol
-                                solved_yet = true
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    else !cold_start
-
-        start_vals = Vector{T}(undef, 8)
-        start_vals[1] = T(NaN)
-        start_vals[3] = T(0.0)
-        start_vals[4] = T(1.206)
-        start_vals[5] = T(1.5)
-        start_vals[6] = T(0.7688)
-        start_vals[7] = T(2.0)
-        start_vals[8] = T(0.897)
-
-        s_candidates = fail_fast_solvers_only ? @view(start_vals[1:1]) : start_vals
-        n_parameter_iters = fail_fast_solvers_only ? 1 : n_solver_parameters
-        fail_fast_parameter_idx = n_solver_parameters == 1 ? 1 : (n_solver_parameters <= preferred_solver_parameter_idx ? n_solver_parameters - 1 : n_solver_parameters)
-
-        for i in 1:n_parameter_iters
-            p = parameters[fail_fast_solvers_only ? fail_fast_parameter_idx : (i == 1 ? preferred_solver_parameter_idx : (i <= preferred_solver_parameter_idx ? i - 1 : i))]
-            start_vals[2] = T(p.starting_value)
-            for s in s_candidates
-                for algo in algo_candidates
-                    if sol_minimum > tol.nsss.acceptance_tol || !isfinite(sol_minimum) # || rel_sol_minimum > rtol
-                        if solved_yet continue end
-                        # println("Block: $n_block pre GN - $ext - $sol_minimum - $rel_sol_minimum")
-                        sol_values, total_iters, rel_sol_minimum, sol_minimum = solve_ss(algo, SS_solve_block, parameters_and_solved_vars, closest_parameters_and_solved_vars, lbs, ubs, tol, 
-                        # sol_values, total_iters, rel_sol_minimum, sol_minimum = solve_ss(algo, ss_solve_blocks, parameters_and_solved_vars, closest_parameters_and_solved_vars, lbs, ubs, tol, 
-                                                                            total_iters, 
-                                                                            n_block, 
-                                                                            false, # verbose
-                                                                            guess, 
-                                                                            p, 
-                                                                            # parameters[1],
-                                                                            false, # ext
-                                                                            # false)
-                                                                            s) 
-                        if isfinite(sol_minimum) && sol_minimum < tol.nsss.acceptance_tol # || rel_sol_minimum > rtol)
-                            solved_yet = true
-
-                            if verbose
-                                # println("Block: $n_block, - Solved with $algo using previous solution - $(indexin([ext],[false, true])[1])/2 - $ext - $sol_minimum - $rel_sol_minimum - $total_iters")
-                                println("Block: $n_block, - Solved with $algo using previous solution - $sol_minimum - $rel_sol_minimum - $total_iters")
-                            end
-                        end
-                    end
-                end
-            end
+        sol_values, sol_minimum = if algorithm == :newton
+            solve_ss(newton, SS_solve_block, parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose, guess, p, T(s))
+        elseif algorithm == :levenberg_marquardt
+            solve_ss(levenberg_marquardt, SS_solve_block, parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose, guess, p, T(s))
+        elseif algorithm == :trust_region
+            solve_ss(trust_region, SS_solve_block, parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose, guess, p, T(s))
+        else
+            solve_ss(trust_region_scaled, SS_solve_block, parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, verbose, guess, p, T(s))
         end
 
+        if isfinite(sol_minimum) && sol_minimum < tol.nsss.acceptance_tol
+            # A positive variable (e.g. the argument of a log) which is numerically zero can satisfy the equations 
+            # only because it is held at its lower bound. Prefer any other solution.
+            if fail_fast_solvers_only || !has_positive_variable_at_zero(sol_values, lbs, tol.nsss.acceptance_tol)
+                return sol_values, (sol_minimum, total_iters[1])
+            elseif isempty(degenerate_solution)
+                degenerate_solution = copy(sol_values)
+                degenerate_minimum = sol_minimum
+            end
+        end
+    end
 
-        # if sol_minimum > tol# || rel_sol_minimum > rtol
-        #     for p in unique(parameters)#[1:3] # take unique because some parameters might appear more than once
-        #         # for s in [p.starting_value, 1.206, 1.5, 0.7688, 2.0, 0.897]#, .9, .75, 1.5, -.5, 2, .25] # try first the guess and then different starting values
-        #             # for ext in [false, true] # try first the system where only values can vary, next try the system where values and parameters can vary
-        #                 if sol_minimum > tol# || rel_sol_minimum > rtol
-        #                     sol_values, total_iters, rel_sol_minimum, sol_minimum = solve_ss(SS_optimizer, ss_solve_blocks, parameters_and_solved_vars, closest_parameters_and_solved_vars, lbs, ubs, tol, total_iters, n_block, 
-        #                                                         false, # verbose
-        #                                                         guess, 
-        #                                                         p,
-        #                                                         false,
-        #                                                         false)
-        #                                                         # s)
-        #                     if !solved_yet && sol_minimum < tol# || rel_sol_minimum > rtol)     
-        #                         solved_yet = true
-        #                         if verbose
-        #                             loop1 = unique(parameters)#[1:3]
-        #                             loop2 = [p.starting_value, 1.206, 1.5, 0.7688, 2.0, 0.897]
-        #                             p_in_loop1 = findfirst(x -> x == p, loop1)
-        #                             s_in_loop2 = findfirst(x -> x == s, loop2)
-        #                             if p_in_loop1 isa Nothing
-        #                                 p_in_loop1 = 1
-        #                             end
-        #                             if s_in_loop2 isa Nothing
-        #                                 s_in_loop2 = 1
-        #                             end
-        #                             n1 = (p_in_loop1 - 1) * length(loop2) + s_in_loop2
-        #                             println("Block: $n_block, - Solved with modified Levenberg-Marquardt - $n1/$(length(loop2) *length(loop1)) - $sol_minimum - $rel_sol_minimum - $total_iters")
-        #                         end
-        #                     end 
-        #                 end
-        #             # end
-        #         # end
-        #     end
-        # end
+    if !isempty(degenerate_solution)
+        return degenerate_solution, (degenerate_minimum, total_iters[1])
     end
 
     if verbose
-        if !solved_yet
-            println("Block: $n_block, - Solution not found after $(total_iters[1]) gradient evaluations and $(total_iters[2]) function evaluations; reltol: $rel_sol_minimum - tol: $sol_minimum")
-        end
+        println("Block: $n_block, - Solution not found after $(total_iters[1]) gradient evaluations and $(total_iters[2]) function evaluations; residual norm: $sol_minimum")
     end
 
     return sol_values, (sol_minimum, total_iters[1])
@@ -2162,7 +1999,7 @@ Returns: (error, iterations, cache_entries::Vector{Vector{Float64}})
 function execute_step!(step_idx::Int,
                        sol_vec::Vector{Float64}, params_vec::Vector{Float64},
                        closest_solution::Vector{Vector{Float64}}, 𝓂::ℳ, tol::Tolerances, fail_fast_solvers_only::Bool,
-                       cold_start::Bool, solver_parameters::Vector{solver_parameters}, preferred_solver_parameter_idx::Int, verbose::Bool)::Tuple{Float64, Int, Vector{Vector{Float64}}}
+                       solver_parameters::Vector{solver_parameters}, preferred_solver_parameter_idx::Int, verbose::Bool)::Tuple{Float64, Int, Vector{Vector{Float64}}}
     
     c = 𝓂.constants.nsss_solver
     f = 𝓂.functions.nsss_solver
@@ -2201,8 +2038,9 @@ function execute_step!(step_idx::Int,
             @inbounds for j in 1:n_write
                 raw = main_buf[j]
                 widx = c.write_indices[wr[j]]
-                if !isfinite(raw)
+                if !isfinite(raw) # e.g. 0 / 0 or the logarithm of a negative number; the final check decides if zero is a solution
                     raw = sol_vec[widx]
+                    w.has_undefined_value = true
                 end
                 if !isempty(br) && c.has_bounds[br[j]]
                     clamped = clamp(raw, c.lower_bounds[br[j]], c.upper_bounds[br[j]])
@@ -2252,11 +2090,8 @@ function execute_step!(step_idx::Int,
         copy_len = min(length(cache_sol), guess_len)
         @inbounds for i in 1:copy_len
             v = cache_sol[i]
-            if !isfinite(v)
-                # No prior cached solution; use sol_vec value (starts at 0.0, filled by earlier steps)
-                v = sol_vec[c.write_indices[wr[i]]]
-            end
-            guess_buf[i] = clamp(v, c.numerical_lbs[nbr[i]], c.numerical_ubs[nbr[i]])
+            # without a previous solution or a provided guess the solvers use their own starting values
+            guess_buf[i] = isfinite(v) ? clamp(v, c.numerical_lbs[nbr[i]], c.numerical_ubs[nbr[i]]) : UNSET_NSSS_GUESS
         end
         @inbounds for i in (copy_len + 1):guess_len
             guess_buf[i] = clamp(0.5 * (c.numerical_lbs[nbr[i]] + c.numerical_ubs[nbr[i]]),
@@ -2299,8 +2134,8 @@ function execute_step!(step_idx::Int,
             solver_parameters,
             preferred_solver_parameter_idx,
             fail_fast_solvers_only,
-            cold_start,
-            verbose
+            verbose,
+            tol = tol
         )
 
         error += solution[2][1]
@@ -2349,7 +2184,7 @@ end
 
 """
     solve_nsss_steps(parameters, 𝓂, tol, verbose, fail_fast_solvers_only,
-                     closest_solution, cold_start, solver_params)
+                     closest_solution, solver_params)
 
 Solve the NSSS by executing pipeline steps in a single pass.
 
@@ -2366,7 +2201,6 @@ function solve_nsss_steps(
     verbose::Bool,
     fail_fast_solvers_only::Bool,
     closest_solution::Vector{Vector{Float64}},
-    cold_start::Bool,
     solver_params::Vector{solver_parameters},
     preferred_solver_parameter_idx::Int
 )::Tuple{Vector{Float64}, Tuple{Float64, Int}, Vector{Vector{Float64}}}
@@ -2394,12 +2228,13 @@ function solve_nsss_steps(
     nsss_solver_cache_tmp = Vector{Float64}[]
     solution_error = 0.0
     iters = 0
+    nsss_ws.has_undefined_value = false
     
     n_steps = nsss_consts.n_steps
     for step_idx in 1:n_steps
         step_error, step_iters, step_cache = execute_step!(
             step_idx, sol_vec, params_vec, closest_solution, 𝓂, tol,
-            fail_fast_solvers_only, cold_start, solver_params, preferred_solver_parameter_idx, verbose
+            fail_fast_solvers_only, solver_params, preferred_solver_parameter_idx, verbose
         )
         
         solution_error += step_error
@@ -2430,18 +2265,24 @@ function solve_nsss_steps(
     if solution_error < tol.nsss.acceptance_tol
         if any(x -> !isfinite(x), SS_and_pars)
             solution_error = Inf
-        elseif isempty(𝓂.constants.post_model_macro.➕_vars)
+        elseif isempty(𝓂.constants.post_model_macro.➕_vars) || nsss_ws.has_undefined_value
             # Cross-check against raw model equations only when no ➕ domain-safety
-            # rewrites were applied. When ➕ vars exist the step solver evaluates
+            # rewrites were applied or if the solution of an equation was not finite 
+            # and replaced by zero. When ➕ vars exist the step solver evaluates
             # max(eps(),x)-substituted equations while NSSS_check evaluates the raw
             # model equations — the residuals can legitimately differ (NaN, Inf, or
             # large finite values from log/sqrt/power at the same solution point).
             residual = nsss_ws.check_residual
             fill!(residual, 0.0)
-            𝓂.functions.NSSS_check(residual, parameters, SS_and_pars)
+            # the check takes each variable once, without the auxiliary lead, lag, and shock entries of SS_and_pars
+            check_idx = 𝓂.constants.post_complete_parameters.SS_and_pars_no_exo_idx
+            check_values = length(check_idx) == n_output ? SS_and_pars : SS_and_pars[check_idx]
+            𝓂.functions.NSSS_check(residual, parameters, check_values)
             residual_error = ℒ.norm(residual)
             if isfinite(residual_error) && residual_error > solution_error
                 solution_error = residual_error
+            elseif !isfinite(residual_error) && nsss_ws.has_undefined_value
+                solution_error = Inf
             end
         end
     end
@@ -2455,6 +2296,293 @@ function solve_nsss_steps(
     push!(nsss_solver_cache_tmp, parameters_copy)
     
     return SS_and_pars, (solution_error, iters), nsss_solver_cache_tmp
+end
+
+
+# ============================================================================
+# Calibration path: last attempt if the solvers of the single blocks fail
+# ============================================================================
+
+# start values of the calibration path, tried in this order
+const CALIBRATION_PATH_STARTS = (0.1, 0.5, 0.2, 0.05, 1.0)
+
+function evaluate_nsss_equations!(residual::Vector{Float64}, ∂equations::Matrix{Float64}, values::Vector{Float64}, parameters::Vector{Float64}, 𝓂::ℳ)::Bool
+    fill!(residual, 0.0)
+    𝓂.functions.NSSS_check(residual, parameters, values)
+
+    jacobian = 𝓂.caches.NSSS_∂equations_∂SS_and_pars
+    jacobian isa SparseMatrixCSC ? fill!(jacobian.nzval, 0.0) : fill!(jacobian, 0.0)
+    𝓂.functions.NSSS_∂equations_∂SS_and_pars(jacobian, parameters, values)
+    copyto!(∂equations, jacobian)
+
+    return all(isfinite, residual) && all(isfinite, ∂equations)
+end
+
+
+"""
+    solve_nsss_without_calibration!(values, is_linear, n_equations, parameters, 𝓂)
+
+Levenberg-Marquardt steps on the model equations with the calibrated parameters fixed at zero.
+The variables which enter nonlinearly stay close to their start values, because nothing determines
+some of the levels here. The result is a starting point for `follow_calibration_path!`, so
+the residuals do not have to reach zero. Variables which a calibration equation sets directly
+(e.g. `y[ss] = 1`) take that value at the end.
+"""
+function solve_nsss_without_calibration!(values::Vector{Float64}, is_linear::Vector{Bool}, n_equations::Int, parameters::Vector{Float64}, 𝓂::ℳ;
+                                        max_distance::Float64 = 2.0, max_evaluations::Int = 200, tol::Float64 = 1e-13)::Bool
+    vars = eachindex(is_linear)
+    n_vars = length(is_linear)
+    equations = 1:n_equations
+
+    residual = zeros(length(values))
+    ∂equations = zeros(length(values), length(values))
+    evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+
+    lbs = [is_linear[i] ? -Inf : values[i] - max_distance for i in vars]
+    ubs = [is_linear[i] ? Inf : values[i] + max_distance for i in vars]
+
+    trial = copy(values)
+    trial_residual = similar(residual)
+    trial_∂equations = similar(∂equations)
+    normal_matrix = zeros(n_vars, n_vars)
+    damped_matrix = zeros(n_vars, n_vars)
+    gradient = zeros(n_vars)
+    column_scale = fill(1e-3, n_vars)
+    damping = 1e-2
+    residual_norm = ℒ.norm(@view residual[equations])
+    improved = true
+
+    for _ in 1:max_evaluations
+        (residual_norm < tol || damping > 1e16) && break
+
+        if improved
+            jacobian = @view ∂equations[equations, vars]
+            ℒ.mul!(normal_matrix, jacobian', jacobian)
+            ℒ.mul!(gradient, jacobian', @view residual[equations])
+            for i in vars
+                column_scale[i] = max(column_scale[i], sqrt(normal_matrix[i, i]))
+            end
+        end
+
+        copyto!(damped_matrix, normal_matrix)
+        for i in vars
+            stays_at_bound = (values[i] <= lbs[i] && gradient[i] > 0) || (values[i] >= ubs[i] && gradient[i] < 0)
+            damped_matrix[i, i] += stays_at_bound ? 1e20 : damping * column_scale[i]^2
+        end
+
+        factors = ℒ.cholesky!(ℒ.Symmetric(damped_matrix), check = false)
+        improved = ℒ.issuccess(factors)
+        if improved
+            step = factors \ gradient
+            for i in vars
+                trial[i] = clamp(values[i] - step[i], lbs[i], ubs[i])
+            end
+            improved = evaluate_nsss_equations!(trial_residual, trial_∂equations, trial, parameters, 𝓂) &&
+                        ℒ.norm(@view trial_residual[equations]) < residual_norm
+        end
+
+        if improved
+            copyto!(values, trial)
+            copyto!(residual, trial_residual)
+            copyto!(∂equations, trial_∂equations)
+            residual_norm = ℒ.norm(@view residual[equations])
+            damping = max(damping / 5, 1e-15)
+        else
+            damping *= 4
+        end
+    end
+
+    for row in n_equations+1:length(values)
+        slopes = @view ∂equations[row, vars]
+        col = findfirst(!iszero, slopes)
+        if !isnothing(col) && count(!iszero, slopes) == 1 && abs(slopes[col]) == 1
+            values[col] -= residual[row] / slopes[col]
+        end
+    end
+
+    return true
+end
+
+
+# Solve the linear system of a step along the calibration path. The last row fixes the length of the step in the direction of `tangent`.
+function solve_calibration_path_system!(rhs::Vector{Float64}, bordered::Matrix{Float64}, ∂equations::Matrix{Float64}, start_residual::Vector{Float64}, tangent::Vector{Float64})::Bool
+    n = length(start_residual)
+    bordered[1:n, 1:n] .= ∂equations
+    bordered[1:n, n+1] .= start_residual
+    bordered[n+1, :] .= tangent
+
+    factors = ℒ.lu!(bordered, check = false)
+    ℒ.issuccess(factors) || return false
+    ℒ.ldiv!(factors, rhs)
+
+    return all(isfinite, rhs)
+end
+
+
+"""
+    follow_calibration_path!(values, parameters, 𝓂)
+
+Follow the solutions of `equations(values) = (1 - t) * equations(start values)` from `t = 0` to `t = 1`.
+The steps have a given length along the path (pseudo-arclength), so `t` can also decrease on the way.
+Newton steps at `t = 1` finish the search. Returns false if the path does not reach `t = 1`.
+"""
+function follow_calibration_path!(values::Vector{Float64}, parameters::Vector{Float64}, 𝓂::ℳ;
+                                    max_steps::Int = 250, max_step_size::Float64 = 64.0, min_step_size::Float64 = 1e-10, tol::Float64 = 1e-12)::Bool
+    n = length(values)
+    residual = zeros(n)
+    ∂equations = zeros(n, n)
+    bordered = zeros(n + 1, n + 1)
+    evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+
+    start_residual = copy(residual)
+    path_tol = 1e-11 * (1 + ℒ.norm(start_residual))
+
+    tangent = zeros(n + 1)
+    tangent[n+1] = 1
+    next_tangent = copy(tangent)
+    solve_calibration_path_system!(next_tangent, bordered, ∂equations, start_residual, tangent) || return false
+    tangent .= next_tangent ./ ℒ.norm(next_tangent)
+
+    point = [values; 0.0] # the last entry is t
+    trial = similar(point)
+    correction = similar(point)
+    step_size = 0.05
+    n_steps = 0
+
+    while point[n+1] < 1
+        n_steps += 1
+        (n_steps > max_steps || step_size < min_step_size) && return false
+
+        trial .= point .+ step_size .* tangent
+        converged = false
+        previous_norm = Inf
+
+        for _ in 1:8
+            copyto!(values, 1, trial, 1, n)
+            evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || break
+
+            correction[1:n] .= (1 - trial[n+1]) .* start_residual .- residual
+            correction[n+1] = 0
+            converged = ℒ.norm(correction) <= path_tol
+            converged && break
+
+            solve_calibration_path_system!(correction, bordered, ∂equations, start_residual, tangent) || break
+            correction_norm = ℒ.norm(correction)
+            correction_norm > max(step_size / 2, previous_norm) && previous_norm < Inf && break
+            previous_norm = correction_norm
+            trial .+= correction
+        end
+
+        if converged
+            fill!(next_tangent, 0)
+            next_tangent[n+1] = 1
+            converged = ℒ.norm(trial .- point) <= 3 * step_size &&
+                        solve_calibration_path_system!(next_tangent, bordered, ∂equations, start_residual, tangent)
+        end
+
+        if converged
+            copyto!(point, trial)
+            tangent .= next_tangent ./ ℒ.norm(next_tangent)
+            step_size = min(1.5 * step_size, max_step_size)
+        else
+            step_size /= 2
+        end
+    end
+
+    copyto!(values, 1, point, 1, n)
+    for _ in 1:20
+        evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂) || return false
+        ℒ.norm(residual) <= tol && break
+        factors = ℒ.lu!(∂equations, check = false)
+        ℒ.issuccess(factors) || return false
+        values .-= ℒ.ldiv!(factors, residual)
+    end
+
+    return all(isfinite, values)
+end
+
+
+"""
+    solve_nsss_by_calibration_path(parameters, 𝓂, verbose)
+
+Search the steady state of a model in which only the calibration equations determine the level of some variables,
+e.g. of a variable which follows a random walk with a calibrated drift. Without the calibration, the model equation
+of such a variable holds at every value, so the solvers of the single blocks get no information about its level from it.
+
+The search first solves the model equations with the calibrated parameters at zero, and then changes the residuals
+of the calibration equations step by step to zero (see `follow_calibration_path!`).
+
+Returns starting values for `solve_nsss_steps` in the format of the solver cache, or an empty vector if the
+model has no such variable or if the search finds no solution.
+"""
+function solve_nsss_by_calibration_path(parameters::Vector{Float64}, 𝓂::ℳ, verbose::Bool)::Vector{Vector{Float64}}
+    calibrated_parameters = 𝓂.equations.calibration_parameters
+    names = union(𝓂.constants.post_model_macro.vars_in_ss_equations_no_aux, calibrated_parameters)
+    n_values = length(names)
+    n_vars = n_values - length(calibrated_parameters)
+    n_equations = length(𝓂.equations.steady_state)
+    guess = Vector{Float64}[]
+
+    if isempty(calibrated_parameters) || n_values != n_equations + length(𝓂.equations.calibration)
+        return guess
+    end
+
+    # Three evaluations show which equations hold at every value, and which variables enter linearly
+    values = zeros(n_values)
+    residual = zeros(n_values)
+    ∂equations = zeros(n_values, n_values)
+    first_∂equations = zeros(n_values, n_values)
+    is_evaluated = fill(false, n_equations)
+    always_holds = fill(true, n_equations)
+    is_linear = fill(true, n_vars)
+
+    for (i, (base, spread)) in enumerate(((1.0, 0.1), (0.5, 0.3), (0.2, 0.05)))
+        for col in 1:n_vars
+            values[col] = base + spread * mod(col * 0.618033988749895, 1) # all values are different
+        end
+        evaluate_nsss_equations!(residual, ∂equations, values, parameters, 𝓂)
+        i == 1 && copyto!(first_∂equations, ∂equations)
+
+        for row in 1:n_equations
+            slopes = @view ∂equations[row, 1:n_vars]
+            if isfinite(residual[row]) && all(isfinite, slopes)
+                is_evaluated[row] = true
+                always_holds[row] &= abs(residual[row]) < 1e-13 && all(x -> abs(x) < 1e-13, slopes)
+            end
+        end
+
+        for col in 1:n_vars
+            is_linear[col] &= isapprox(view(∂equations, :, col), view(first_∂equations, :, col), rtol = 1e-10)
+        end
+    end
+
+    any(is_evaluated .& always_holds) || return guess
+
+    for start_value in CALIBRATION_PATH_STARTS
+        fill!(values, 0.0)
+        values[1:n_vars] .= start_value
+
+        solved = solve_nsss_without_calibration!(values, is_linear, n_equations, parameters, 𝓂) &&
+                    follow_calibration_path!(values, parameters, 𝓂)
+
+        if verbose
+            println("Calibration path from start value $start_value: $(solved ? "solved" : "no solution")")
+        end
+
+        if solved
+            c = 𝓂.constants.nsss_solver
+            solution = Dict(zip(names, values))
+            for step_idx in 1:c.n_steps
+                if c.step_types[step_idx] == NUMERICAL_STEP
+                    block_names = 𝓂.constants.post_complete_parameters.nsss_sol_names[c.write_indices[c.write_ranges[step_idx]]]
+                    push!(guess, [get(solution, name, Inf) for name in block_names], [Inf])
+                end
+            end
+            return push!(guess, copy(parameters))
+        end
+    end
+
+    return guess
 end
 
 
@@ -2485,7 +2613,7 @@ target parameters using a scaling approach, which improves convergence.
 - `𝓂`: Model structure
 - `tol`: Tolerance settings
 - `verbose`: Whether to print verbose output
-- `cold_start`: Whether this is a cold start (limits iterations to 1)
+- `cold_start`: Whether this is a cold start (one solve with all solvers and starting values, no continuation)
 - `solver_params`: Solver configuration
 
 # Keyword arguments
@@ -2557,9 +2685,8 @@ function solve_nsss_wrapper(
     @assert n_solver_parameters > 0 "At least one steady-state solver parameter set is required."
     preferred_idx = clamp(preferred_solver_parameter_idx, 1, n_solver_parameters)
 
-    while range_iters <= max_iters && !(solution_error < tol.nsss.acceptance_tol && solved_scale == 1)
+    while range_iters < max_iters && !(solution_error < tol.nsss.acceptance_tol && solved_scale == 1)
         range_iters += 1
-        fail_fast_solvers_only = range_iters > 1
 
         # Stall detection: stop if scale hasn't moved
         if abs(solved_scale - scale) < stall_tolerance
@@ -2586,9 +2713,8 @@ function solve_nsss_wrapper(
             𝓂,
             tol,
             verbose,
-            fail_fast_solvers_only,
+            !cold_start, # continuation only uses the solvers which start from the previous solution
             closest_solution,
-            cold_start,
             solver_params,
             preferred_idx
         )
@@ -2619,6 +2745,48 @@ function solve_nsss_wrapper(
         end
     end
     
+    # Continuation failed: solve at the target parameters with all solvers and starting values
+    if !cold_start
+        SS_and_pars, (solution_error, iters), nsss_solver_cache_tmp = solve_nsss_steps(
+            initial_parameters,
+            𝓂,
+            tol,
+            verbose,
+            false,
+            closest_solution_init,
+            solver_params,
+            preferred_idx
+        )
+
+        if solution_error < tol.nsss.acceptance_tol
+            push!(𝓂.caches.solver, nsss_solver_cache_tmp)
+            return SS_and_pars, (solution_error, iters)
+        end
+    end
+
+    # No steady state is known yet and the solvers of the single blocks did not find one
+    if cold_start || !all(isfinite, closest_solution_init[end])
+        calibration_path_guess = solve_nsss_by_calibration_path(initial_parameters, 𝓂, verbose)
+
+        if !isempty(calibration_path_guess)
+            SS_and_pars, (solution_error, iters), nsss_solver_cache_tmp = solve_nsss_steps(
+                initial_parameters,
+                𝓂,
+                tol,
+                verbose,
+                true,
+                calibration_path_guess,
+                solver_params,
+                preferred_idx
+            )
+
+            if solution_error < tol.nsss.acceptance_tol
+                push!(𝓂.caches.solver, nsss_solver_cache_tmp)
+                return SS_and_pars, (solution_error, iters)
+            end
+        end
+    end
+
     # Failed to converge - return zeros with matching output length
     n_output = length(𝓂.constants.post_complete_parameters.nsss_output_indices)
     SS_and_pars = nsss_ws.output_buffer
