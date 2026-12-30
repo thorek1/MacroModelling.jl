@@ -239,9 +239,12 @@ The package contains the following models in the `models` folder:
 - [Backus, Kehoe, and Kydland (1992)](https://www.jstor.org/stable/2138686) `Backus_Kehoe_Kydland_1992.jl`
 - [Baxter and King (1993)](https://www.jstor.org/stable/2117521) `Baxter_King_1993.jl`
 - [Caldara et al. (2012)](https://www.sciencedirect.com/science/article/abs/pii/S1094202511000433) `Caldara_et_al_2012.jl`
+- [Carabenciov et al. (2013)](https://www.imf.org/external/pubs/ft/wp/2013/wp1387.pdf) - GPM6 `GPM6_IMF13.jl`
 - [Christiano, Motto, and Rostagno (2014)](https://doi.org/10.1257/aer.104.1.27) `US_CMR14.jl`
+- [Darracq Pariès, Kok Sørensen, and Rodríguez-Palenzuela (2011)](https://www.ijcb.org/journal/ijcb11q4a3.htm) `EA_DKR11.jl`
 - [Erceg, Guerrieri, and Gust (2008)](https://doi.org/10.1016/j.jedc.2007.09.015) - SIGMA `G2_SIGMA08.jl`
 - [Fernández-Villaverde and Rubio-Ramírez (2006)](https://perhuaman.wordpress.com/wp-content/uploads/2014/09/a-baseline-dsge-model-jesus-fernandez-villaverde.pdf) `Fernandez_Villaverde_Rubio_Ramirez_2006.jl`
+- [Gadatsch, Hauzenberger, and Stähler (2016)](https://doi.org/10.1016/j.econmod.2015.10.038) - GEAR `DEREA_GEAR16.jl`
 - [Gali (2015)](https://press.princeton.edu/books/hardcover/9780691164786/monetary-policy-inflation-and-the-business-cycle) - Chapter 3 `Gali_2015_chapter_3_nonlinear.jl`
 - [Gali and Monacelli (2005)](https://crei.cat/wp-content/uploads/users/pages/roes8739.pdf) - CPI inflation-based Taylor rule `Gali_Monacelli_2005_CITR.jl`
 - [Gali and Monacelli (2005)](https://crei.cat/wp-content/uploads/users/pages/roes8739.pdf) - CPI inflation-based Taylor rule, nonlinear `Gali_Monacelli_2005_CITR_nonlinear.jl`
@@ -255,14 +258,19 @@ The package contains the following models in the `models` folder:
 - [Jermann and Quadrini (2012)](https://www.aeaweb.org/articles?id=10.1257/aer.102.1.238) - RBC `JQ_2012_RBC.jl`
 - [King, Plosser, and Rebelo (1988)](https://doi.org/10.1016/0304-3932%2888%2990030-X) `King_Plosser_Rebelo_1988.jl`
 - [Laxton and Pesenti (2003)](https://doi.org/10.1016/S0304-3932%2803%2900057-6) - GEM, euro area and Czech Republic `EACZ_GEM03.jl`
+- [Murchison and Rennison (2006)](https://www.oar-rao.bank-banque-canada.ca/record/1151/files/tr97.pdf) - ToTEM `CA_ToTEM10.jl`
 - [New Area-Wide Model (2008)](https://www.ecb.europa.eu/pub/pdf/scpwps/ecbwp944.pdf) - Euro Area - US `NAWM_EAUS_2008.jl`
+- [Priftis and Vogel (2016)](https://doi.org/10.1111/manc.12162) `EA_PV16.jl`
+- [Priftis and Vogel (2017)](https://doi.org/10.1007/s11079-017-9460-1) `EA_PV17.jl`
 - [QUEST3 (2009)](https://www.sciencedirect.com/science/article/abs/pii/S026499930800076X)  `QUEST3_2009.jl`
+- [Quint and Rabanal (2014)](https://www.ijcb.org/journal/ijcb14q2a8.htm) `EA_QR14.jl`
 - [Ramsey (1928)](https://doi.org/10.2307/2224098), Cass (1965), and Koopmans (1965) `Ramsey_Cass_Koopmans_1965.jl`
 - [Schmitt-Grohé and Uribe (2003)](https://www.sciencedirect.com/science/article/abs/pii/S0022199602000569) - debt premium `SGU_2003_debt_premium.jl`
 - [Schorfheide (2000)](https://onlinelibrary.wiley.com/doi/abs/10.1002/jae.582) `FS2000.jl`
 - [Smets and Wouters (2003)](https://onlinelibrary.wiley.com/doi/10.1162/154247603770383415) `SW03.jl`
 - [Smets and Wouters (2007)](https://www.aeaweb.org/articles?id=10.1257/aer.97.3.586) `SW07.jl`
 - [Solow (1956)](https://doi.org/10.2307/1884513) and Swan (1956) `Solow_Swan_1956.jl`
+- [Stähler and Thomas (2012)](https://doi.org/10.1016/j.econmod.2011.10.001) - FiMod `ESREA_FIMOD12.jl`
 - [Taylor (1993)](https://web.stanford.edu/~johntayl/MacroPolicyWorld.htm) - G7 countries `G7_TAY93.jl`
 
 ## Comparison with other packages

@@ -922,3 +922,99 @@ irf_result = get_irf(Iacoviello_2005_nonlinear, periods = 1)
 @test isapprox(irf_result([:Y, :q, :c], 1, :eĵ), [0.00794779289161973, 0.014335917778464722, 0.007729163376048746], rtol = 1e-7)
 
 Iacoviello_2005_nonlinear = nothing
+
+
+include("../models/GPM6_IMF13.jl")
+SSvals = get_SS(GPM6_IMF13, derivatives = false)
+
+@test isapprox(SSvals([:BLT_BAR_US, :G_EU, :PIE_US, :E4_PIE4_EU]), [10.65, 2.2614, 2.5, 1.9], rtol = 1e-6)
+
+irf_result = get_irf(GPM6_IMF13, shocks = :innovation_9, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :innovation_9), [0.02777034320934728, -0.34771518094932136, -0.22677454738267974], rtol = 1e-6)
+
+GPM6_IMF13 = nothing
+
+
+include("../models/EA_QR14.jl")
+SSvals = get_SS(EA_QR14, derivatives = false)
+
+@test isapprox(SSvals([:c, :varrho_s_borr, :XD2_s, :ydf_s]), [0.6477152608538311, 0.2457984693982196, -0.7793837827650393, -2.285678746778875], rtol = 1e-6)
+
+irf_result = get_irf(EA_QR14, shocks = :e_techd_s, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :e_techd_s), [4.2646672495974026e-05, -1.1414929992479584e-05, 2.8650689483139806e-06], rtol = 1e-6)
+
+EA_QR14 = nothing
+
+
+include("../models/DEREA_GEAR16.jl")
+SSvals = get_SS(DEREA_GEAR16, derivatives = false)
+
+@test isapprox(SSvals([:y_a_t, :wr_a_t, :tausc_b_t, :pi_ac_t]), [0.9406201187174589, 0.8927068842371578, 0.2459, 1.00475], rtol = 1e-6)
+
+irf_result = get_irf(DEREA_GEAR16, shocks = :nub_ethetaw, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :nub_ethetaw), [-0.0007261876837260493, 1.725685574781232e-05, -5.8063648898320876e-05], rtol = 1e-6)
+
+DEREA_GEAR16 = nothing
+
+
+include("../models/ESREA_FIMOD12.jl")
+SSvals = get_SS(ESREA_FIMOD12, derivatives = false)
+
+@test isapprox(SSvals([:Ctot, :lambdart, :fCt, :fWprot]), [0.6015215666671571, 3.053969243511614, 0.7173338331800421, 0.6526150984061461], rtol = 1e-6)
+
+irf_result = get_irf(ESREA_FIMOD12, shocks = :fiscal_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :fiscal_), [0.575759781208423, 0.405912596996253, 0.32258627952424246], rtol = 1e-6)
+
+ESREA_FIMOD12 = nothing
+
+
+include("../models/EA_PV16.jl")
+SSvals = get_SS(EA_PV16, derivatives = false)
+
+@test isapprox(SSvals([:ea_b, :ea_gs, :ea_vl, :r_f]), [2.40776283974303, 0.18, 0.24722342935734593, 9.808040651512203], rtol = 1e-6)
+
+irf_result = get_irf(EA_PV16, shocks = :interest_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :interest_), [-0.0837766245900763, -0.043074479685729174, 0.9657148664102083], rtol = 1e-6)
+
+EA_PV16 = nothing
+
+
+include("../models/EA_PV17.jl")
+SSvals = get_SS(EA_PV17, derivatives = false)
+
+@test isapprox(SSvals([:ea_b, :ea_f, :ea_vl, :r_ex_l]), [2.4233653151545607, 9.823639494983277, 0.24722789065415218, 0.6564341277559698], rtol = 1e-6)
+
+irf_result = get_irf(EA_PV17, shocks = :interest_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :interest_), [-0.0839572529107706, -0.043171161996632124, 0.9656384994590401], rtol = 1e-6)
+
+EA_PV17 = nothing
+
+
+include("../models/CA_ToTEM10.jl")
+SSvals = get_SS(CA_ToTEM10, derivatives = false)
+
+@test isapprox(SSvals([:den_w, :lhawc, :llc, :lqinv_r]), [0.8374904265123311, -1.2081242520371605, -1.2081242520371602, 0.1895456698562489], rtol = 1e-6)
+
+irf_result = get_irf(CA_ToTEM10, shocks = :lyrow_shk, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :lyrow_shk), [0.2686812179055267, 0.08184049915057476, 0.07923264730458694], rtol = 1e-6)
+
+CA_ToTEM10 = nothing
+
+
+include("../models/EA_DKR11.jl")
+SSvals = get_SS(EA_DKR11, derivatives = false)
+
+@test isapprox(SSvals([:MC, :ZW1_C, :LEV, :Debtf]), [0.7692307692307692, 0.4889904988606717, 11.11111111111111, 5.573005809977901], rtol = 1e-6)
+
+irf_result = get_irf(EA_DKR11, shocks = :fiscal_, periods = 1)
+
+@test isapprox(irf_result([:output, :inflation, :interest], 1, :fiscal_), [0.7478545748683685, 0.05062928913596828, 0.05666825326431058], rtol = 1e-6)
+
+EA_DKR11 = nothing
