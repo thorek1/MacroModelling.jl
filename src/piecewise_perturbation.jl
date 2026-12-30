@@ -259,7 +259,7 @@ function piecewise_obc_constraints(𝓂::ℳ, order::Int, ∇₁::AbstractMatrix
 
         F = dynamic[definition].args[3]
         dynamic_symbols = filter(s -> occursin(r"₍(₁|₀|₋₁|ₓ)₎$", string(s)), collect(get_symbols(F)))
-        (length(dynamic_symbols) == 1 && endswith(string(only(dynamic_symbols)), "₍₀₎")) || return plain
+        (length(dynamic_symbols) == 1 && endswith(string(only(dynamic_symbols))::String, "₍₀₎")) || return plain
 
         name = only(dynamic_symbols)
         variable = findfirst(==(Symbol(replace(string(name), "₍₀₎" => ""))), T.var)
