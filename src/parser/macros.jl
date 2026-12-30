@@ -10,9 +10,6 @@ Parses the model equations and assigns them to an object.
 - `𝓂`: name of the object to be created containing the model information.
 - `ex`: equations
 
-# Optional arguments to be placed between `𝓂` and `ex`
-- `max_obc_horizon` [Default: `40`, Type: `Int`]: maximum length of anticipated shocks and corresponding unconditional forecast horizon over which the occasionally binding constraint is to be enforced. Increase this number if no solution is found to enforce the constraint.
-
 Variables must be defined with their time subscript in square brackets.
 Endogenous variables can have the following:
 - present: `c[0]`
@@ -57,7 +54,6 @@ Parameters and variables can be indexed using curly braces: e.g. `c{H}[0]`, `eps
 macro model(𝓂, ex...)
     # parse options
     verbose = false
-    max_obc_horizon = 40
 
     for exp in ex[1:end-1]
         postwalk(x ->
@@ -65,8 +61,6 @@ macro model(𝓂, ex...)
                 x.head == :(=) ?
                     x.args[1] == :verbose && x.args[2] isa Bool ?
                         verbose = x.args[2] :
-                    x.args[1] == :max_obc_horizon && x.args[2] isa Int ?
-                        max_obc_horizon = x.args[2] :
                     begin
                         @warn "Invalid option `$(x.args[1])` ignored. See docs: `?@model` for valid options."
                         x
@@ -84,10 +78,7 @@ macro model(𝓂, ex...)
     # equation-modification reprocess pipeline. Keeping a single source of
     # truth avoids drift between the two callers.
     return quote
-        local T_macro, eqs, ℂ_set, 𝓦_set = MacroModelling.process_model_equations(
-            $(QuoteNode(model_block)),
-            $max_obc_horizon,
-        )
+        local T_macro, eqs, ℂ_set, 𝓦_set = MacroModelling.process_model_equations($(QuoteNode(model_block)))
 
         global $𝓂 = ℳ(
             $model_name,
@@ -105,7 +96,7 @@ macro model(𝓂, ex...)
                 zeros(0,0), # third_order_derivatives_parameters
                 zeros(0,0), # third_order_derivatives_SS_and_pars
                 zeros(0,0), # first_order_solution_matrix
-                zeros(0,0), # first_order_obc_solution_matrix
+                Dict{Int, PiecewiseObcSolution}(), # piecewise_obc_solutions
                 zeros(0,0), # qme_solution
                 Float64[],  # second_order_stochastic_steady_state
                 SparseMatrixCSC{Float64, Int64}(ℒ.I,0,0), # second_order_solution
@@ -135,8 +126,6 @@ macro model(𝓂, ex...)
                 jacobian_functions(x->x, x->x, x->x),
                 hessian_functions(x->x, x->x, x->x),
                 third_order_derivatives_functions(x->x, x->x, x->x),
-                x->x, # obc_violation
-                Tuple{Int,Int,Float64}[], # obc_constraint_info
                 false, # functions_written
             ),
             SolveCounters(),

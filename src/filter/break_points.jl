@@ -1508,7 +1508,7 @@ values, which include their share of the nonlinearities. The sum of all is then 
 
             shocks[:, regime_periods[k]] = regime_shocks
 
-            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, false)
+            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
 
             if k == 1
                 for shock in eachcol(warmup_shocks)
@@ -1591,7 +1591,7 @@ end
             end
         end
 
-        state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, false)
+        state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
 
         # At first order the effect of the shocks before the sample belongs to the initial values.
         if k == 1 && pruning
@@ -1705,7 +1705,7 @@ relevant steady state of the respective regime, the shocks, and this steady stat
             deviations[:, regime_periods] = forecast[1:T.nVars, :]
             implied_shocks[:, regime_periods] = forecast[T.nVars + 1:end, :]
 
-            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂, false)
+            state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
 
             for t in regime_periods
                 state = state_update(state, implied_shocks[:, t])

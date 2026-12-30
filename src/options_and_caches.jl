@@ -1550,7 +1550,6 @@ function Constants(model_struct; T::Type = Float64, S::Type = Float64)
                 # Symbol[],
                 Int[],
                 Int[],
-                Int[],
                 false,
                 1:0,
                 Int[],
@@ -1684,7 +1683,6 @@ function update_post_complete_parameters(p::post_complete_parameters; kwargs...)
         # get(kwargs, :SS_and_pars_names_no_exo, p.SS_and_pars_names_no_exo),
         get(kwargs, :SS_and_pars_no_exo_idx, p.SS_and_pars_no_exo_idx),
         get(kwargs, :vars_idx_excluding_aux_obc, p.vars_idx_excluding_aux_obc),
-        get(kwargs, :vars_idx_excluding_obc, p.vars_idx_excluding_obc),
         get(kwargs, :initialized, p.initialized),
         get(kwargs, :dyn_index, p.dyn_index),
         get(kwargs, :reverse_dynamic_order, p.reverse_dynamic_order),
@@ -2297,7 +2295,6 @@ function ensure_model_structure_constants!(constants::constants, calibration_par
 
         vars_non_obc = T.var[.!contains.(string.(T.var), "ᵒᵇᶜ")]
         vars_idx_excluding_aux_obc = Int.(indexin(setdiff(vars_non_obc, union(T.aux, T.exo_present)), all_variables))
-        vars_idx_excluding_obc = Int.(indexin(vars_non_obc, all_variables))
 
         constants.post_complete_parameters = update_post_complete_parameters(
             constants.post_complete_parameters;
@@ -2317,7 +2314,6 @@ function ensure_model_structure_constants!(constants::constants, calibration_par
             # SS_and_pars_names_no_exo = SS_and_pars_names_no_exo,
             SS_and_pars_no_exo_idx = SS_and_pars_no_exo_idx,
             vars_idx_excluding_aux_obc = vars_idx_excluding_aux_obc,
-            vars_idx_excluding_obc = vars_idx_excluding_obc,
         )
     end
 

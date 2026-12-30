@@ -44,7 +44,9 @@ jobs:
         echo $PATH
         ls -l ~/.julia/bin
         mkdir results
-        benchpkg ${{ steps.extract-package-name.outputs.package_name }} --rev="v0.1.39,v0.1.40,v0.1.41,v0.1.46,$GITHUB_SHA" --url=${{ github.event.repository.clone_url }} --bench-on="$GITHUB_SHA" --script="$PWD/benchmark/benchmarks.jl" --output-dir=results/
+        benchpkg ${{ steps.extract-package-name.outputs.package_name }} --rev="v0.1.39,v0.1.40,v0.1.41,$GITHUB_SHA" --url=${{ github.event.repository.clone_url }} --bench-on="$GITHUB_SHA" --script="$PWD/benchmark/benchmarks.jl" --output-dir=results/
+        # v0.1.46 allows Symbolics 7, but it fails with Symbolics 7.56.4
+        benchpkg ${{ steps.extract-package-name.outputs.package_name }} --rev="v0.1.46" --add="Symbolics@7.56.2" --url=${{ github.event.repository.clone_url }} --bench-on="$GITHUB_SHA" --script="$PWD/benchmark/benchmarks.jl" --output-dir=results/
     - name: Create plots from benchmarks
       run: |
         mkdir -p plots

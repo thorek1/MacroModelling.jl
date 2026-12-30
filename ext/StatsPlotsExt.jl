@@ -2,8 +2,8 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, obc_objective_optim_fun, obc_constraint_optim_fun, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®, filter_data_with_break_points, break_point_steady_states, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
-import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLES_EXCLUDING_OBC, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_SHOCKS_EXCLUDING_OBC, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_VARIABLE_SELECTION, DEFAULT_FORECAST_PERIODS
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®, filter_data_with_break_points, break_point_steady_states, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
 import LaTeXStrings
@@ -654,7 +654,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
+- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the ommitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
 - `forecast_periods` [Default: `$DEFAULT_FORECAST_PERIODS`, Type: `Int`]: number of periods of unconditional forecast to add after the last period of data. The forecast is shown as a dotted line to distinguish it from the model estimates.
@@ -787,7 +787,7 @@ function plot_model_estimates(𝓂::ℳ,
                                 particle_max_stages::Int = MacroModelling.DEFAULT_PARTICLE_MAX_STAGES,
                                 particle_mh_scale::Real = MacroModelling.DEFAULT_PARTICLE_MH_SCALE,
                                 warmup_iterations::Int = DEFAULT_WARMUP_ITERATIONS,
-                                variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
+                                variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                                 shocks::Union{Symbol_input,String_input} = DEFAULT_SHOCK_SELECTION, 
                                 presample_periods::Int = DEFAULT_PRESAMPLE_PERIODS,
                                 forecast_periods::Int = DEFAULT_FORECAST_PERIODS,
@@ -868,8 +868,8 @@ function plot_model_estimates(𝓂::ℳ,
 
     shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
 
-    if shocks ∈ [:simulate, :all_excluding_obc] 
-        @warn "Shocks input cannot be `:all_excluding_obc`, or `:simulate` in `plot_model_estimates`. Changed shocks to `:all`"
+    if shocks == :simulate
+        @warn "Shocks input cannot be `:simulate` in `plot_model_estimates`. Changed shocks to `:all`"
         shocks = :all
     end
 
@@ -1269,7 +1269,7 @@ function plot_model_estimates(𝓂::ℳ,
                 additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
                 if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
                 
-                if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - n_other_components) # not showing all shocks
+                if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - n_other_components) # not showing all shocks
                     other_shocks = ["Other shocks (net)"]
                 else
                     other_shocks = []
@@ -1349,7 +1349,7 @@ function plot_model_estimates(𝓂::ℳ,
             additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
             if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
 
-            if length(non_zero_shock_idx) < (size(decomposition,2) - sum(contains.(string.(𝓂.constants.post_model_macro.exo), "ᵒᵇᶜ")) - 2 - n_other_components) # not showing all shocks
+            if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - n_other_components) # not showing all shocks
                 other_shocks = ["Other shocks (net)"]
             else
                 other_shocks = []
@@ -1421,7 +1421,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
+- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
 - `forecast_periods` [Default: `$DEFAULT_FORECAST_PERIODS`, Type: `Int`]: number of periods of unconditional forecast to add after the last period of data. The forecast is shown as a dotted line to distinguish it from the model estimates.
@@ -1517,7 +1517,7 @@ function plot_model_estimates!(𝓂::ℳ,
                                 particle_max_stages::Int = MacroModelling.DEFAULT_PARTICLE_MAX_STAGES,
                                 particle_mh_scale::Real = MacroModelling.DEFAULT_PARTICLE_MH_SCALE,
                                 warmup_iterations::Int = DEFAULT_WARMUP_ITERATIONS,
-                                variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
+                                variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                                 shocks::Union{Symbol_input,String_input} = DEFAULT_SHOCK_SELECTION, 
                                 presample_periods::Int = DEFAULT_PRESAMPLE_PERIODS,
                                 forecast_periods::Int = DEFAULT_FORECAST_PERIODS,
@@ -1580,8 +1580,8 @@ function plot_model_estimates!(𝓂::ℳ,
 
     shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
 
-    if shocks ∈ [:simulate, :all_excluding_obc] 
-        @warn "Shocks input cannot be `:all_excluding_obc`, or `:simulate` in `plot_model_estimates`. Changed shocks to `:all`"
+    if shocks == :simulate
+        @warn "Shocks input cannot be `:simulate` in `plot_model_estimates`. Changed shocks to `:all`"
         shocks = :all
     end
 
@@ -2264,7 +2264,7 @@ Plot impulse response functions (IRFs) of the model.
 
 The left axis shows the level, and the right axis the deviation from the relevant steady state. The non-stochastic steady state is relevant for first order solutions and the stochastic steady state for higher order solutions. The horizontal black line indicates the relevant steady state. Variable names are above the subplots and the title provides information about the model, shocks and number of pages per shock.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`.
 
 # Arguments
 - $MODEL®
@@ -2324,7 +2324,7 @@ plot_irf(RBC)
 """
 function plot_irf(𝓂::ℳ;
                     periods::Int = DEFAULT_PERIODS, 
-                    shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCKS_EXCLUDING_OBC, 
+                    shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCK_SELECTION, 
                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC,
                     parameters::Union{ParameterType, BreakPointType} = nothing,
                     steady_state_function::SteadyStateFunctionType = missing,
@@ -2371,7 +2371,7 @@ function plot_irf(𝓂::ℳ;
 
     var_idx = parse_variables_input_to_index(variables, 𝓂.constants) |> unique |> sort
 
-    ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
+    ignore_obc, occasionally_binding_constraints = process_ignore_obc_flag(ignore_obc, 𝓂)
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
@@ -2391,7 +2391,6 @@ function plot_irf(𝓂::ℳ;
                                     generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
                                     generalised_irf_draws = generalised_irf_draws,
                                     enforce_obc = occasionally_binding_constraints,
-                                    obc_shocks_included = obc_shocks_included,
                                     algorithm = algorithm,
                                     steady_state_function = steady_state_function,
                                     opts = opts)
@@ -2406,23 +2405,13 @@ function plot_irf(𝓂::ℳ;
                 steady_state_function = steady_state_function,
                 opts = opts, 
                 dynamics = true, 
-                algorithm = algorithm, 
-                obc = occasionally_binding_constraints || obc_shocks_included)
+                algorithm = algorithm)
 
         reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
 
         initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
-    
 
-        if occasionally_binding_constraints
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-        elseif obc_shocks_included
-            @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
-
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-        else
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
-        end
+        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂)
 
         level = zeros(𝓂.constants.post_model_macro.nVars)
 
@@ -3019,7 +3008,7 @@ plot_irf!(RBC, shock_size = 2, plot_type = :stack)
 """
 function plot_irf!(𝓂::ℳ;
                     periods::Int = DEFAULT_PERIODS, 
-                    shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCKS_EXCLUDING_OBC, 
+                    shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCK_SELECTION, 
                     variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC,
                     parameters::Union{ParameterType, BreakPointType} = nothing,
                     steady_state_function::SteadyStateFunctionType = missing,
@@ -3072,7 +3061,7 @@ function plot_irf!(𝓂::ℳ;
 
     var_idx = parse_variables_input_to_index(variables, 𝓂.constants) |> unique |> sort
 
-    ignore_obc, occasionally_binding_constraints, obc_shocks_included = process_ignore_obc_flag(shocks, ignore_obc, 𝓂)
+    ignore_obc, occasionally_binding_constraints = process_ignore_obc_flag(ignore_obc, 𝓂)
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
@@ -3092,7 +3081,6 @@ function plot_irf!(𝓂::ℳ;
                                     generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
                                     generalised_irf_draws = generalised_irf_draws,
                                     enforce_obc = occasionally_binding_constraints,
-                                    obc_shocks_included = obc_shocks_included,
                                     algorithm = algorithm,
                                     steady_state_function = steady_state_function,
                                     opts = opts)
@@ -3107,23 +3095,13 @@ function plot_irf!(𝓂::ℳ;
                 steady_state_function = steady_state_function,
                 opts = opts, 
                 dynamics = true, 
-                algorithm = algorithm, 
-                obc = occasionally_binding_constraints || obc_shocks_included)
+                algorithm = algorithm)
 
         reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
 
         initial_state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
 
-
-        if occasionally_binding_constraints
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-        elseif obc_shocks_included
-            @assert algorithm ∉ [:pruned_second_order, :second_order, :pruned_third_order, :third_order] "Occasionally binding constraint shocks without enforcing the constraint is only compatible with first order perturbation solutions."
-
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, true)
-        else
-            state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂, false)
-        end
+        state_update, pruning = parse_algorithm_to_state_update(algorithm, 𝓂)
 
         level = zeros(𝓂.constants.post_model_macro.nVars)
 
@@ -4084,7 +4062,7 @@ The relevant steady state is plotted along with the mapping from the chosen past
 
 In the case of pruned higher order solutions there are as many (latent) state vectors as the perturbation order. The first and third order baseline state vectors are the non-stochastic steady state and the second order baseline state vector is the stochastic steady state. Deviations for the chosen state are only added to the first order baseline state. The plot shows the mapping from `σ` standard deviations (first order) added to the first order non-stochastic steady state and the present variables. Note that there is no unique mapping from the "pruned" states and the "actual" reported state. Hence, the plots shown are just one realisation of infinitely many possible mappings.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`.
 
 # Arguments
 - $MODEL®
@@ -4179,6 +4157,7 @@ function plot_solution(𝓂::ℳ,
                         parameters = parameters,
                         steady_state_function = steady_state_function,
                         ignore_obc = ignore_obc,
+                       
                         label = label,
                         show_plots = show_plots,
                         save_plots = save_plots,
@@ -4524,7 +4503,7 @@ The relevant steady state is plotted along with the mapping from the chosen past
 
 In the case of pruned higher order solutions there are as many (latent) state vectors as the perturbation order. The first and third order baseline state vectors are the non-stochastic steady state and the second order baseline state vector is the stochastic steady state. Deviations for the chosen state are only added to the first order baseline state. The plot shows the mapping from `σ` standard deviations (first order) added to the first order non-stochastic steady state and the present variables. Note that there is no unique mapping from the "pruned" states and the "actual" reported state. Hence, the plots shown are just one realisation of infinitely many possible mappings.
 
-If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced using shocks.
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`.
 
 # Arguments
 - $MODEL®
@@ -4632,9 +4611,9 @@ function plot_solution!(𝓂::ℳ,
 
     @assert algorithm ∈ [:third_order, :pruned_third_order, :second_order, :pruned_second_order, :first_order] "Invalid algorithm. Choose one of: :third_order, :pruned_third_order, :second_order, :pruned_second_order, :first_order"
 
-    ignore_obc, occasionally_binding_constraints, _ = process_ignore_obc_flag(:all_excluding_obc, ignore_obc, 𝓂)
+    ignore_obc, occasionally_binding_constraints = process_ignore_obc_flag(ignore_obc, 𝓂)
     
-    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters, obc = occasionally_binding_constraints)
+    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters)
 
     SS_and_std = get_moments(𝓂, 
                             derivatives = false,
@@ -4789,7 +4768,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - `periods` [Default: `40`, Type: `Int`]: the total number of periods is the sum of the argument provided here and the maximum of periods of the shocks or conditions argument.
 - $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
-- $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
+- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - $CONDITIONS_IN_LEVELS®
 - $ALGORITHM®
 - `label` [Default: `1`, Type: `Union{Real, String, Symbol}`]: label to attribute to this function call in the plots.
@@ -4872,7 +4851,7 @@ function plot_conditional_forecast(𝓂::ℳ,
                                     periods::Int = DEFAULT_PERIODS, 
                                     parameters::Union{ParameterType, BreakPointType} = nothing,
                                     steady_state_function::SteadyStateFunctionType = missing,
-                                    variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
+                                    variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                                     conditions_in_levels::Bool = DEFAULT_CONDITIONS_IN_LEVELS,
                                     algorithm::Symbol = DEFAULT_ALGORITHM,
                                     label::Union{Real, String, Symbol} = DEFAULT_LABEL,
@@ -5247,7 +5226,7 @@ This function shares most of the signature and functionality of [`plot_condition
 - `periods` [Default: `40`, Type: `Int`]: the total number of periods is the sum of the argument provided here and the maximum of periods of the shocks or conditions argument.
 - $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
-- $(VARIABLES®(DEFAULT_VARIABLES_EXCLUDING_OBC))
+- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - $CONDITIONS_IN_LEVELS®
 - $ALGORITHM®
 - $LABEL®
@@ -5332,7 +5311,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
                                     periods::Int = DEFAULT_PERIODS, 
                                     parameters::Union{ParameterType, BreakPointType} = nothing,
                                     steady_state_function::SteadyStateFunctionType = missing,
-                                    variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLES_EXCLUDING_OBC, 
+                                    variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                                     conditions_in_levels::Bool = DEFAULT_CONDITIONS_IN_LEVELS,
                                     algorithm::Symbol = DEFAULT_ALGORITHM,
                                     label::Union{Real, String, Symbol} = length(conditional_forecast_active_plot_container) + 1,
