@@ -389,7 +389,7 @@ And data, 4×2×40 Array{Float64, 3}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         extra_kw = merge(extra_kw, (; initial_covariance))
     end
-    if filter == :filter_free
+    if !isnothing(filter_free_shocks)
         extra_kw = merge(extra_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
     end
     ensure_name_display_constants!(𝓂)
@@ -576,7 +576,7 @@ And data, 1×40 Matrix{Float64}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         particle_kw = merge(particle_kw, (; initial_covariance))
     end
-    if filter == :filter_free
+    if !isnothing(filter_free_shocks)
         particle_kw = merge(particle_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
     end
 
@@ -746,7 +746,7 @@ And data, 4×40 Matrix{Float64}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         particle_kw = merge(particle_kw, (; initial_covariance))
     end
-    if filter == :filter_free
+    if !isnothing(filter_free_shocks)
         particle_kw = merge(particle_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
     end
 
