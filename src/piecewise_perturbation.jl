@@ -355,7 +355,7 @@ function policy_before_coefficients(sol::PiecewiseObcSolution, 𝐒′::NTuple{3
     M[:, sol.state_rows] += ∇₊ * 𝐒₁₊[:, 1:ns]
     R[:, σ] += ∇₊ * 𝐒₁₊[:, σ]
 
-    ws, _, solved, _ = factorize_lu!(Val(:FastLapack), M, nothing, (0, 0))
+    ws, _, solved, _ = factorize_lu!(Val(:FastLapack), M, FastLapackInterface.LUWs(n), (n, n)) # M is replaced by its LU factors
 
     solved || return nothing
 
@@ -608,7 +608,7 @@ function piecewise_obc_step(sol::PiecewiseObcSolution,
         end
     end
 
-    best_misfit <= largest || return nothing
+    (isnothing(best) || best_misfit > largest) && return nothing
 
     return best[1], best[2], best_misfit
 end
