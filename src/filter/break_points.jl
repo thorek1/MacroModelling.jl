@@ -89,7 +89,7 @@ function kalman_filter_with_break_points(𝐀::Vector{Matrix{R}},
             return zero(R), false, filtered
         end
 
-        iF = inv(F_lu)
+        iF = isempty(rows) ? zeros(R, 0, 0) : inv(F_lu) # Julia 1.10 cannot invert empty matrices
         v = data_in_deviations[idx, t] - u[rows]
         w = iF * v
         K = CP' * iF
