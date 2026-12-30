@@ -365,7 +365,8 @@ function build_extended_palette(attributes_redux::Dict; total_pal_len::Int = 100
     mapreduce(x -> StatsPlots.coloralpha.(orig_pal, alpha_reduction_factor ^ x), vcat, 0:(total_pal_len ÷ length(orig_pal)) - 1) |> StatsPlots.palette
 end
 
-# Transparent ± standard deviation band around the data.
+# Transparent ± standard deviation band around the data, with dashed lines at its
+# edges. Plot it after all other series, so that it lies on top of them.
 function plot_data_std_band!(p, xvals, data::AbstractVector, data_std::AbstractVector, color)
     StatsPlots.plot!(p,
                     xvals,
@@ -375,18 +376,30 @@ function plot_data_std_band!(p, xvals, data::AbstractVector, data_std::AbstractV
                     linealpha = 0,
                     label = "",
                     color = color)
+
+    for edge in (data .- data_std, data .+ data_std)
+        StatsPlots.plot!(p,
+                        xvals,
+                        edge,
+                        linestyle = :dash,
+                        linewidth = 0.5,
+                        label = "",
+                        color = color)
+    end
 end
 
 function add_data_std_band_legend!(pl, color)
     StatsPlots.plot!(pl,
                     [NaN], [NaN],
-                    seriestype = :scatter,
                     label = "Data [+σ,-σ]",
+                    linestyle = :dash,
+                    linewidth = 0.5,
                     markershape = :rect,
                     markersize = 6,
                     markeralpha = 0.18,
                     markercolor = color,
-                    markerstrokewidth = 0)
+                    markerstrokewidth = 0,
+                    color = color)
 end
 
 # Series added after `standard_subplot` can widen the left axis. Bring the right
@@ -694,7 +707,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 - $(MacroModelling.FILTER_FREE_SHOCKS®)
-- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
@@ -1108,6 +1121,7 @@ function plot_model_estimates(𝓂::ℳ,
         else
             if !(all(isapprox.(variables_to_plot[var_idx[i],periods], 0, atol = eps(Float32))))
                 SS = reference_steady_state[var_idx[i]]
+                data_std_band = nothing
 
                 if shock_decomposition
                     if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - pruning) # not showing all shocks
@@ -1156,7 +1170,7 @@ function plot_model_estimates(𝓂::ℳ,
                         end
                         if !isnothing(measurement_error_std)
                             std_padded = vcat(vec(measurement_error_std[indexin([var_idx[i]],obs_idx),periods]), fill(NaN, forecast_periods))
-                            plot_data_std_band!(p, 1:length(data_padded), data_padded, std_padded, shock_decomposition ? data_color : pal[2])
+                            data_std_band = (1:length(data_padded), data_padded, std_padded, shock_decomposition ? data_color : pal[2])
                         end
                         StatsPlots.plot!(p,
                             # extended_x_axis,
@@ -1204,7 +1218,7 @@ function plot_model_estimates(𝓂::ℳ,
                         end
                         if !isnothing(measurement_error_std)
                             std_padded = vcat(vec(measurement_error_std[indexin([var_idx[i]],obs_idx),periods]), fill(NaN, forecast_periods))
-                            plot_data_std_band!(p, extended_x_axis, data_padded .+ SS, std_padded, shock_decomposition ? data_color : pal[2])
+                            data_std_band = (extended_x_axis, data_padded .+ SS, std_padded, shock_decomposition ? data_color : pal[2])
                         end
                         StatsPlots.plot!(p,
                             extended_x_axis,
@@ -1231,6 +1245,10 @@ function plot_model_estimates(𝓂::ℳ,
                     end
                 end
                         
+                if !isnothing(data_std_band)
+                    plot_data_std_band!(p, data_std_band...)
+                end
+
                 align_right_axis!(p, SS, shock_decomposition ? SS : 0.0)
 
                 push!(pp, p)
@@ -1441,7 +1459,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $MODEL®
 - $DATA®
 - $(MacroModelling.FILTER_FREE_SHOCKS®)
-- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
@@ -2149,6 +2167,8 @@ function plot_model_estimates!(𝓂::ℳ,
                                     has_data = has_data
                                     )
 
+        data_std_bands = []
+
         if haskey(diffdict, :data) || haskey(diffdict, :presample_periods)
             for (i,k) in enumerate(model_estimates_active_plot_container)
                 # periods = min_presample_periods + 1:length(combined_x_axis)
@@ -2177,11 +2197,7 @@ function plot_model_estimates!(𝓂::ℳ,
                     if !isnothing(k[:measurement_error_std])
                         data_std = fill(NaN, length(extended_combined_x_axis))
                         data_std[idx] = k[:measurement_error_std][indexin([var], string.(obs_symbols_display)), periods]
-                        plot_data_std_band!(p,
-                            extended_combined_x_axis,
-                            data_in_deviations .+ k[:reference_steady_state][var_indx],
-                            data_std,
-                            pal[length(model_estimates_active_plot_container) + i])
+                        push!(data_std_bands, (extended_combined_x_axis, data_in_deviations .+ k[:reference_steady_state][var_indx], data_std, pal[length(model_estimates_active_plot_container) + i]))
                     end
 
                     StatsPlots.plot!(p,
@@ -2214,11 +2230,7 @@ function plot_model_estimates!(𝓂::ℳ,
                     if !isnothing(k[:measurement_error_std])
                         data_std = fill(NaN, length(extended_combined_x_axis))
                         data_std[1:length(combined_x_axis)] = k[:measurement_error_std][indexin([var], string.(obs_symbols_display)), periods]
-                        plot_data_std_band!(p,
-                            extended_combined_x_axis,
-                            data_in_deviations_padded .+ k[:reference_steady_state][var_indx],
-                            data_std,
-                            data_color)
+                        push!(data_std_bands, (extended_combined_x_axis, data_in_deviations_padded .+ k[:reference_steady_state][var_indx], data_std, data_color))
                     end
 
                     StatsPlots.plot!(p,
@@ -2263,6 +2275,10 @@ function plot_model_estimates!(𝓂::ℳ,
                     end
                 end
             end
+        end
+
+        for data_std_band in data_std_bands
+            plot_data_std_band!(p, data_std_band...)
         end
 
         # The right axis exists only if the runs share the steady state
