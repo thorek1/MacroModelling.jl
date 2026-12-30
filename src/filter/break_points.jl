@@ -1024,6 +1024,8 @@ function get_loglikelihood(𝓂::ℳ,
                             sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
                             verbose::Bool = DEFAULT_VERBOSE,
                             rescue_shocks::Bool = false)::S where {T <: Union{Float64,Missing,Nothing}, S <: Real, U <: AbstractFloat}
+    @enzyme_inference_barrier(S, get_loglikelihood, (𝓂, data, parameter_values), (break_points, steady_state_function, algorithm, filter, on_failure_loglikelihood, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure, n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
+
     llh, _ = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values;
                                                     break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure,
                                                     particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
@@ -1278,6 +1280,8 @@ function get_loglikelihood(𝓂::ℳ,
                             sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
                             verbose::Bool = DEFAULT_VERBOSE,
                             rescue_shocks::Bool = false)::promote_type(S, T, Float64) where {D <: Union{Float64,Missing,Nothing}, S <: Real, T <: Real, U <: AbstractFloat}
+    @enzyme_inference_barrier(promote_type(S, T, Float64), get_loglikelihood, (𝓂, data, parameter_values, shocks, measurement_error_std), (break_points, steady_state_function, algorithm, warmup_iterations, on_failure_loglikelihood, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
+
     llh, _ = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, shocks, measurement_error_std;
                                                     break_points, steady_state_function, algorithm, warmup_iterations,
                                                     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks))
