@@ -284,7 +284,7 @@ pullback, which maps to the cotangents of the steady states and solution matrice
 """
 @unstable function break_point_loglikelihood(::Val{:kalman},
                                     ::Val{:first_order},
-                                    solutions::Vector{<:RegimeSolution{R}},
+                                    solutions::Vector{RegimeSolution{R, Matrix{R}}},
                                     regimes::Vector{UnitRange{Int}},
                                     data::Matrix{Float64},
                                     obs_idx_per_t::Vector{Vector{Int}},
@@ -608,6 +608,7 @@ ivashchenko_initial_mean(sys, state) = hasproperty(sys, :original_nPast) ? prune
         Σ₀, Σ₁ = quadratic_kalman_initial_covariance(sys, z₀, g₀, Λ, Pz; workspaces = workspaces, lyapunov_algorithm = opts.lyapunov_algorithm)
     else
         z₀, Σ₀ = initial_state
+        Σ₁ = Σ₀ # only used without `initial_state`
     end
 
     _, recursion_pullback = rrule(quadratic_kalman_recursion, 𝒜, c, QH, g₀, Λ, measurement_error_matrix(measurement_error, size(data_in_deviations, 1)),
@@ -618,7 +619,7 @@ ivashchenko_initial_mean(sys, state) = hasproperty(sys, :original_nPast) ? prune
     ∂A₁, ∂G₁ = zeros(sys.nr, sys.nr), zero(sys.G1)
 
     if isnothing(initial_state)
-        ∂A₁, ∂G₁ = quadratic_kalman_stationary_pullback!(∂𝒜, ∂c, ∂QH, ∂g₀, ∂Λ, copy(∂z₀), ∂Σ₀, sys, g₀, Λ, Pz, z₀, Σ₀, Σ₁; workspaces = workspaces, lyapunov_algorithm = opts.lyapunov_algorithm)
+        ∂A₁, ∂G₁ = quadratic_kalman_stationary_pullback!(∂𝒜, ∂c, ∂QH, ∂g₀, ∂Λ, copy(∂z₀::Vector{Float64}), ∂Σ₀, sys, g₀, Λ, Pz, z₀, Σ₀, Σ₁; workspaces = workspaces, lyapunov_algorithm = opts.lyapunov_algorithm)
     end
 
     ∂𝐒 = [zeros(size(S)) for S in solution.𝐒]
@@ -635,13 +636,9 @@ end
     N, Ψ, nz, noise_state_indices = basis.N, basis.Ψ, sys.nz, sys.noise_state_indices
     Λnoise = Matrix(Λ[:, noise_state_indices])
 
-    if isnothing(initial_state)
-        z₀ = (Matrix{Float64}(ℒ.I(nz)) - 𝒜) \ c
-        C₀ = reshape(c₀ + Λ * z₀, nz, N)
-        Σ₀ = cubic_kalman_initial_covariance(𝒜, C₀, Λnoise, Ψ, noise_state_indices; workspaces = workspaces, lyapunov_algorithm = opts.lyapunov_algorithm)
-    else
-        z₀, Σ₀ = initial_state
-    end
+    z₀ = isnothing(initial_state) ? (Matrix{Float64}(ℒ.I(nz)) - 𝒜) \ c : initial_state[1]
+    C₀ = reshape(c₀ + Λ * z₀, nz, N)
+    Σ₀ = isnothing(initial_state) ? cubic_kalman_initial_covariance(𝒜, C₀, Λnoise, Ψ, noise_state_indices; workspaces = workspaces, lyapunov_algorithm = opts.lyapunov_algorithm) : initial_state[2]
 
     n_obs, n_periods = size(data_in_deviations)
 
@@ -690,7 +687,7 @@ measurement_error_matrix(measurement_error::AbstractMatrix{<:Real}, n_obs::Int) 
 
 @unstable function break_point_loglikelihood(filter::HigherOrderKalman,
                                     ::Val{algorithm},
-                                    solutions::Vector{<:RegimeSolution{R}},
+                                    solutions::Vector{RegimeSolution{R, Vector{AbstractMatrix{R}}}},
                                     regimes::Vector{UnitRange{Int}},
                                     data::Matrix{Float64},
                                     obs_idx_per_t::Vector{Vector{Int}},
@@ -1335,7 +1332,7 @@ end
 # Variables, shocks, and standard deviations of the filters which work with the solution matrices of all regimes
 @unstable function regime_estimates(filter::HigherOrderKalman,
                                 ::Val{algorithm},
-                                solutions::Vector{<:RegimeSolution},
+                                solutions::Vector{RegimeSolution{Float64, Vector{AbstractMatrix{Float64}}}},
                                 regimes::Vector{UnitRange{Int}},
                                 data_in_deviations::Matrix{Float64},
                                 obs_idx::Vector{Int},

@@ -669,7 +669,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
 
     if failed || !isfinite(ll)
         nt = ntuple(_ -> NoTangent(), 15)
-        return Float64(on_failure_loglikelihood), _ -> nt
+        return Float64(on_failure_loglikelihood), (cotangents...) -> nt
     end
 
     # `∂final_mean` and `∂final_covariance` are the cotangents of the updated state of the last period.
@@ -685,7 +685,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         # pullback's allocation profile even though the algebra itself is closed.
         P̄p = zeros(nz, nz); K̄ = zeros(nz, n_obs); C̄P = zeros(n_obs, nz)
         z̄p = zeros(nz); v̄ = zeros(n_obs); F̄ = zeros(n_obs, n_obs)
-        Fv = zeros(n_obs); Ḡ = zeros(nz, nExo)
+        local Fv = zeros(n_obs); Ḡ = zeros(nz, nExo)
         P̄a = zeros(size(Pz, 1), size(Pz, 1)); L̄ = zeros(nz, size(Pz, 1))
         Pz_z = zeros(size(Pz, 1)); tmp_nz = zeros(nz); tmp_past = zeros(size(Pz, 1))
         tmp_nzn = zeros(nz, nz); tmp_nzn₂ = zeros(nz, nz)
@@ -723,7 +723,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         end
 
         for t in nT:-1:1
-            z_, P_, G, v, CP, Fi, K = zs[t], Ps[t], Gs[t], vs[t], CPs[t], Fis[t], Ks[t]
+            local z_, P_, G, v, CP, Fi, K = zs[t], Ps[t], Gs[t], vs[t], CPs[t], Fis[t], Ks[t]
             copyto!(P̄p, P̄)
             mul_dense!(K̄, P̄, CP')
             K̄ .*= -1

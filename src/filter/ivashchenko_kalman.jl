@@ -381,7 +381,9 @@ function build_pruned_ivashchenko_kalman_system_from_constants(cons, 𝐒,
                 end
             end
         end
+    end
 
+    if !isnothing(original_S3) && !isnothing(effective_S3)
         @inbounds for i in 1:original_dv, j in 1:i, k in 1:j
             original_column = compressed_triple_index(i, j, k, original_dv)
             effective_column = compressed_triple_index(
