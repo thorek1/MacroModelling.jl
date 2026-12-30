@@ -41,6 +41,14 @@ const PIECEWISE_OBC_LARGEST_MISFIT = 0.1
 
 const PIECEWISE_OBC_MAX_ITERATIONS = 100
 
+# The constraints are checked in this many periods after the last period in which
+# one is expected to bind.
+const PIECEWISE_OBC_PERIODS_AFTER = 40
+
+# A constraint that is expected to bind after this many periods counts as binding
+# forever: there is no return to the steady state and so no solution.
+const PIECEWISE_OBC_LONGEST_SPELL = 400
+
 # Bytes of the policies that are kept. All are dropped when they need more.
 const PIECEWISE_OBC_MEMORY = 2^28
 
@@ -189,7 +197,6 @@ function piecewise_obc_solution(𝓂::ℳ, order::Int; linear::Union{Nothing, Pi
                                 Matrix{Float64}([∇₁[:, n₊ + n .+ (1:n₋)] zeros(n) ∇₁[:, n₊ + n + n₋ .+ (1:nₑ)]]),
                                 ∇₂, order > 2 ? unpack_pair_columns(∇₂, N) : spzeros(n, 0), ∇₃,
                                 piecewise_obc_constraints(𝓂, order, ∇₁, ∇₂, ∇₃),
-                                T.max_obc_horizon + 1,
                                 Ref{PiecewiseObcPolicy}(),
                                 linear,
                                 Ref(0))
@@ -502,17 +509,17 @@ function piecewise_obc_step(sol::PiecewiseObcSolution,
                             state::Vector{Vector{Float64}},
                             shocks::Vector{Float64},
                             guess::Union{Nothing, Vector{UInt64}})
-    horizon = sol.horizon
     nc = length(sol.constraints)
     ns = length(sol.state_rows)
 
-    regimes = zeros(UInt64, horizon)
+    # Regimes up to the last period in which a constraint binds
+    regimes = UInt64[]
     if !isnothing(guess)
-        regimes[1:length(guess)] = guess
+        regimes = guess
     elseif !isnothing(sol.linear)
         first_guess = piecewise_obc_step(sol.linear, [sum(state)], shocks, nothing)
         if !isnothing(first_guess)
-            regimes[1:length(first_guess[2])] = first_guess[2]
+            regimes = first_guess[2]
         end
     end
 
@@ -531,6 +538,9 @@ function piecewise_obc_step(sol::PiecewiseObcSolution,
     for _ in 1:PIECEWISE_OBC_MAX_ITERATIONS
         # Backwards from the last period in which a constraint binds
         bound = something(findlast(!iszero, regimes), 0)
+        bound > PIECEWISE_OBC_LONGEST_SPELL && return nothing
+        horizon = bound + PIECEWISE_OBC_PERIODS_AFTER
+        regimes = [regimes[1:bound]; zeros(UInt64, PIECEWISE_OBC_PERIODS_AFTER)]
         policies = Vector{PiecewiseObcPolicy}(undef, bound)
         next = sol.root[]
         for t in bound:-1:1
@@ -590,21 +600,19 @@ function piecewise_obc_step(sol::PiecewiseObcSolution,
 
         t, i = last_violation
 
-        push!(seen, copy(regimes))
+        push!(seen, regimes[1:bound])
 
-        if single
-            regimes[t] ⊻= UInt64(1) << (i - 1)
-        else
-            regimes = wanted
-        end
+        # The same guess again, with one change
+        one_change = copy(regimes)
+        one_change[t] ⊻= UInt64(1) << (i - 1)
 
-        if regimes in seen
+        regimes = single ? one_change : wanted
+
+        if regimes[1:something(findlast(!iszero, regimes), 0)] in seen
             (single || best_misfit <= largest) && break
 
             single = true
-            # The same guess again, with one change
-            regimes = copy(seen[end])
-            regimes[t] ⊻= UInt64(1) << (i - 1)
+            regimes = one_change
         end
     end
 

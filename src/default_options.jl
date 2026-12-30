@@ -162,9 +162,7 @@ const DEFAULT_FORECAST_PERIODS = 12
 
 # Shock and variable selections
 const DEFAULT_SHOCK_SELECTION = :all
-const DEFAULT_SHOCKS_EXCLUDING_OBC = :all_excluding_obc
 const DEFAULT_VARIABLE_SELECTION = :all
-const DEFAULT_VARIABLES_EXCLUDING_OBC = :all_excluding_obc
 const DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC = :all_excluding_auxiliary_and_obc
 
 # IRF and GIRF defaults

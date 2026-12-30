@@ -1,12 +1,13 @@
 using Test
 using MacroModelling
 using LinearAlgebra
+using Random
 
 # A nonlinear economy with a floor on the interest rate and a ceiling on a tax.
 # The tax enters its equation through a product, so that the constraint is not
 # linear in it. All distances (the shocks, the way to the bounds) are
 # proportional to `scale`.
-@model piecewise_obc_economy max_obc_horizon = 12 begin
+@model piecewise_obc_economy begin
     exp(-y[0]) = β * exp(d[0] - y[1] - p[1]) * (1 + i[0])
 
     exp(p[0]) - 1 = β * (exp(p[1]) - 1) + 0.1 * (exp(2 * y[0] + tax[0]) - 1)
@@ -162,6 +163,41 @@ end
         for algorithm in PIECEWISE_OBC_ALGORITHMS
             @test isapprox(path(algorithm), path(algorithm, ignore_obc = true), rtol = 1e-10)
         end
+    end
+    # The path is checked beyond the last period in which the constraint binds,
+    # however late that is.
+    @testset "Long spell at the bound" begin
+        𝓂 = piecewise_obc_economy
+        MacroModelling.write_parameters_input!(𝓂, :scale => 1.0, verbose = false)
+        sol = piecewise_obc_test_solution(𝓂, :first_order)
+
+        before = zeros(𝓂.constants.post_model_macro.nVars)
+        before[findfirst(==(:d), 𝓂.constants.post_model_macro.var)] = -0.002 * 2.0^45
+
+        today, regimes, _ = MacroModelling.piecewise_obc_step(sol, [before], [0.0], nothing)
+        @test length(regimes) > 40
+
+        _, next_regimes, _ = MacroModelling.piecewise_obc_step(sol, [vec(today)], [0.0], nothing)
+        @test next_regimes == regimes[2:end]
+    end
+    @testset "Impulse responses" begin
+        𝓂 = Gali_2015_chapter_3_obc
+
+        # Where no constraint binds, the generalised response is that of the model.
+        response = ignore_obc -> begin
+            Random.seed!(1)
+            get_irf(𝓂, parameters = :R̄ => 0.5, algorithm = :pruned_second_order, ignore_obc = ignore_obc,
+                    generalised_irf = true, generalised_irf_warmup_iterations = 10, generalised_irf_draws = 3)
+        end
+        @test isapprox(response(false), response(true), rtol = 1e-10)
+
+        # A response without a solution does not stop those to the other shocks.
+        constants = 𝓂.constants
+        n = constants.post_model_macro.nVars
+        responses = @test_logs (:warn, "No solution in period: 1") MacroModelling.irf((states, shocks) -> (states .+ 1, shocks[1] == 0), 
+                                                                                        zeros(n), zeros(n), constants, periods = 3)
+        @test all(iszero, responses[:, :, 1])
+        @test all(responses[:, 3, 2:end] .== 3)
     end
     # The constraints of an existing model are not parsed a second time.
     @testset "Update equations" begin

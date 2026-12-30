@@ -12,7 +12,7 @@
 # struct's calibration fields, and `post_complete_parameters`.
 
 """
-    process_model_equations(model_block::Expr, max_obc_horizon::Int)
+    process_model_equations(model_block::Expr)
 
 Parse a `@model`-style equation block and return `(T, equations_struct)` where
 `T::post_model_macro` is the parsed model structure and `equations_struct::equations`
@@ -21,7 +21,7 @@ original equations populated. Calibration fields on the returned equations
 struct are left empty and must be populated by
 `process_parameter_definitions` before the model can be solved.
 """
-function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
+function process_model_equations(model_block_in::Expr)
     original_equations = []
     calibration_equations = []
     calibration_equations_parameters = []
@@ -648,7 +648,6 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
     dyn_exo_list =      match_pattern.(get_symbols.(dyn_equations),r"₍ₓ₎")
 
     T = post_model_macro(
-                max_obc_horizon,
                 # present_only,
                 # future_not_past,
                 # past_not_future,

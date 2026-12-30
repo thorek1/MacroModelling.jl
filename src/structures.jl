@@ -130,7 +130,6 @@ const RevisionEntry = NamedTuple{(:timestamp, :action, :equation_index, :old_equ
     Tuple{Dates.DateTime, Symbol, Union{Int, Nothing}, Union{Expr, Nothing}, Union{Expr, Nothing}}}
 
 struct post_model_macro
-    max_obc_horizon::Int
     # present_only::Vector{Symbol}
     # future_not_past::Vector{Symbol}
     # past_not_future::Vector{Symbol}
@@ -999,7 +998,6 @@ struct PiecewiseObcSolution
     ∇₂ᶠ::SparseMatrixCSC{Float64, Int}             # all pairs of arguments
     ∇₃::SparseMatrixCSC{Float64, Int}              # packed triples of arguments
     constraints::Vector{PiecewiseObcConstraint}
-    horizon::Int                                   # periods in which the constraints are enforced
     root::Base.RefValue{PiecewiseObcPolicy}        # policy of the model, no constraint binds
     linear::Union{Nothing, PiecewiseObcSolution}   # solution of order 1, for the first guess
     kept::Base.RefValue{Int}                       # bytes of the policies that are kept
@@ -1508,7 +1506,6 @@ struct post_complete_parameters{S <: Union{Symbol, String}}
     # SS_and_pars_names_no_exo::Vector{Symbol}
     SS_and_pars_no_exo_idx::Vector{Int}
     vars_idx_excluding_aux_obc::Vector{Int}
-    vars_idx_excluding_obc::Vector{Int}
     initialized::Bool
     dyn_index::UnitRange{Int}
     reverse_dynamic_order::Vector{Int}

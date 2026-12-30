@@ -1049,10 +1049,7 @@ function reprocess_model_equations!(𝓂::ℳ,
     updated_block = Expr(:block, new_equations...)
     parameter_block = reconstruct_parameter_block(𝓂)
 
-    T, equations_struct, ℂ, 𝓦 = process_model_equations(
-        updated_block,
-        𝓂.constants.post_model_macro.max_obc_horizon,
-    )
+    T, equations_struct, ℂ, 𝓦 = process_model_equations(updated_block)
 
     𝓂.constants = ℂ
     𝓂.workspaces = 𝓦

@@ -2036,8 +2036,6 @@ end
     ms = 𝓂.constants.post_complete_parameters
     if variables == :all_excluding_auxiliary_and_obc
         return ms.vars_idx_excluding_aux_obc
-    elseif variables == :all_excluding_obc
-        return ms.vars_idx_excluding_obc
     end
 
     return parse_variables_input_to_index(variables, 𝓂.constants)
@@ -2057,8 +2055,6 @@ end
     if variables == :all_excluding_auxiliary_and_obc
         return Int.(indexin(setdiff(T.var[.!contains.(string.(T.var),"ᵒᵇᶜ")],union(T.aux, T.exo_present)),sort(union(T.var,T.aux,T.exo_present))))
         # return indexin(setdiff(setdiff(T.var,T.exo_present),T.aux),sort(union(T.var,T.aux,T.exo_present)))
-    elseif variables == :all_excluding_obc
-        return Int.(indexin(T.var[.!contains.(string.(T.var),"ᵒᵇᶜ")],sort(union(T.var,T.aux,T.exo_present))))
     elseif variables == :all
         return 1:length(union(T.var,T.aux,T.exo_present))
     elseif variables isa Matrix{Symbol}
@@ -2237,7 +2233,7 @@ end
 
     shocks = shocks isa String_input ? shocks .|> Meta.parse .|> replace_indices : shocks
 
-    if shocks ∈ (:all, :all_excluding_obc)
+    if shocks == :all
         shock_idx = 1:T.nExo
     elseif shocks == :none
         shock_idx = 1
