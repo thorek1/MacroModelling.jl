@@ -166,6 +166,7 @@ include("./perturbation/third_order_schur.jl")
 include("pruned_second_order_moments.jl")
 include("pruned_third_order_moments.jl")
 include("./steady_state/stochastic_steady_state.jl")
+include("piecewise_perturbation.jl")
 include("impulse_response_function.jl")
 
 include("./algorithms/preconditioner.jl")
@@ -519,7 +520,7 @@ function invalidate_cache_validity!(𝓂::ℳ)
     𝓂.caches.valid_for.hessian = Float64[]
     𝓂.caches.valid_for.third_order_derivatives = Float64[]
     𝓂.caches.valid_for.first_order_solution = Float64[]
-    𝓂.caches.valid_for.first_order_obc_solution = Float64[]
+    𝓂.caches.valid_for.piecewise_obc_solutions = Float64[]
     𝓂.caches.valid_for.second_order_solution = Float64[]
     𝓂.caches.valid_for.pruned_second_order_solution = Float64[]
     𝓂.caches.valid_for.second_order_stochastic_steady_state = Float64[]
@@ -575,7 +576,7 @@ function clear_solution_caches!(𝓂::ℳ, algorithm::Symbol)
     reset_nsss_solver_cache!(𝓂)
 
     𝓂.caches.first_order_solution_matrix = zeros(0,0)
-    𝓂.caches.first_order_obc_solution_matrix = zeros(0,0)
+    empty!(𝓂.caches.piecewise_obc_solutions)
     𝓂.caches.qme_solution = zeros(0,0)
     𝓂.caches.has_unit_roots = false
     𝓂.caches.second_order_solution = spzeros(0,0)
@@ -600,7 +601,7 @@ const CACHE_VALIDITY_FIELDS = (
     :hessian,
     :third_order_derivatives,
     :first_order_solution,
-    :first_order_obc_solution,
+    :piecewise_obc_solutions,
     :second_order_solution,
     :pruned_second_order_solution,
     :second_order_stochastic_steady_state,
@@ -1561,7 +1562,6 @@ function solve!(𝓂::ℳ;
                 dynamics::Bool = false, 
                 algorithm::Symbol = :first_order, 
                 opts::CalculationOptions = merge_calculation_options(),
-                obc::Bool = false,
                 silent::Bool = false) #,
                 # quadratic_matrix_equation_algorithm::Symbol = :schur,
                 # verbose::Bool = false,
@@ -1668,10 +1668,6 @@ function solve!(𝓂::ℳ;
             calculate_stochastic_steady_state(Val(:pruned_second_order), 𝓂.parameter_values, 𝓂, opts = opts)
             sss_result = calculate_stochastic_steady_state(Val(:pruned_third_order), 𝓂.parameter_values, 𝓂, opts = opts)
             if !sss_result[2]  @warn "Solution does not have a stochastic steady state. Try reducing shock sizes by multiplying them with a number < 1." end
-        end
-
-        if obc
-            calculate_first_order_obc_solution!(𝓂, constants, opts)
         end
 
     end
@@ -1797,7 +1793,7 @@ function write_parameters_input!(𝓂::ℳ, parameters::D; verbose::Bool = true)
         ntrsct_idx = map(x-> getindex(1:length(𝓂.parameter_values), p.parameters .== x)[1], collect(keys(parameters)))
         # ntrsct_idx = indexin(collect(keys(parameters)), p.parameters)
         
-        if !all(𝓂.parameter_values[ntrsct_idx] .== collect(values(parameters))) && !(p.parameters[ntrsct_idx] == [:activeᵒᵇᶜshocks])
+        if !all(𝓂.parameter_values[ntrsct_idx] .== collect(values(parameters)))
             if verbose println("Parameter changes: ") end
         end
             
@@ -2040,8 +2036,6 @@ end
     ms = 𝓂.constants.post_complete_parameters
     if variables == :all_excluding_auxiliary_and_obc
         return ms.vars_idx_excluding_aux_obc
-    elseif variables == :all_excluding_obc
-        return ms.vars_idx_excluding_obc
     end
 
     return parse_variables_input_to_index(variables, 𝓂.constants)
@@ -2061,8 +2055,6 @@ end
     if variables == :all_excluding_auxiliary_and_obc
         return Int.(indexin(setdiff(T.var[.!contains.(string.(T.var),"ᵒᵇᶜ")],union(T.aux, T.exo_present)),sort(union(T.var,T.aux,T.exo_present))))
         # return indexin(setdiff(setdiff(T.var,T.exo_present),T.aux),sort(union(T.var,T.aux,T.exo_present)))
-    elseif variables == :all_excluding_obc
-        return Int.(indexin(T.var[.!contains.(string.(T.var),"ᵒᵇᶜ")],sort(union(T.var,T.aux,T.exo_present))))
     elseif variables == :all
         return 1:length(union(T.var,T.aux,T.exo_present))
     elseif variables isa Matrix{Symbol}
@@ -2243,8 +2235,6 @@ end
 
     if shocks == :all
         shock_idx = 1:T.nExo
-    elseif shocks == :all_excluding_obc
-        shock_idx = findall(.!contains.(string.(T.exo),"ᵒᵇᶜ"))
     elseif shocks == :none
         shock_idx = 1
     elseif shocks == :simulate
@@ -2410,7 +2400,7 @@ pruned_second_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::Abst
 pruned_third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::AbstractMatrix, 𝐒₃::AbstractMatrix, past_idx, nVars::Int) =
     (state, shock) -> pruned_third_order_state_update(state, shock, past_idx, nVars, 𝐒₁, 𝐒₂, 𝐒₃)
 
-@unstable function parse_algorithm_to_state_update(algorithm::Symbol, 𝓂::ℳ, occasionally_binding_constraints::Bool)::Tuple{Function, Bool}
+@unstable function parse_algorithm_to_state_update(algorithm::Symbol, 𝓂::ℳ)::Tuple{Function, Bool}
     state_update::Function = noop_state_update
     pruning::Bool = algorithm ∈ [:pruned_second_order, :pruned_third_order]
 
@@ -2420,43 +2410,22 @@ pruned_third_order_state_update_function(𝐒₁::AbstractMatrix, 𝐒₂::Abstr
 
     # The closures are built in small functions (function barrier), so each
     # one captures the concrete matrix types and nothing is boxed.
-    if occasionally_binding_constraints
-        Ŝ₁ = 𝓂.caches.first_order_obc_solution_matrix
+    S₁ = 𝓂.caches.first_order_solution_matrix
 
-        if algorithm == :first_order
-            state_update = first_order_state_update_function(Ŝ₁, past_idx)
-        else
-            Ŝ₁̂ = [Ŝ₁[:,1:nPast] zeros(nVars) Ŝ₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-
-            if algorithm == :second_order
-                state_update = second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx)
-            elseif algorithm == :third_order
-                state_update = third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
-            elseif algorithm == :pruned_second_order
-                state_update = pruned_second_order_state_update_function(Ŝ₁̂, 𝐒₂, past_idx, nVars)
-            elseif algorithm == :pruned_third_order
-                state_update = pruned_third_order_state_update_function(Ŝ₁̂, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
-            end
-        end
+    if algorithm == :first_order
+        state_update = first_order_state_update_function(S₁, past_idx)
     else
-        S₁ = 𝓂.caches.first_order_solution_matrix
+        𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
+        𝐒₂ = 𝓂.caches.second_order_solution
 
-        if algorithm == :first_order
-            state_update = first_order_state_update_function(S₁, past_idx)
-        else
-            𝐒₁ = [S₁[:,1:nPast] zeros(nVars) S₁[:,nPast+1:end]]
-            𝐒₂ = 𝓂.caches.second_order_solution
-
-            if algorithm == :second_order
-                state_update = second_order_state_update_function(𝐒₁, 𝐒₂, past_idx)
-            elseif algorithm == :third_order
-                state_update = third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
-            elseif algorithm == :pruned_second_order
-                state_update = pruned_second_order_state_update_function(𝐒₁, 𝐒₂, past_idx, nVars)
-            elseif algorithm == :pruned_third_order
-                state_update = pruned_third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
-            end
+        if algorithm == :second_order
+            state_update = second_order_state_update_function(𝐒₁, 𝐒₂, past_idx)
+        elseif algorithm == :third_order
+            state_update = third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx)
+        elseif algorithm == :pruned_second_order
+            state_update = pruned_second_order_state_update_function(𝐒₁, 𝐒₂, past_idx, nVars)
+        elseif algorithm == :pruned_third_order
+            state_update = pruned_third_order_state_update_function(𝐒₁, 𝐒₂, 𝓂.caches.third_order_solution, past_idx, nVars)
         end
     end
 

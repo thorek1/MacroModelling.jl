@@ -162,9 +162,7 @@ const DEFAULT_FORECAST_PERIODS = 12
 
 # Shock and variable selections
 const DEFAULT_SHOCK_SELECTION = :all
-const DEFAULT_SHOCKS_EXCLUDING_OBC = :all_excluding_obc
 const DEFAULT_VARIABLE_SELECTION = :all
-const DEFAULT_VARIABLES_EXCLUDING_OBC = :all_excluding_obc
 const DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC = :all_excluding_auxiliary_and_obc
 
 # IRF and GIRF defaults
@@ -183,6 +181,7 @@ default_initial_state() = [0.0]
 is_default_initial_state(initial_state) =
     initial_state === DEFAULT_INITIAL_STATE ||
     (initial_state isa AbstractVector{<:Real} && length(initial_state) == 1 && iszero(initial_state[1]))
+
 
 # Moment and statistics defaults
 const DEFAULT_SIGMA_RANGE = 2

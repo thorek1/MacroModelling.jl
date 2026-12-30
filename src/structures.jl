@@ -108,7 +108,7 @@ mutable struct equations
     dynamic::Vector{Expr}
     steady_state::Vector{Expr}
     steady_state_aux::Vector{Expr}
-    obc_violation::Vector{Expr}
+    obc_constraints::Vector{Tuple{Int, Int, Float64}}
     calibration::Vector{Expr}
     calibration_no_var::Vector{Expr}
     calibration_parameters::Vector{Symbol}
@@ -130,7 +130,6 @@ const RevisionEntry = NamedTuple{(:timestamp, :action, :equation_index, :old_equ
     Tuple{Dates.DateTime, Symbol, Union{Int, Nothing}, Union{Expr, Nothing}, Union{Expr, Nothing}}}
 
 struct post_model_macro
-    max_obc_horizon::Int
     # present_only::Vector{Symbol}
     # future_not_past::Vector{Symbol}
     # past_not_future::Vector{Symbol}
@@ -909,7 +908,7 @@ mutable struct valid_for_caches
     hessian::Vector{Float64}
     third_order_derivatives::Vector{Float64}
     first_order_solution::Vector{Float64}
-    first_order_obc_solution::Vector{Float64}
+    piecewise_obc_solutions::Vector{Float64}
     second_order_solution::Vector{Float64}
     pruned_second_order_solution::Vector{Float64}
     second_order_stochastic_steady_state::Vector{Float64}
@@ -951,6 +950,58 @@ valid_for_caches() = valid_for_caches(
     Int[],
     Int[],
 )
+
+
+"""
+An occasionally binding constraint of a `PiecewiseObcSolution`. All positions are
+positions of variables, except for `equation`.
+
+The distance to a constraint is positive on the side where it is slack. It is
+`binding_constant + sign * active` in a period in which the constraint binds
+and `slack_constant + slack_slope * slack_row` in a period in which it does not.
+"""
+struct PiecewiseObcConstraint
+    equation::Int                 # equation max(χˡ[0], χʳ[0]) = 0 (or min)
+    active::Int                   # argument that holds at the steady state
+    inactive::Int                 # the other argument
+    sign::Float64                 # +1 for max, -1 for min
+    binding_constant::Float64
+    constants::Vector{Float64}    # value of the other argument at the steady state, by order
+    slack_row::Int
+    slack_slope::Float64
+    slack_constant::Float64
+    scale::Float64
+end
+
+"""
+Policy of one period given the regimes that are expected from then on.
+"""
+struct PiecewiseObcPolicy
+    𝐒::NTuple{3, Matrix{Float64}}                  # all variables in [states; σ; shocks], packed columns
+    path::NTuple{3, Matrix{Float64}}               # states and distances in [states; σ]
+    before::Dict{UInt64, PiecewiseObcPolicy}       # policies one period earlier, by the regimes of that period
+end
+
+"""
+Piecewise perturbation solution of order 1 to 3 of a model with occasionally
+binding constraints (see `piecewise_perturbation.jl`).
+"""
+struct PiecewiseObcSolution
+    order::Int
+    lead_rows::Vector{Int}                         # variables that enter with a lead
+    state_rows::Vector{Int}                        # variables that enter with a lag
+    n_shocks::Int
+    ∇₊::Matrix{Float64}
+    ∇₀::Matrix{Float64}
+    ∇₋ₑ::Matrix{Float64}                           # derivatives in [states; σ; shocks]
+    ∇₂::SparseMatrixCSC{Float64, Int}              # packed pairs of arguments
+    ∇₂ᶠ::SparseMatrixCSC{Float64, Int}             # all pairs of arguments
+    ∇₃::SparseMatrixCSC{Float64, Int}              # packed triples of arguments
+    constraints::Vector{PiecewiseObcConstraint}
+    root::Base.RefValue{PiecewiseObcPolicy}        # policy of the model, no constraint binds
+    linear::Union{Nothing, PiecewiseObcSolution}   # solution of order 1, for the first guess
+    kept::Base.RefValue{Int}                       # bytes of the policies that are kept
+end
 
 
 """
@@ -997,7 +1048,7 @@ mutable struct caches
     # Policy function coefficient matrices (𝐒₁, 𝐒₂, 𝐒₃)
     # =========================================================================
     first_order_solution_matrix::Matrix{<: Real}           # 𝐒₁ - first order policy
-    first_order_obc_solution_matrix::Matrix{<: Real}       # Ŝ₁ - first order OBC policy
+    piecewise_obc_solutions::Dict{Int, PiecewiseObcSolution} # piecewise solutions by order
     qme_solution::Matrix{<: Real}                          # Quadratic matrix eqn solution
     second_order_stochastic_steady_state::Vector{<: Real}  # E[x] deviation from NSSS (2nd)
     second_order_solution::AbstractMatrix{<: Real}         # 𝐒₂ - second order policy
@@ -1061,9 +1112,6 @@ mutable struct model_functions
     jacobian::jacobian_functions
     hessian::hessian_functions
     third_order_derivatives::third_order_derivatives_functions
-    # OBC-related functions
-    obc_violation::Function
-    obc_constraint_info::Vector{Tuple{Int, Int, Float64}}
     # Whether all functions have been written/compiled
     functions_written::Bool
 end
@@ -1458,7 +1506,6 @@ struct post_complete_parameters{S <: Union{Symbol, String}}
     # SS_and_pars_names_no_exo::Vector{Symbol}
     SS_and_pars_no_exo_idx::Vector{Int}
     vars_idx_excluding_aux_obc::Vector{Int}
-    vars_idx_excluding_obc::Vector{Int}
     initialized::Bool
     dyn_index::UnitRange{Int}
     reverse_dynamic_order::Vector{Int}

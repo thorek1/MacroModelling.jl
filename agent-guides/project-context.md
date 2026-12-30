@@ -43,6 +43,7 @@ Common files in `src/`:
 - `dynare.jl`, `inspect.jl`, `aumann_shapley.jl`, `impulse_response_function.jl`
 - `common_docstrings.jl` (shared docstring constants with `®` suffix)
 - `occasionally_binding_constraints.jl` (occasionally binding constraints)
+- `piecewise_perturbation.jl` (piecewise perturbation solution for occasionally binding constraints, orders 1 to 3)
 - `rrules.jl` (ChainRules `rrule`s; Mooncake and Enzyme rules in `ext/` wrap them)
 - `parser/` (`@model`, `@parameters`, model setup, equation modification)
 - `symbolic/` (native symbolic engine: expressions, derivatives, closed-form solving, code generation)
