@@ -393,10 +393,6 @@ function set_up_steady_state_solver!(𝓂::ℳ; verbose::Bool, silent::Bool, ss_
 
     write_steady_state_solver_function!(𝓂, symbolic_enabled, symbolics, verbose = verbose, avoid_solve = avoid_solve)
 
-    𝓂.equations.obc_violation = write_obc_violation_equations(𝓂)
-
-    set_up_obc_violation_function!(𝓂)
-
     if !silent println(round(time() - start_time, digits = 3), " seconds") end
 
     return nothing

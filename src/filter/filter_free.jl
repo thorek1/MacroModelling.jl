@@ -90,7 +90,7 @@ end
 
     @assert solved "No solution for these parameters."
 
-    state_update, _ = parse_algorithm_to_state_update(algo, 𝓂, false)
+    state_update, _ = parse_algorithm_to_state_update(algo, 𝓂)
 
     if algo == :first_order steady_state = steady_state[1] end
 

@@ -12,7 +12,7 @@
 # struct's calibration fields, and `post_complete_parameters`.
 
 """
-    process_model_equations(model_block::Expr, max_obc_horizon::Int)
+    process_model_equations(model_block::Expr)
 
 Parse a `@model`-style equation block and return `(T, equations_struct)` where
 `T::post_model_macro` is the parsed model structure and `equations_struct::equations`
@@ -21,7 +21,7 @@ original equations populated. Calibration fields on the returned equations
 struct are left empty and must be populated by
 `process_parameter_definitions` before the model can be solved.
 """
-function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
+function process_model_equations(model_block_in::Expr)
     original_equations = []
     calibration_equations = []
     calibration_equations_parameters = []
@@ -46,9 +46,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
 
     model_ex = remove_nothing(model_ex::Expr)::Expr
 
-    model_ex = parse_occasionally_binding_constraints(model_ex::Expr, max_obc_horizon = max_obc_horizon)::Expr
-    
-    # obc_shock_bounds = Tuple{Symbol, Bool, Float64}[]
+    model_ex = parse_occasionally_binding_constraints(model_ex::Expr)::Expr
 
     # write down dynamic equations and add auxiliary variables for leads and lags > 1
     for (i,arg) in enumerate(model_ex.args)
@@ -650,7 +648,6 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
     dyn_exo_list =      match_pattern.(get_symbols.(dyn_equations),r"₍ₓ₎")
 
     T = post_model_macro(
-                max_obc_horizon,
                 # present_only,
                 # future_not_past,
                 # past_not_future,
@@ -769,7 +766,7 @@ function process_model_equations(model_block_in::Expr, max_obc_horizon::Int)
         dyn_eqs_vec,
         ss_eqs_vec,
         ss_aux_eqs_vec,
-        Expr[],            # obc_violation
+        obc_constraints(T.var),
         calib_eqs_vec,     # calibration (filled later by @parameters)
         Expr[],            # calibration_no_var
         Symbol[],          # calibration_parameters
@@ -1161,11 +1158,6 @@ function process_parameter_definitions(parameter_block_in::Expr, pmm::post_model
     # calib_eq_parameters, calib_equations, calib_equations_list,
     # calib_equations_no_var_list, ss_calib_list, par_calib_list,
     # par_no_var_calib_rhs_list, par_no_var_calib_list, bounds.
-
-    if any(contains.(string.(pmm.var), "ᵒᵇᶜ"))
-        push!(calib_parameters, :activeᵒᵇᶜshocks)
-        push!(calib_values, 0)
-    end
 
     pars_and_vars = [pmm.parameters_in_equations; pmm.var]
     calib_parameters, calib_values = expand_indices(calib_parameters, calib_values, pars_and_vars)

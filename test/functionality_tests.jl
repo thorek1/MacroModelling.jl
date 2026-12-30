@@ -113,7 +113,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                     string.(Tuple(m.constants.post_complete_parameters.parameters[1:3])), 
                     string.(reshape(m.constants.post_complete_parameters.parameters[1:3],3,1))]
 
-    vars = [:all, :all_excluding_obc, :all_excluding_auxiliary_and_obc, m.constants.post_model_macro.var[1], m.constants.post_model_macro.var[1:2], Tuple(m.constants.post_model_macro.var), reshape(m.constants.post_model_macro.var,1,length(m.constants.post_model_macro.var)), string(m.constants.post_model_macro.var[1]), string.(m.constants.post_model_macro.var[1:2]), Tuple(string.(m.constants.post_model_macro.var)), reshape(string.(m.constants.post_model_macro.var),1,length(m.constants.post_model_macro.var))]
+    vars = [:all, :all_excluding_auxiliary_and_obc, m.constants.post_model_macro.var[1], m.constants.post_model_macro.var[1:2], Tuple(m.constants.post_model_macro.var), reshape(m.constants.post_model_macro.var,1,length(m.constants.post_model_macro.var)), string(m.constants.post_model_macro.var[1]), string.(m.constants.post_model_macro.var[1:2]), Tuple(string.(m.constants.post_model_macro.var)), reshape(string.(m.constants.post_model_macro.var),1,length(m.constants.post_model_macro.var))]
 
     rename_dicts = [
         Dict((m.constants.post_model_macro.var) .=> (replace.(String.(m.constants.post_model_macro.var), "_" => " ", "◖" => " {", "◗" => "}"))), 
@@ -132,7 +132,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             
             if length(m2.constants.post_model_macro.exo) > 3
                 n_shocks_influence_var = vec(sum(abs.(sol2[end-length(m2.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_violation) > 0 ? 2 : end]]
+                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_constraints) > 0 ? 2 : end]]
             else
                 var_idxs = [1]
             end
@@ -159,7 +159,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             
             if length(m.constants.post_model_macro.exo) > 3
                 n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+                var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
             else
                 var_idxs = [1]
             end
@@ -357,7 +357,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                   
             i = 1
 
-            for shocks in [:all, :all_excluding_obc, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2])]
+            for shocks in [:all, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2])]
                 if i % 4 == 0
                     plot_model_estimates(m, data_in_levels, 
                                             algorithm = algorithm, 
@@ -373,7 +373,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                         data_in_levels = false)
             end
 
-            for shocks in [:all, :all_excluding_obc, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2])]
+            for shocks in [:all, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2])]
                 plot_model_estimates(m, data, 
                                         shocks = shocks,
                                         algorithm = algorithm, 
@@ -923,7 +923,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             end
 
 
-            for shocks in [:all, :all_excluding_obc, :none, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
+            for shocks in [:all, :none, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
                 clear_solution_caches!(m, algorithm)
                             
                 plot_irf(m, algorithm = algorithm, shocks = shocks)
@@ -933,7 +933,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             
             i = 1
 
-            for shocks in [:none, :all, :all_excluding_obc, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
+            for shocks in [:none, :all, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
                 if i % 4 == 0
                     plot_irf(m, algorithm = algorithm)
                 end
@@ -1072,7 +1072,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             sol = get_solution(m2)
             # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m2.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m2.equations.obc_constraints) > 0 ? 2 : end]]
 
 
             stst  = get_irf(m2, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec
@@ -1126,7 +1126,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             sol = get_solution(m)
             # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
 
 
             stst  = get_irf(m, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec
@@ -1541,7 +1541,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         
         if length(m.constants.post_model_macro.exo) > 3
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
         elseif length(m.constants.post_model_macro.var) == 17
             var_idxs = [5]
         else
@@ -1566,7 +1566,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         boundary_cov = boundary_coverage_data(data_in_levels; n_periods = min(size(data_in_levels, 2), 12))
         ff_boundary_cov = boundary_coverage_data(data_in_levels; n_periods = min(size(data_in_levels, 2), 8))
 
-        if isempty(m.equations.obc_violation)
+        if isempty(m.equations.obc_constraints)
             clear_solution_caches!(m, algorithm)
             check_filter_free_boundary_cases(m, ff_boundary_cov, old_params;
                                              algorithm = algorithm,
@@ -2004,7 +2004,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
 
         if length(m.constants.post_model_macro.exo) > 3
             n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+            var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
         elseif length(m.constants.post_model_macro.var) == 17
             var_idxs = [5]
         else
@@ -2110,7 +2110,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         sol = get_solution(m)
         # var_idxs = findall(vec(sum(sol[end-length(shocknames)+1:end,:] .!= 0,dims = 1)) .> 0)[[1,end]]
         n_shocks_influence_var = vec(sum(abs.(sol[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(),dims = 1))
-        var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_violation) > 0 ? 2 : end]]
+        var_idxs = findall(n_shocks_influence_var .== maximum(n_shocks_influence_var))[[1,length(m.equations.obc_constraints) > 0 ? 2 : end]]
 
 
         stst  = get_irf(m, variables = :all, algorithm = algorithm, shocks = :none, periods = 1, levels = true) |> vec
@@ -2797,7 +2797,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                         end
                     end
                     for variables in vars
-                        for shocks in [:all, :all_excluding_obc, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
+                        for shocks in [:all, :none, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
                             clear_solution_caches!(m, algorithm)
                                         
                             get_irf(m, parameter_values, variables = variables, initial_state = initial_state, shocks = shocks)
@@ -2898,12 +2898,12 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             clear_solution_caches!(m, algorithm)
 
             deriv1 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], old_params)
+                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], old_params)
 
             deriv1_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], functionality_test_ad(config = nothing), old_params)
+                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], functionality_test_ad(config = nothing), old_params)
             deriv1_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], old_params)[1]
+                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], old_params)[1]
                  
             for i in 1:100        
                 local deriv1_fin = FiniteDifferences.jacobian(FiniteDifferences.forward_fdm(3,1, max_range = 1e-3),
@@ -2912,7 +2912,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
         
                                                         get_statistics(m, x, 
                                                                         algorithm = algorithm, 
-                                                                        non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state]
+                                                                        non_stochastic_steady_state = :all)[:non_stochastic_steady_state]
                                                     end, old_params)
                 if isfinite(ℒ.norm(deriv1_fin[1]))
                     # ℒ.norm(deriv1 - deriv1_fin[1]) / max(ℒ.norm(deriv1), ℒ.norm(deriv1_fin[1]))
@@ -2931,13 +2931,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             clear_solution_caches!(m, algorithm)
 
             deriv2 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            mean = :all_excluding_obc)[:mean], old_params)
+                                                            mean = :all)[:mean], old_params)
             
             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
                 deriv2_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                mean = :all_excluding_obc)[:mean], functionality_test_ad(config = nothing), old_params)
+                                                                mean = :all)[:mean], functionality_test_ad(config = nothing), old_params)
                 deriv2_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                mean = :all_excluding_obc)[:mean], old_params)[1]
+                                                                mean = :all)[:mean], old_params)[1]
             end
 
             for i in 1:100
@@ -2947,7 +2947,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
     
                                                             get_statistics(m, x, 
                                                                             algorithm = algorithm, 
-                                                                            mean = :all_excluding_obc)[:mean]
+                                                                            mean = :all)[:mean]
                                                         end, old_params)
                               
                 if isfinite(ℒ.norm(deriv2_fin[1]))
@@ -2964,13 +2964,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             clear_solution_caches!(m, algorithm)
 
             deriv3 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            standard_deviation = :all_excluding_obc)[:standard_deviation], old_params)
+                                                            standard_deviation = :all)[:standard_deviation], old_params)
             
             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
                 deriv3_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                standard_deviation = :all_excluding_obc)[:standard_deviation], functionality_test_ad(config = nothing), old_params)
+                                                                standard_deviation = :all)[:standard_deviation], functionality_test_ad(config = nothing), old_params)
                 deriv3_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                standard_deviation = :all_excluding_obc)[:standard_deviation], old_params)[1]
+                                                                standard_deviation = :all)[:standard_deviation], old_params)[1]
             end                    
 
             for i in 1:100        
@@ -2978,7 +2978,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                         x -> begin 
                                                             clear_solution_caches!(m, algorithm)
 
-                                                            get_statistics(m, x, algorithm = algorithm, standard_deviation = :all_excluding_obc)[:standard_deviation]
+                                                            get_statistics(m, x, algorithm = algorithm, standard_deviation = :all)[:standard_deviation]
                                                         end, old_params)
                               
                 if isfinite(ℒ.norm(deriv3_fin[1]))
@@ -2995,13 +2995,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             clear_solution_caches!(m, algorithm)
 
             deriv4 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            variance = :all_excluding_obc)[:variance], old_params)
+                                                            variance = :all)[:variance], old_params)
 
             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
                 deriv4_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                variance = :all_excluding_obc)[:variance], functionality_test_ad(config = nothing), old_params)
+                                                                variance = :all)[:variance], functionality_test_ad(config = nothing), old_params)
                 deriv4_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                variance = :all_excluding_obc)[:variance], old_params)[1]
+                                                                variance = :all)[:variance], old_params)[1]
             end
 
             for i in 1:100
@@ -3009,7 +3009,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                             x -> begin 
                                                                 clear_solution_caches!(m, algorithm)
                                                                 
-                                                                get_statistics(m, x, algorithm = algorithm, variance = :all_excluding_obc)[:variance]
+                                                                get_statistics(m, x, algorithm = algorithm, variance = :all)[:variance]
                                                             end, old_params)
                 if isfinite(ℒ.norm(deriv4_fin[1]))
                     if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3025,15 +3025,15 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
 
             deriv5 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                             tol = MacroModelling.Tolerances(nsss = MacroModelling.NsssTolerances(xtol = 1e-14), second_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14)), third_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14))),
-                                                            covariance = :all_excluding_obc)[:covariance], old_params)
+                                                            covariance = :all)[:covariance], old_params)
 
             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
                 deriv5_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                 tol = MacroModelling.Tolerances(nsss = MacroModelling.NsssTolerances(xtol = 1e-14), second_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14)), third_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14))),
-                                                                covariance = :all_excluding_obc)[:covariance], functionality_test_ad(config = nothing), old_params)
+                                                                covariance = :all)[:covariance], functionality_test_ad(config = nothing), old_params)
                 deriv5_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                 tol = MacroModelling.Tolerances(nsss = MacroModelling.NsssTolerances(xtol = 1e-14), second_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14)), third_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14))),
-                                                                covariance = :all_excluding_obc)[:covariance], old_params)[1]
+                                                                covariance = :all)[:covariance], old_params)[1]
             end         
 
             for i in 1:100        
@@ -3043,7 +3043,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                     
                                                                     get_statistics(m, x, algorithm = algorithm, 
                                                                                     tol = MacroModelling.Tolerances(nsss = MacroModelling.NsssTolerances(xtol = 1e-14), second_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14)), third_order = MacroModelling.HigherOrderTolerances(sylvester = MacroModelling.SolverTolerances(acceptance_tol = 1e-14), lyapunov = MacroModelling.SolverTolerances(acceptance_tol = 1e-14))),
-                                                                                    covariance = :all_excluding_obc)[:covariance]
+                                                                                    covariance = :all)[:covariance]
                                                                 end, old_params)
                 if isfinite(ℒ.norm(deriv5_fin[1]))
                     if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3060,13 +3060,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             clear_solution_caches!(m, algorithm)
 
             deriv6 = ForwardDiff.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                            autocorrelation = :all_excluding_obc)[:autocorrelation], old_params)
+                                                            autocorrelation = :all)[:autocorrelation], old_params)
 
             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
                 deriv6_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                autocorrelation = :all_excluding_obc)[:autocorrelation], functionality_test_ad(config = nothing), old_params)
+                                                                autocorrelation = :all)[:autocorrelation], functionality_test_ad(config = nothing), old_params)
                 deriv6_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
-                                                                autocorrelation = :all_excluding_obc)[:autocorrelation], old_params)[1]
+                                                                autocorrelation = :all)[:autocorrelation], old_params)[1]
             end
 
             for i in 1:100
@@ -3074,7 +3074,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                             x -> begin 
                                                                 clear_solution_caches!(m, algorithm)
                                                                 
-                                                                get_statistics(m, x, algorithm = algorithm, autocorrelation = :all_excluding_obc)[:autocorrelation]
+                                                                get_statistics(m, x, algorithm = algorithm, autocorrelation = :all)[:autocorrelation]
                                                             end, old_params)
                 if isfinite(ℒ.norm(deriv6_fin[1]))
                     if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3131,12 +3131,12 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
             if algorithm == :pruned_third_order
                 var_obj = x -> begin
                     clear_solution_caches!(m, algorithm)
-                    get_statistics(m, x, algorithm = algorithm, variance = :all_excluding_obc)[:variance] |> sum
+                    get_statistics(m, x, algorithm = algorithm, variance = :all)[:variance] |> sum
                 end
 
                 autocorr_obj = x -> begin
                     clear_solution_caches!(m, algorithm)
-                    get_statistics(m, x, algorithm = algorithm, autocorrelation = :all_excluding_obc)[:autocorrelation] |> sum
+                    get_statistics(m, x, algorithm = algorithm, autocorrelation = :all)[:autocorrelation] |> sum
                 end
 
                 var_grad_moon = DifferentiationInterface.gradient(var_obj, functionality_test_ad(config = nothing), old_params)
@@ -3187,7 +3187,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], old_params)
+                                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], old_params)
                             @test check_isapprox(deriv1, DERIV1, rtol = 1e-8)
                             
                             DERIV1_moon = DifferentiationInterface.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
@@ -3195,13 +3195,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], functionality_test_ad(config = nothing), old_params)
+                                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], functionality_test_ad(config = nothing), old_params)
                             DERIV1_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                             tol = tol,
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            non_stochastic_steady_state = :all_excluding_obc)[:non_stochastic_steady_state], old_params)[1]
+                                                                            non_stochastic_steady_state = :all)[:non_stochastic_steady_state], old_params)[1]
                             @test check_isapprox(DERIV1_moon, DERIV1, rtol = 1e-8)
                             @test check_isapprox(DERIV1_zyg, DERIV1, rtol = 1e-8)
                         
@@ -3214,7 +3214,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            mean = :all_excluding_obc)[:mean], old_params)
+                                                                            mean = :all)[:mean], old_params)
                             @test check_isapprox(deriv2, DERIV2, rtol = 1e-8)
 
                             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3225,13 +3225,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                mean = :all_excluding_obc)[:mean], functionality_test_ad(config = nothing), old_params)
+                                                                                mean = :all)[:mean], functionality_test_ad(config = nothing), old_params)
                                 DERIV2_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                                 tol = tol,
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                mean = :all_excluding_obc)[:mean], old_params)[1]
+                                                                                mean = :all)[:mean], old_params)[1]
                                 @test check_isapprox(DERIV2_moon, DERIV2, rtol = 1e-8)
                                 @test check_isapprox(DERIV2_zyg, DERIV2, rtol = 1e-8)
                             end
@@ -3243,7 +3243,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            standard_deviation = :all_excluding_obc)[:standard_deviation], old_params)
+                                                                            standard_deviation = :all)[:standard_deviation], old_params)
                             @test check_isapprox(deriv3, DERIV3, rtol = 1e-8)
 
                             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3254,13 +3254,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                standard_deviation = :all_excluding_obc)[:standard_deviation], functionality_test_ad(config = nothing), old_params)
+                                                                                standard_deviation = :all)[:standard_deviation], functionality_test_ad(config = nothing), old_params)
                                 DERIV3_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                                 tol = tol,
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                standard_deviation = :all_excluding_obc)[:standard_deviation], old_params)[1]
+                                                                                standard_deviation = :all)[:standard_deviation], old_params)[1]
                                 @test check_isapprox(DERIV3_moon, DERIV3, rtol = 1e-6)
                                 @test check_isapprox(DERIV3_zyg, DERIV3, rtol = 1e-6)
                             end
@@ -3272,7 +3272,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            variance = :all_excluding_obc)[:variance], old_params)
+                                                                            variance = :all)[:variance], old_params)
                             @test check_isapprox(deriv4, DERIV4, rtol = 1e-8)
 
                             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3283,13 +3283,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                variance = :all_excluding_obc)[:variance], functionality_test_ad(config = nothing), old_params)
+                                                                                variance = :all)[:variance], functionality_test_ad(config = nothing), old_params)
                                 DERIV4_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                                 tol = tol,
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                variance = :all_excluding_obc)[:variance], old_params)[1]
+                                                                                variance = :all)[:variance], old_params)[1]
                                 @test check_isapprox(DERIV4_moon, DERIV4, rtol = 1e-8)
                                 @test check_isapprox(DERIV4_zyg, DERIV4, rtol = 1e-8)
                             end
@@ -3301,7 +3301,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            covariance = :all_excluding_obc)[:covariance], old_params)
+                                                                            covariance = :all)[:covariance], old_params)
                             # println(ℒ.norm(deriv5 - DERIV5) / max(ℒ.norm(deriv5), ℒ.norm(DERIV5)))                      
 							@test check_isapprox(deriv5, DERIV5, rtol = 1e-4)
 
@@ -3313,13 +3313,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                covariance = :all_excluding_obc)[:covariance], functionality_test_ad(config = nothing), old_params)
+                                                                                covariance = :all)[:covariance], functionality_test_ad(config = nothing), old_params)
                                 DERIV5_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                                 tol = tol,
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                covariance = :all_excluding_obc)[:covariance], old_params)[1]
+                                                                                covariance = :all)[:covariance], old_params)[1]
                                 @test check_isapprox(DERIV5_moon, DERIV5, rtol = 1e-4)
                                 @test check_isapprox(DERIV5_zyg, DERIV5, rtol = 1e-4)
                             end
@@ -3331,7 +3331,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                             quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                             lyapunov_algorithm = lyapunov_algorithm,
                                                                             sylvester_algorithm = sylvester_algorithm, 
-                                                                            autocorrelation = :all_excluding_obc)[:autocorrelation], old_params)
+                                                                            autocorrelation = :all)[:autocorrelation], old_params)
                             @test check_isapprox(deriv6, DERIV6, rtol = 1e-4)
 
                             if algorithm ∈ [:first_order, :pruned_second_order, :pruned_third_order]
@@ -3342,13 +3342,13 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                autocorrelation = :all_excluding_obc)[:autocorrelation], functionality_test_ad(config = nothing), old_params)
+                                                                                autocorrelation = :all)[:autocorrelation], functionality_test_ad(config = nothing), old_params)
                                 DERIV6_zyg = Zygote.jacobian(x->get_statistics(m, x, algorithm = algorithm, 
                                                                                 tol = tol,
                                                                                 quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
                                                                                 lyapunov_algorithm = lyapunov_algorithm,
                                                                                 sylvester_algorithm = sylvester_algorithm, 
-                                                                                autocorrelation = :all_excluding_obc)[:autocorrelation], old_params)[1]
+                                                                                autocorrelation = :all)[:autocorrelation], old_params)[1]
                                 @test check_isapprox(DERIV6_moon, DERIV6, rtol = 1e-4)
                                 @test check_isapprox(DERIV6_zyg, DERIV6, rtol = 1e-4)
                             end
@@ -3861,7 +3861,7 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                             initial_state = initial_state)
                 end
 
-                for shocks in [:all, :all_excluding_obc, :none, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
+                for shocks in [:all, :none, :simulate, m.constants.post_model_macro.exo[1], m.constants.post_model_macro.exo[1:2], reshape(m.constants.post_model_macro.exo,1,length(m.constants.post_model_macro.exo)), Tuple(m.constants.post_model_macro.exo), Tuple(string.(m.constants.post_model_macro.exo)), string(m.constants.post_model_macro.exo[1]), reshape(string.(m.constants.post_model_macro.exo),1,length(m.constants.post_model_macro.exo)), string.(m.constants.post_model_macro.exo[1:2]), shock_mat, shock_mat2, shock_mat3]
                     clear_solution_caches!(m, algorithm)
                                 
                     get_irf(m, algorithm = algorithm, 
