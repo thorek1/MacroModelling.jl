@@ -42,6 +42,7 @@ function add_cotangent!(shadow::AbstractArray, cotangent)
     shadow .+= cotangent
     return nothing
 end
+add_cotangent!(shadow::Vector{<:Vector}, cotangent::Vector) = foreach(add_cotangent!, shadow, cotangent)
 
 # one entry of the reverse rule's return tuple per argument
 argument_result(::Const, cotangent) = nothing
@@ -77,20 +78,26 @@ function scalar_reverse(dret, pullback::Base.RefValue{Any}, arguments::Tuple)
     return argument_results(arguments, pullback[](dret.val))
 end
 
+const InitialState = Union{Const{<:Vector}, Duplicated{Vector{Float64}}, Duplicated{Vector{Vector{Float64}}}}
+
 # argument annotations (after the model) of the supported get_loglikelihood methods
 const LOGLIKELIHOOD_ARGUMENTS = (
     # (data, parameters)
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}})),
-    # (data, parameters by regime)
+    # (data, parameters by regime[, initial_state])
     (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}})),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :InitialState),
     # (data, parameters, shocks, measurement_error_std)
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64})),
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}})),
     (:(Const{<:KeyedArray}), :(Duplicated{Vector{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}})),
-    # (data, parameters by regime, shocks, measurement_error_std)
+    # (data, parameters by regime, shocks, measurement_error_std[, initial_state])
     (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64})),
     (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}})),
     (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}})),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Active{Float64}), :InitialState),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Vector{Float64}}), :InitialState),
+    (:(Const{<:KeyedArray}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :(Duplicated{Matrix{Float64}}), :InitialState),
 )
 
 for argument_types in LOGLIKELIHOOD_ARGUMENTS

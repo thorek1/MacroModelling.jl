@@ -35,7 +35,8 @@ end
 
 """
 Kalman filter in which the transition matrices depend on the regime. `state_shifts[k]` is added to the updated state before the first
-period of regime `k`. `obs_rows` are the rows of the state which correspond to the rows of the data.
+period of regime `k`. `obs_rows` are the rows of the state which correspond to the rows of the data. `initial_mean` and
+`initial_covariance` belong to the predicted state of the first period.
 
 Returns the loglikelihood, whether the filter succeeded, and the results by period.
 """
@@ -44,12 +45,13 @@ function kalman_filter_with_break_points(𝐀::Vector{Matrix{R}},
                                         state_shifts::Vector{Vector{R}},
                                         regime_per_period::Vector{Int},
                                         obs_rows::Vector{Int},
+                                        initial_mean::Vector{R},
                                         initial_covariance::Matrix{R},
                                         data_in_deviations::Matrix{R},
                                         obs_idx_per_t::Vector{Vector{Int}};
                                         presample_periods::Int = 0,
                                         measurement_error::Union{Nothing,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing)::Tuple{R, Bool, Vector{KalmanPeriod{R}}} where R <: Real
-    u = zeros(R, size(initial_covariance, 1))
+    u = copy(initial_mean)
     P = copy(initial_covariance)
 
     filtered = KalmanPeriod{R}[]
@@ -112,7 +114,7 @@ end
 
 """
 Backward pass of `kalman_filter_with_break_points`. Returns the cotangents of the transition matrices, the covariance of the
-innovations, and the state shifts by regime, of the covariance of the first period, and of the data.
+innovations, and the state shifts by regime, of the mean and covariance of the first period, and of the data.
 """
 function kalman_filter_with_break_points_pullback(𝐀::Vector{Matrix{Float64}},
                                                 state_shifts::Vector{Vector{Float64}},
@@ -179,7 +181,7 @@ function kalman_filter_with_break_points_pullback(𝐀::Vector{Matrix{Float64}},
         ∂P = (∂P + ∂P') / 2
     end
 
-    return ∂𝐀, ∂𝐁, ∂state_shifts, ∂P, ∂data_in_deviations
+    return ∂𝐀, ∂𝐁, ∂state_shifts, ∂u, ∂P, ∂data_in_deviations
 end
 
 
@@ -318,12 +320,12 @@ pullback, which maps to the cotangents of the steady states and solution matrice
         convert(Matrix{R}, initial_covariance) :
         convert(Matrix{R}, get_initial_covariance(Val(initial_covariance), 𝐀[1], 𝐁[1], lyapunov_workspace, opts = opts))
 
-    llh, solved, filtered = kalman_filter_with_break_points(𝐀, 𝐁, state_shifts, regime_per_period, obs_rows, P₁, data_in_deviations, obs_idx_per_t;
+    llh, solved, filtered = kalman_filter_with_break_points(𝐀, 𝐁, state_shifts, regime_per_period, obs_rows, state_components(solutions[1].state)[1][obs_and_states], P₁, data_in_deviations, obs_idx_per_t;
                                                             presample_periods = presample_periods,
                                                             measurement_error = measurement_error)
 
     function kalman_break_point_pullback()
-        ∂𝐀, ∂𝐁, ∂state_shifts, ∂P₁, ∂data_in_deviations = kalman_filter_with_break_points_pullback(𝐀, state_shifts, regime_per_period, data_in_deviations, obs_idx_per_t, filtered;
+        ∂𝐀, ∂𝐁, ∂state_shifts, ∂u₁, ∂P₁, ∂data_in_deviations = kalman_filter_with_break_points_pullback(𝐀, state_shifts, regime_per_period, data_in_deviations, obs_idx_per_t, filtered;
                                                                                                 presample_periods = presample_periods)
 
         if initial_covariance == :theoretical
@@ -352,7 +354,10 @@ pullback, which maps to the cotangents of the steady states and solution matrice
             ∂𝐒[k][obs_and_states, T.nPast_not_future_and_mixed + 1:end] = (∂𝐁[k] + ∂𝐁[k]') * 𝐁ᵉ[k] # 𝐁 = B * B'
         end
 
-        return ∂SS_and_pars, ∂NSSS, ∂𝐒, zero.(solutions[1].state)
+        ∂state = zero.(solutions[1].state)
+        state_components(∂state)[1][obs_and_states] = ∂u₁
+
+        return ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state
     end
 
     return solved ? llh : R(NaN), kalman_break_point_pullback
@@ -930,6 +935,31 @@ end
     return RegimeSolution{S, 𝒮}(copy(SS_and_pars), NSSS, deepcopy(𝐒), regime_state(state, S)), solved
 end
 
+# Solution of the first regime with `initial_state` as state at the start of the sample
+start_from(solution::RegimeSolution{R, 𝒮}, initial_state, algorithm::Symbol) where {R, 𝒮} =
+    RegimeSolution{R, 𝒮}(solution.SS_and_pars, solution.NSSS, solution.𝐒, regime_state(starting_state(initial_state, solution.state, solution.NSSS, algorithm), R))
+
+# Cotangents of the NSSS, the state of the solution, and `initial_state` for the cotangent of the state at the start of the sample
+@unstable function start_from_pullback(initial_state, ∂state, algorithm::Symbol)
+    is_default_initial_state(initial_state) && return 0.0, ∂state, NoTangent()
+
+    ∂components = state_components(∂state)
+
+    # in levels: initial_state - NSSS, only the second order component of the pruned solution algorithms comes from the solution
+    if initial_state isa AbstractVector{<:Real}
+        from_solution = is_pruned(algorithm) ? [2] : Int[]
+
+        return -∂components[1], keep_components(∂state, from_solution), ∂components[1]
+    end
+
+    ∂initial_state = [i <= length(∂components) ? ∂components[i] : zero(state) for (i, state) in enumerate(initial_state)]
+
+    return 0.0, keep_components(∂state, length(initial_state) + 1:length(∂components)), ∂initial_state
+end
+
+keep_components(∂state::Vector{<:Real}, kept) = 1 ∈ kept ? ∂state : zero(∂state)
+keep_components(∂state::Vector{<:Vector{<:Real}}, kept) = [i ∈ kept ? ∂state[i] : zero(∂state[i]) for i in eachindex(∂state)]
+
 
 """
 $(SIGNATURES)
@@ -943,6 +973,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 - `parameter_values` [Type: `Matrix`]: Parameter values with parameters in rows (same order as in [`get_parameters`](@ref)) and regimes in columns. The first column applies before the first break point, column `k + 1` from break point `k` onwards.
+- $INITIAL_STATE® The quadratic and cubic Kalman filters do not use it, and the Ivashchenko filter uses it only if `initial_covariance` is `:diagonal` or a matrix, because otherwise these filters start from the ergodic distribution.
 # Keyword Arguments
 - `break_points` [Type: `Vector`]: periods from which the next column of `parameter_values` applies, in increasing order. Either the column of the data (`Int`), a date (the first period of the data at or after the date), or the label of the period in the data.
 - $STEADY_STATE_FUNCTION®
@@ -998,7 +1029,8 @@ get_loglikelihood(RBC, simulated_data([:k], :, :simulate), parameter_values, bre
 """
 function get_loglikelihood(𝓂::ℳ,
                             data::KeyedArray{T},
-                            parameter_values::Matrix{S};
+                            parameter_values::Matrix{S},
+                            initial_state::Union{AbstractVector{IT}, AbstractVector{<:AbstractVector{IT}}} = default_initial_state();
                             break_points::AbstractVector,
                             steady_state_function::SteadyStateFunctionType = missing,
                             algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -1024,15 +1056,15 @@ function get_loglikelihood(𝓂::ℳ,
                             lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
                             sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
                             verbose::Bool = DEFAULT_VERBOSE,
-                            rescue_shocks::Bool = false)::S where {T <: Union{Float64,Missing,Nothing}, S <: Real, U <: AbstractFloat}
-    @enzyme_inference_barrier(S, get_loglikelihood, (𝓂, data, parameter_values), (break_points, steady_state_function, algorithm, filter, on_failure_loglikelihood, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure, n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
+                            rescue_shocks::Bool = false)::promote_type(S, IT) where {T <: Union{Float64,Missing,Nothing}, S <: Real, IT <: Real, U <: AbstractFloat}
+    @enzyme_inference_barrier(promote_type(S, IT), get_loglikelihood, (𝓂, data, parameter_values, initial_state), (break_points, steady_state_function, algorithm, filter, on_failure_loglikelihood, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure, n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
 
-    llh, _ = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values;
+    llh, _ = break_point_loglikelihood_and_solutions(𝓂, data, convert(Matrix{promote_type(S, IT)}, parameter_values), initial_state;
                                                     break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure,
                                                     particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
                                                     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks))
 
-    return isfinite(llh) ? llh : S(on_failure_loglikelihood)
+    return isfinite(llh) ? llh : on_failure_loglikelihood
 end
 
 
@@ -1045,7 +1077,8 @@ break_point_options(𝓂::ℳ; tol::Tolerances, quadratic_matrix_equation_algori
                                 lyapunov_algorithm = lyapunov_algorithm)
 
 
-@unstable function break_point_loglikelihood_and_solutions(𝓂::ℳ, data::KeyedArray, parameter_values::Matrix{S};
+# The pullback returns the cotangents of the solutions and of `initial_state`.
+@unstable function break_point_loglikelihood_and_solutions(𝓂::ℳ, data::KeyedArray, parameter_values::Matrix{S}, initial_state;
                                                             opts, options...) where S <: Real
     trimmed_data, obs_idx_per_t, regimes, obs_indices, filter, algorithm, filter_kwargs = prepare_break_point_loglikelihood(𝓂, data, size(parameter_values)...; opts, options...)
 
@@ -1055,9 +1088,20 @@ break_point_options(𝓂::ℳ; tol::Tolerances, quadratic_matrix_equation_algori
         return S(NaN), () -> nothing, solutions, algorithm
     end
 
+    solutions[1] = start_from(solutions[1], initial_state, algorithm)
+
     llh, filter_pullback = break_point_loglikelihood(Val(filter), Val(algorithm), solutions, regimes, trimmed_data, obs_idx_per_t, obs_indices, 𝓂; filter_kwargs...)
 
-    return llh, filter_pullback, solutions, algorithm
+    function break_point_loglikelihood_pullback()
+        ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state = filter_pullback()
+
+        ∂NSSS₁, ∂state, ∂initial_state = start_from_pullback(initial_state, ∂state, algorithm)
+        ∂NSSS[1] .+= ∂NSSS₁
+
+        return (∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state), ∂initial_state
+    end
+
+    return llh, break_point_loglikelihood_pullback, solutions, algorithm
 end
 
 
@@ -1210,13 +1254,13 @@ state_components(state::Vector{<:Vector{<:Real}}) = state
         end
 
         # The state at the start of the sample in all rows
-        ∂initial_state = zero.(solutions[1].state)
+        ∂first_state = zero.(solutions[1].state)
 
-        for (∂component, component) in zip(state_components(∂initial_state), state_components(∂state))
+        for (∂component, component) in zip(state_components(∂first_state), state_components(∂state))
             ∂component[kept_rows] = component
         end
 
-        return ∂SS_and_pars, ∂NSSS, (solutions[1].𝐒 isa Matrix ? only.(∂𝐒) : ∂𝐒), ∂initial_state, ∂shocks, ∂measurement_error_std
+        return ∂SS_and_pars, ∂NSSS, (solutions[1].𝐒 isa Matrix ? only.(∂𝐒) : ∂𝐒), ∂first_state, ∂shocks, ∂measurement_error_std
     end
 
     return llh, filter_free_break_point_pullback
@@ -1249,6 +1293,7 @@ Return the loglikelihood of a model with break points for given shocks (filter-f
 - `parameter_values` [Type: `Matrix`]: Parameter values with parameters in rows (same order as in [`get_parameters`](@ref)) and regimes in columns. The first column applies before the first break point, column `k + 1` from break point `k` onwards.
 - `shocks` [Type: `AbstractMatrix`]: values of the shocks with shocks in rows and periods in columns. With `warmup_iterations > 1` the first `warmup_iterations - 1` columns are the periods before the data.
 - `measurement_error_std` [Type: `Union{Real, AbstractVector, AbstractMatrix}`]: standard deviation of the measurement error: one value, one per observable, or one per observable and period.
+- $INITIAL_STATE®
 # Keyword Arguments
 - `break_points` [Type: `Vector`]: periods from which the next column of `parameter_values` applies, in increasing order. Either the column of the data (`Int`), a date (the first period of the data at or after the date), or the label of the period in the data.
 - $STEADY_STATE_FUNCTION®
@@ -1269,7 +1314,8 @@ function get_loglikelihood(𝓂::ℳ,
                             data::KeyedArray{D},
                             parameter_values::Matrix{S},
                             shocks::AbstractMatrix{T},
-                            measurement_error_std::Union{T, AbstractVector{T}, AbstractMatrix{T}};
+                            measurement_error_std::Union{T, AbstractVector{T}, AbstractMatrix{T}},
+                            initial_state::Union{AbstractVector{IT}, AbstractVector{<:AbstractVector{IT}}} = default_initial_state();
                             break_points::AbstractVector,
                             steady_state_function::SteadyStateFunctionType = missing,
                             algorithm::Symbol = :second_order,
@@ -1280,10 +1326,10 @@ function get_loglikelihood(𝓂::ℳ,
                             lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
                             sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
                             verbose::Bool = DEFAULT_VERBOSE,
-                            rescue_shocks::Bool = false)::promote_type(S, T, Float64) where {D <: Union{Float64,Missing,Nothing}, S <: Real, T <: Real, U <: AbstractFloat}
-    @enzyme_inference_barrier(promote_type(S, T, Float64), get_loglikelihood, (𝓂, data, parameter_values, shocks, measurement_error_std), (break_points, steady_state_function, algorithm, warmup_iterations, on_failure_loglikelihood, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
+                            rescue_shocks::Bool = false)::promote_type(S, T, Float64, IT) where {D <: Union{Float64,Missing,Nothing}, S <: Real, T <: Real, IT <: Real, U <: AbstractFloat}
+    @enzyme_inference_barrier(promote_type(S, T, Float64, IT), get_loglikelihood, (𝓂, data, parameter_values, shocks, measurement_error_std, initial_state), (break_points, steady_state_function, algorithm, warmup_iterations, on_failure_loglikelihood, tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks), parameter_values)
 
-    llh, _ = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, shocks, measurement_error_std;
+    llh, _ = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, convert(Matrix{promote_type(S, IT)}, parameter_values), shocks, measurement_error_std, initial_state;
                                                     break_points, steady_state_function, algorithm, warmup_iterations,
                                                     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks))
 
@@ -1291,8 +1337,8 @@ function get_loglikelihood(𝓂::ℳ,
 end
 
 
-# The pullback returns the cotangents of the solutions, and those of `shocks` and `measurement_error_std` in the format of the input.
-@unstable function filter_free_break_point_loglikelihood_and_solutions(𝓂::ℳ, data::KeyedArray, parameter_values::Matrix{S}, shocks::AbstractMatrix, measurement_error_std;
+# The pullback returns the cotangents of the solutions, and those of `shocks`, `measurement_error_std`, and `initial_state` in the format of the input.
+@unstable function filter_free_break_point_loglikelihood_and_solutions(𝓂::ℳ, data::KeyedArray, parameter_values::Matrix{S}, shocks::AbstractMatrix, measurement_error_std, initial_state;
                                                             break_points, steady_state_function, algorithm, warmup_iterations, opts) where S <: Real
     @assert algorithm ∈ (:first_order, :second_order, :pruned_second_order, :third_order, :pruned_third_order) "The loglikelihood for given shocks supports `:first_order`, `:second_order`, `:pruned_second_order`, `:third_order`, and `:pruned_third_order`. Provided: `algorithm = :$algorithm`."
     @assert warmup_iterations >= 0 "`warmup_iterations` must be non-negative."
@@ -1312,6 +1358,8 @@ end
         return S(NaN), () -> nothing, solutions
     end
 
+    solutions[1] = start_from(solutions[1], initial_state, algorithm)
+
     sample_periods = n_warm .+ collect(period_range)
 
     llh, sample_pullback = filter_free_break_point_loglikelihood(Val(algorithm), solutions, regimes, trimmed_data, obs_idx_per_t, obs_indices,
@@ -1322,9 +1370,13 @@ end
     function filter_free_pullback()
         ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state, ∂shocks, ∂std = sample_pullback()
 
-        return ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state,
+        ∂NSSS₁, ∂state, ∂initial_state = start_from_pullback(initial_state, ∂state, algorithm)
+        ∂NSSS[1] .+= ∂NSSS₁
+
+        return (∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state),
                 expand_filter_free_shock_cotangent(∂shocks, shocks, sample_periods, n_warm),
-                contract_filter_free_me_std_cotangent(expand_filter_free_me_std_cotangent(∂std, all_std, period_range), measurement_error_std)
+                contract_filter_free_me_std_cotangent(expand_filter_free_me_std_cotangent(∂std, all_std, period_range), measurement_error_std),
+                ∂initial_state
     end
 
     return llh, filter_free_pullback, solutions
@@ -1551,7 +1603,7 @@ initial state and of the warmup shocks are part of the initial values.
         regime_per_period = reduce(vcat, [fill(k, length(regime)) for (k, regime) in enumerate(regime_periods)])
         state_shifts = [NSSS_by_regime[max(k - 1, 1)] - NSSS_by_regime[k] for k in eachindex(regimes)]
 
-        _, solved, filtered = kalman_filter_with_break_points(𝐀, [B * B' for B in 𝐁ᵉ], state_shifts, regime_per_period, obs_idx, P₁, observations, build_obs_index(observations)[1])
+        _, solved, filtered = kalman_filter_with_break_points(𝐀, [B * B' for B in 𝐁ᵉ], state_shifts, regime_per_period, obs_idx, zeros(size(P₁, 1)), P₁, observations, build_obs_index(observations)[1])
 
         @assert solved "The Kalman filter stopped in period $(length(filtered) + 1) due to numerical stability issues."
 

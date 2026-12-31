@@ -45,6 +45,19 @@ end
         parameters_by_regime = hcat(parameters, 1.01 * parameters)
 
         @test isapprox(enzyme_gradient(loglikelihood, parameters_by_regime), ForwardDiff.gradient(loglikelihood, parameters_by_regime), rtol = 1e-6)
+
+        # x = [parameters; initial_state], in levels and in deviations from the steady state
+        n_parameters = length(parameters)
+        steady_state = collect(get_irf(FS2000, shocks = :none, variables = :all, periods = 1, levels = true)[:, 1, 1])
+
+        levels(x) = get_loglikelihood(FS2000, data, hcat(x[1:n_parameters], 1.01 * x[1:n_parameters]), x[n_parameters + 1:end], break_points = [50])
+        deviations(x) = get_loglikelihood(FS2000, data, hcat(x[1:n_parameters], 1.01 * x[1:n_parameters]), [x[n_parameters + 1:end]], break_points = [50])
+
+        for (loglikelihood, initial_state) in ((levels, 1.01 * steady_state), (deviations, 0.01 * steady_state))
+            x = [parameters; initial_state]
+
+            @test isapprox(enzyme_gradient(loglikelihood, x), ForwardDiff.gradient(loglikelihood, x), rtol = 1e-6)
+        end
     end
 
     @testset "get_solution" begin
@@ -113,5 +126,14 @@ end
         x = [parameters; 0.05]
 
         @test isapprox(enzyme_gradient(filter_free_loglikelihood, x), ForwardDiff.gradient(filter_free_loglikelihood, x), rtol = 1e-6)
+
+        # the last entry also scales the initial state
+        steady_state = collect(get_irf(FS2000, shocks = :none, variables = :all, periods = 1, levels = true)[:, 1, 1])
+
+        function filter_free_loglikelihood_with_initial_state(x)
+            return get_loglikelihood(FS2000, data, hcat(x[1:end - 1], 1.01 * x[1:end - 1]), x[end] * shocks, x[end], (1 + x[end]) * steady_state, algorithm = :first_order, break_points = [50])
+        end
+
+        @test isapprox(enzyme_gradient(filter_free_loglikelihood_with_initial_state, x), ForwardDiff.gradient(filter_free_loglikelihood_with_initial_state, x), rtol = 1e-6)
     end
 end

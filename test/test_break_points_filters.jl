@@ -48,6 +48,8 @@ import Zygote
         return simulation, KeyedArray(collect(simulation([:c, :q], :)), Variables = [:c, :q], Periods = 1:35)
     end
 
+    NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(𝓂.constants.post_model_macro.var))
+
     kalman_filters = [(:pruned_second_order, :quadratic_kalman), (:pruned_third_order, :cubic_kalman), (:second_order, :ivashchenko_kalman),
                         (:pruned_second_order, :ivashchenko_kalman), (:third_order, :ivashchenko_kalman), (:pruned_third_order, :ivashchenko_kalman)]
 
@@ -108,6 +110,22 @@ import Zygote
             @test isapprox(ForwardDiff.gradient(likelihood, parameters_by_regime), finite_difference_gradient, rtol = 1e-5)
         end
 
+        # the quadratic and cubic Kalman filters start in the ergodic distribution, so `initial_state` has no effect
+        initial_state = 1.02 .* NSSS
+        options = (algorithm = algorithm, filter = filter, measurement_error = 1e-4, initial_covariance = filter == :ivashchenko_kalman ? :diagonal : :theoretical)
+        likelihood(parameter_values, initial_state) = get_loglikelihood(𝓂, data, parameter_values, initial_state; break_points = [12, 25], options...)
+
+        @test isapprox(likelihood(hcat(original_parameters, original_parameters, original_parameters), initial_state),
+                        get_loglikelihood(𝓂, data, original_parameters, initial_state; options...), rtol = 1e-8)
+        @test isapprox(likelihood(parameters_by_regime, initial_state), likelihood(parameters_by_regime, [0.0]), rtol = 1e-6) == (filter != :ivashchenko_kalman)
+
+        gradients = Zygote.gradient(likelihood, parameters_by_regime, initial_state)
+        finite_difference_gradients = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), likelihood, parameters_by_regime, initial_state)
+
+        for (gradient, finite_difference_gradient) in zip(gradients, finite_difference_gradients)
+            @test isapprox(gradient, finite_difference_gradient, rtol = 1e-5, atol = 1e-8)
+        end
+
         @test 𝓂.parameter_values == original_parameters
     end
 
@@ -124,6 +142,9 @@ import Zygote
                             get_loglikelihood(𝓂, data, original_parameters; particle_rng = Random.Xoshiro(1), particle_options...), rtol = 1e-8)
 
             @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime; break_points = [12, 25], particle_rng = Random.Xoshiro(1), particle_options..., n_particles = 5000), reference, atol = 2)
+
+            @test isapprox(get_loglikelihood(𝓂, data, hcat(original_parameters, original_parameters, original_parameters), 1.02 .* NSSS; break_points = [12, 25], particle_rng = Random.Xoshiro(1), particle_options...),
+                            get_loglikelihood(𝓂, data, original_parameters, 1.02 .* NSSS; particle_rng = Random.Xoshiro(1), particle_options...), rtol = 1e-8)
         end
 
         @test_throws ErrorException Zygote.gradient(x -> get_loglikelihood(𝓂, data, x; break_points = [12, 25], filter = :guided_particle, options...), parameters_by_regime)

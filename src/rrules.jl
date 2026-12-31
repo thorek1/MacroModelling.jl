@@ -2166,7 +2166,8 @@ end
 function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray,
-                parameter_values::Matrix{Float64};
+                parameter_values::Matrix{Float64},
+                initial_state::Union{AbstractVector{Float64}, AbstractVector{<:AbstractVector{Float64}}};
                 break_points::AbstractVector,
                 steady_state_function::SteadyStateFunctionType = missing,
                 algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -2195,18 +2196,20 @@ function rrule(::typeof(get_loglikelihood),
                 rescue_shocks::Bool = false)
     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks)
 
-    llh, filter_pullback, solutions, used_algorithm = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values;
+    llh, filter_pullback, solutions, used_algorithm = break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, initial_state;
                                                     break_points, steady_state_function, algorithm, filter, warmup_iterations, presample_periods, initial_covariance, filter_algorithm, measurement_error, ivashchenko_gaussian_closure,
                                                     particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale), opts)
 
     if !isfinite(llh)
-        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values))
+        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values), zero.(initial_state))
     end
 
     function break_point_loglikelihood_pullback(∂llh_bar)
         ∂llh = unthunk(∂llh_bar)
 
-        return NoTangent(), NoTangent(), NoTangent(), ∂llh * break_point_solution_pullback(𝓂, parameter_values, solutions, used_algorithm, opts, filter_pullback()...)
+        ∂solutions, ∂initial_state = filter_pullback()
+
+        return NoTangent(), NoTangent(), NoTangent(), ∂llh * break_point_solution_pullback(𝓂, parameter_values, solutions, used_algorithm, opts, ∂solutions...), ∂llh * ∂initial_state
     end
 
     return llh, break_point_loglikelihood_pullback
@@ -2240,7 +2243,8 @@ function rrule(::typeof(get_loglikelihood),
                 data::KeyedArray,
                 parameter_values::Matrix{Float64},
                 shocks::AbstractMatrix{Float64},
-                measurement_error_std::Union{Float64, AbstractVector{Float64}, AbstractMatrix{Float64}};
+                measurement_error_std::Union{Float64, AbstractVector{Float64}, AbstractMatrix{Float64}},
+                initial_state::Union{AbstractVector{Float64}, AbstractVector{<:AbstractVector{Float64}}};
                 break_points::AbstractVector,
                 steady_state_function::SteadyStateFunctionType = missing,
                 algorithm::Symbol = :second_order,
@@ -2254,21 +2258,21 @@ function rrule(::typeof(get_loglikelihood),
                 rescue_shocks::Bool = false)
     opts = break_point_options(𝓂; tol, quadratic_matrix_equation_algorithm, lyapunov_algorithm, sylvester_algorithm, verbose, rescue_shocks)
 
-    llh, filter_free_pullback, solutions = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, shocks, measurement_error_std;
+    llh, filter_free_pullback, solutions = filter_free_break_point_loglikelihood_and_solutions(𝓂, data, parameter_values, shocks, measurement_error_std, initial_state;
                                                     break_points, steady_state_function, algorithm, warmup_iterations, opts)
 
     if !isfinite(llh)
-        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values), zero(shocks), zero(measurement_error_std))
+        return Float64(on_failure_loglikelihood), _ -> (NoTangent(), NoTangent(), NoTangent(), zero(parameter_values), zero(shocks), zero(measurement_error_std), zero.(initial_state))
     end
 
     function filter_free_break_point_loglikelihood_pullback(∂llh_bar)
         ∂llh = unthunk(∂llh_bar)
 
-        ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state, ∂shocks, ∂measurement_error_std = filter_free_pullback()
+        ∂solutions, ∂shocks, ∂measurement_error_std, ∂initial_state = filter_free_pullback()
 
-        ∂parameter_values = break_point_solution_pullback(𝓂, parameter_values, solutions, algorithm, opts, ∂SS_and_pars, ∂NSSS, ∂𝐒, ∂state)
+        ∂parameter_values = break_point_solution_pullback(𝓂, parameter_values, solutions, algorithm, opts, ∂solutions...)
 
-        return NoTangent(), NoTangent(), NoTangent(), ∂llh * ∂parameter_values, ∂llh * ∂shocks, ∂llh * ∂measurement_error_std
+        return NoTangent(), NoTangent(), NoTangent(), ∂llh * ∂parameter_values, ∂llh * ∂shocks, ∂llh * ∂measurement_error_std, ∂llh * ∂initial_state
     end
 
     return llh, filter_free_break_point_loglikelihood_pullback
@@ -2281,7 +2285,7 @@ end
 function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray,
-                parameter_values::Vector{S};
+                parameter_values::VecOrMat{S};
                 kwargs...) where {S <: Real}
     y, pb = rrule(get_loglikelihood, 𝓂, data, parameter_values, default_initial_state(); kwargs...)
     pb_short(Δy) = begin
@@ -20685,7 +20689,7 @@ end
 function rrule(::typeof(get_loglikelihood),
                 𝓂::ℳ,
                 data::KeyedArray{D},
-                parameter_values::Vector{S},
+                parameter_values::VecOrMat{S},
                 shocks::AbstractMatrix{T},
                 measurement_error_std::Union{T, AbstractVector{T}, AbstractMatrix{T}};
                 kwargs...) where {D <: Union{Float64,Missing,Nothing}, S <: Real, T <: Real}

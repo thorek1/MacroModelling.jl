@@ -210,6 +210,29 @@ end
         return simulation, KeyedArray(collect(simulation([:c, :q], :)), Variables = [:c, :q], Periods = 1:35)
     end
 
+    NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(𝓂.constants.post_model_macro.var))
+
+    # in levels, and in deviations from the steady state for each component of the state
+    initial_states(algorithm) = (1.02 .* NSSS,
+                                    algorithm == :pruned_second_order ? [0.02 .* NSSS, 0.001 .* NSSS] :
+                                    algorithm == :pruned_third_order ? [0.02 .* NSSS, 0.001 .* NSSS, 0.0001 .* NSSS] :
+                                    [0.02 .* NSSS])
+
+    # `likelihood` and `standard` (without break points) are functions of the parameter values and further arguments, the last one is `initial_state`
+    function check_initial_state(likelihood, standard, arguments...)
+        unchanged = hcat(original_parameters, original_parameters, original_parameters)
+
+        @test isapprox(likelihood(unchanged, arguments...), standard(original_parameters, arguments...), rtol = 1e-8)
+        @test !isapprox(likelihood(unchanged, arguments...), likelihood(unchanged, arguments[1:end - 1]..., [0.0]), rtol = 1e-4)
+
+        gradients = Zygote.gradient(likelihood, parameters_by_regime, arguments...)
+        finite_difference_gradients = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), likelihood, parameters_by_regime, arguments...)
+
+        for (gradient, finite_difference_gradient) in zip(gradients, finite_difference_gradients)
+            @test isapprox(gradient, finite_difference_gradient, rtol = 1e-5)
+        end
+    end
+
     @testset "Likelihood: $algorithm, $filter" for (algorithm, filter) in [(:first_order, :kalman), (:first_order, :inversion), (:pruned_second_order, :inversion), (:second_order, :inversion), (:pruned_third_order, :inversion), (:third_order, :inversion)]
         _, data = simulated_data(algorithm)
 
@@ -232,6 +255,17 @@ end
             algorithm == :first_order && @test isapprox(ForwardDiff.gradient(likelihood, parameters_by_regime), finite_difference_gradient, rtol = 1e-5)
         end
 
+        for initial_state in initial_states(algorithm)
+            likelihood(parameter_values, initial_state) = get_loglikelihood(𝓂, with_gaps, parameter_values, initial_state, break_points = [12, 25], algorithm = algorithm, filter = filter)
+            standard(parameter_values, initial_state) = get_loglikelihood(𝓂, with_gaps, parameter_values, initial_state, algorithm = algorithm, filter = filter)
+
+            check_initial_state(likelihood, standard, initial_state)
+
+            if algorithm == :first_order && initial_state isa Vector{Float64}
+                @test isapprox(ForwardDiff.gradient(x -> likelihood(parameters_by_regime, x), initial_state), Zygote.gradient(likelihood, parameters_by_regime, initial_state)[2], rtol = 1e-8)
+            end
+        end
+
         @test 𝓂.parameter_values == original_parameters
     end
 
@@ -248,6 +282,11 @@ end
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12.5, 25])
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [Dates.Date(2000, 1, 1), 25])
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, zeros(1, 5), 0.01, break_points = [12, 25])
+
+        for initial_state in (NSSS[2:end], [NSSS[2:end]], Vector{Float64}[])
+            @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, initial_state, break_points = [12, 25])
+            @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, shocks, 0.01, initial_state, break_points = [12, 25])
+        end
 
         out_of_bounds = copy(parameters_by_regime)
         out_of_bounds[get_parameters(𝓂) .== "α", 2] .= 0.95
@@ -320,6 +359,13 @@ end
             end
         end
 
+        for initial_state in initial_states(algorithm)
+            likelihood(parameter_values, shocks, measurement_error_std, initial_state) = get_loglikelihood(𝓂, with_gaps, parameter_values, shocks, measurement_error_std, initial_state; break_points = [12, 25], algorithm = algorithm, warmup_iterations = 3)
+            standard(parameter_values, shocks, measurement_error_std, initial_state) = get_loglikelihood(𝓂, with_gaps, parameter_values, shocks, measurement_error_std, initial_state; algorithm = algorithm, warmup_iterations = 3)
+
+            check_initial_state(likelihood, standard, 0.9 * hcat(shocks[:, 1:2], shocks), 0.02, initial_state)
+        end
+
         # with the shocks of the simulation the data is matched exactly
         σ = 0.02
         @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime, shocks, σ, break_points = [12, 25], algorithm = algorithm), -length(data) * (log(2π) / 2 + log(σ)), rtol = 1e-8)
@@ -328,22 +374,16 @@ end
 
     @testset "Estimates for given shocks: $algorithm" for algorithm in algorithms
         simulation, data = simulated_data(algorithm)
-        variable_names = 𝓂.constants.post_model_macro.var
-        NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(variable_names))
 
         # the shocks of the simulation give the simulated path
         @test maximum_gap(get_estimated_variables(𝓂, data, shocks; parameters = break_points, algorithm = algorithm), simulation) < 1e-8
         @test maximum_gap(get_estimated_shocks(𝓂, data, shocks; parameters = break_points, algorithm = algorithm), shocks) == 0
-        @test size(get_model_estimates(𝓂, data, shocks; parameters = break_points, algorithm = algorithm)) == (length(variable_names) + 2, 35)
+        @test size(get_model_estimates(𝓂, data, shocks; parameters = break_points, algorithm = algorithm)) == (length(NSSS) + 2, 35)
 
         # two warmup periods before the data
         given_shocks = 0.9 * hcat(shocks[:, 1:2], shocks)
 
-        deviation_states = algorithm == :pruned_second_order ? [0.02 .* NSSS, zero(NSSS)] :
-                           algorithm == :pruned_third_order ? [0.02 .* NSSS, zero(NSSS), zero(NSSS)] :
-                           [0.02 .* NSSS]
-
-        for initial_state in ([0.0], 1.02 .* NSSS, deviation_states)
+        for initial_state in ([0.0], initial_states(algorithm)...)
             options = (algorithm = algorithm, warmup_iterations = 3, initial_state = initial_state)
 
             for estimate in (get_estimated_variables, get_estimated_shocks)
@@ -352,14 +392,12 @@ end
 
             variables = get_estimated_variables(𝓂, data, given_shocks; parameters = break_points, options...)
 
-            # the likelihood for given shocks is based on this path (it starts in the steady state)
-            if initial_state == [0.0]
-                σ = 0.02
-                residuals = collect(data) .- collect(variables([:c, :q], :))
+            # the likelihood for given shocks is based on this path
+            σ = 0.02
+            residuals = collect(data) .- collect(variables([:c, :q], :))
 
-                @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime, given_shocks, σ, break_points = [12, 25], algorithm = algorithm, warmup_iterations = 3),
-                                sum(@. -log(2π) / 2 - log(σ) - abs2(residuals / σ) / 2), rtol = 1e-8)
-            end
+            @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime, given_shocks, σ, initial_state, break_points = [12, 25], algorithm = algorithm, warmup_iterations = 3),
+                            sum(@. -log(2π) / 2 - log(σ) - abs2(residuals / σ) / 2), rtol = 1e-8)
 
             algorithm ∈ [:second_order, :third_order] && continue
 

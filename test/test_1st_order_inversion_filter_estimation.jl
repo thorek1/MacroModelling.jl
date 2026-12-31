@@ -150,6 +150,20 @@ end
     fin_grad = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), filter_free_loglikelihood, parameters_by_regime)
 
     @test isapprox(back_grad, fin_grad[1], rtol = 1e-4)
+
+    # x scales the parameters after the break and the initial state, which is given in levels or in deviations from the steady state
+    steady_state = collect(get_irf(FS2000, shocks = :none, variables = :all, periods = 1, levels = true)[:, 1, 1])
+    after_break(x) = hcat(FS2000.parameter_values, x[1] * FS2000.parameter_values)
+
+    for loglikelihood in (x -> get_loglikelihood(FS2000, data, after_break(x), x[2] * steady_state, filter = :inversion, break_points = [50]),
+                            x -> get_loglikelihood(FS2000, data, after_break(x), [(x[2] - 1) * steady_state], filter = :inversion, break_points = [50]),
+                            x -> get_loglikelihood(FS2000, data, after_break(x), x[2] * shocks, 0.05, x[2] * steady_state, algorithm = :first_order, break_points = [50]),
+                            x -> get_loglikelihood(FS2000, data, after_break(x), x[2] * shocks, 0.05, [(x[2] - 1) * steady_state], algorithm = :first_order, break_points = [50]))
+        back_grad = DifferentiationInterface.gradient(loglikelihood, ADTypes.AutoMooncake(config = nothing), [1.01, 1.02])
+        fin_grad = FiniteDifferences.grad(FiniteDifferences.central_fdm(4, 1, max_range = 1e-4), loglikelihood, [1.01, 1.02])
+
+        @test isapprox(back_grad, fin_grad[1], rtol = 1e-4)
+    end
 end
 
 
