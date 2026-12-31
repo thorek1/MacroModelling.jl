@@ -102,14 +102,14 @@ import Zygote
 
         for break_points in (Dict(5 => ["α" => 0.45, "β" => 0.96], 9 => ["α" => 0.48]),
                              Dict(5 => Dict(:α => 0.45, :β => 0.96), 9 => Dict(:α => 0.48)),
-                             KeyedArray([0.45 0.48; 0.96 NaN], Variable = [:α, :β], Time = [5, 9]),
-                             KeyedArray([0.45 0.48; 0.96 nothing], Variable = ["α", "β"], Time = [5, 9]),
-                             KeyedArray([0.48 0.45; missing 0.96], Variable = [:α, :β], Time = [9, 5]))
+                             KeyedArray([0.45 0.48; 0.96 NaN], Parameters = [:α, :β], Periods = [5, 9]),
+                             KeyedArray([0.45 0.48; 0.96 nothing], Parameters = ["α", "β"], Periods = [5, 9]),
+                             KeyedArray([0.48 0.45; missing 0.96], Parameters = [:α, :β], Periods = [9, 5]))
             @test get_irf(𝓂, parameters = break_points) == reference
         end
 
         # one parameter as in KeyedArray([.4,.3]', ...)
-        @test get_irf(𝓂, parameters = KeyedArray([0.45, 0.48]', Variable = [:α], Time = [5, 9])) == get_irf(𝓂, parameters = Dict(5 => :α => 0.45, 9 => :α => 0.48))
+        @test get_irf(𝓂, parameters = KeyedArray([0.45, 0.48]', Parameters = [:α], Periods = [5, 9])) == get_irf(𝓂, parameters = Dict(5 => :α => 0.45, 9 => :α => 0.48))
 
         # integer values
         @test size(get_irf(𝓂, parameters = Dict(5 => :std_z => 1), periods = 10), 2) == 15
@@ -139,7 +139,7 @@ import Zygote
         @test_throws AssertionError get_irf(𝓂, parameters = Dict(5 => :gamma => 0.45))
         @test_throws AssertionError get_irf(𝓂, parameters = Dict(-1 => :α => 0.45))
         @test_throws AssertionError get_irf(𝓂, parameters = Dict(3 => :β => 0.96, 5 => :α => 0.95)) # out of bounds
-        @test_throws AssertionError get_irf(𝓂, parameters = KeyedArray([0.45 0.48], Time = [5], Variable = [:α, :β]))
+        @test_throws AssertionError get_irf(𝓂, parameters = KeyedArray([0.45 0.48], Periods = [5], Parameters = [:α, :β]))
 
         @test 𝓂.parameter_values == original_parameters
     end
