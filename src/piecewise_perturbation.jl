@@ -562,7 +562,7 @@ function piecewise_obc_step(sol::PiecewiseObcSolution,
             distances = zeros(0)
             if t > 1
                 policy = t <= bound ? policies[t] : sol.root[]
-                Y = evaluate_policy(policy.path, piecewise_obc_powers([X[:, c] for c in axes(X, 2)], Float64[], sol.order))
+                Y = evaluate_policy(policy.path, piecewise_obc_powers(collect(Vector{Float64}, eachcol(X)), Float64[], sol.order))
                 X = Y[1:ns, :]
                 distances = vec(sum(Y[ns + 1:end, :], dims = 2))
             end

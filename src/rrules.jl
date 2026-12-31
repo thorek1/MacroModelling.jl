@@ -1375,7 +1375,6 @@ function rrule(::typeof(calculate_stochastic_steady_state),
     𝐒₃̂ = sparse(𝐒₃)::SparseMatrixCSC{Float64, Int}
 
     T = 𝓂.constants.post_model_macro
-    nPast = T.nPast_not_future_and_mixed
     aug_state₁ = sparse([zeros(nPast); 1; zeros(T.nExo)])
     kron_aug1 = compressed_kron²_power(aug_state₁)
 
@@ -3710,6 +3709,465 @@ function rrule(::typeof(calculate_second_order_moments_with_covariance),
 end
 
 
+# Shared by the pullbacks of the third-order moments with and without autocorrelation:
+# disaggregate the cotangents of the block matrices of one iteration into the cotangents of the
+# solution slices and of the second-order moments, and add them to `accumulators`.
+# `∂s₁_l`, `∂Σ̂ᶻ₁`, `∂Σ̂ᶻ₂`, `∂Δ̂μˢ₂_l` and `∂μˢ₃δμˢ₁` hold the contributions found before (or zeros)
+# and are overwritten.
+function third_order_moments_block_pullback!(accumulators::NamedTuple,
+                                             d::NamedTuple,
+                                             ∂ŝ_to_y₃::AbstractMatrix{T},
+                                             ∂ê_to_y₃::AbstractMatrix{T},
+                                             ∂ŝ_to_ŝ₃::AbstractMatrix{T},
+                                             ∂ê_to_ŝ₃::AbstractMatrix{T},
+                                             ∂Γ₃_iter::AbstractMatrix{T},
+                                             ∂Eᴸᶻ_iter::AbstractMatrix{T},
+                                             ∂s₁_l::Matrix{T},
+                                             ∂Σ̂ᶻ₁::Matrix{T},
+                                             ∂Σ̂ᶻ₂::Matrix{T},
+                                             ∂Δ̂μˢ₂_l::Vector{T},
+                                             ∂μˢ₃δμˢ₁::Matrix{T},
+                                             so::second_order_indices,
+                                             n₋::Int,
+                                             nᵉ::Int)::Nothing where T <: Real
+    (; ∂𝐒₁_acc, ∂S2f_acc, ∂S3f_acc, ∂Σʸ₁_acc, ∂Σᶻ₂_acc, ∂Δμˢ₂_acc) = accumulators
+    (; kron_e_e, kron_v_v, vec_Iₑ, e4_nᵉ²_nᵉ², e4_nᵉ_nᵉ³) = so
+
+    ne = nᵉ
+    Ine = Matrix{T}(ℒ.I(ne))
+    nˢ_i = d.nˢ
+    n₂ˢ_i = d.n₂ˢ
+    n₃ˢ_i = d.n₃ˢ
+    ru_i = 1:d.N_upper
+    rl_i = (d.N_upper + 1):(d.N_upper + d.N_lower)
+
+    # Extract ∂A_UU, ∂A_LU, ∂A_LL from ∂ŝ_to_ŝ₃
+    ∂A_UU = ∂ŝ_to_ŝ₃[ru_i, ru_i]
+    ∂A_LU = ∂ŝ_to_ŝ₃[rl_i, ru_i]
+    ∂A_LL = ∂ŝ_to_ŝ₃[rl_i, rl_i]
+
+
+    # ── Disaggregate ŝ_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
+    # ŝ_to_y₃ = [s_to_y₁+svv/2 | s_to_y₁ | ss_to_y₂/2 | s_to_y₁ | ss_to_y₂ | sss_to_y₃/6]
+    c = 0
+    ∂blk1 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
+    ∂blk2 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
+    ∂blk3 = ∂ŝ_to_y₃[:, c+1:c+n₂ˢ_i];     c += n₂ˢ_i   # compressed
+    ∂blk4 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
+    ∂blk5 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i^2];    c += nˢ_i^2
+    ∂blk6 = ∂ŝ_to_y₃[:, c+1:end]
+
+    ∂𝐒₁_acc[d.obs_in_y, d.dependencies_in_states_idx] .+= ∂blk1 .+ ∂blk2 .+ ∂blk4     # ∂s_to_y₁
+    ∂S2f_acc[d.obs_in_y, d.kron_s_s]                  .+= (∂blk3 * d.D₂ˢ') ./ 2 .+ ∂blk5           # ∂s_s_to_y₂ (decompress blk3)
+    ∂S3f_acc[d.obs_in_y, d.kron_s_v_v]                .+= ∂blk1 ./ 2                     # ∂s_v_v_to_y₃
+    ∂S3f_acc[d.obs_in_y, d.kron_s_s_s]                .+= (∂blk6 * d.D₃ˢ') ./ 6  # ∂s_s_s_to_y₃ (decompress blk6)
+
+    # ── Disaggregate ê_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
+    # ê_to_y₃ = [e_to_y₁+evv/2 | ee_to_y₂/2 | se_to_y₂ | se_to_y₂ | sse_to_y₃/2 | see_to_y₃/2 | eee_to_y₃/6]
+    c = 0
+    ∂eblk1 = ∂ê_to_y₃[:, c+1:c+nᵉ];          c += nᵉ
+    ∂eblk2 = ∂ê_to_y₃[:, c+1:c+nᵉ^2];        c += nᵉ^2
+    ∂eblk3 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
+    ∂eblk4 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
+    ∂eblk5 = ∂ê_to_y₃[:, c+1:c+nˢ_i^2*nᵉ];   c += nˢ_i^2*nᵉ
+    ∂eblk6 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ^2];   c += nˢ_i*nᵉ^2
+    ∂eblk7 = ∂ê_to_y₃[:, c+1:end]
+
+    ∂𝐒₁_acc[d.obs_in_y, n₋+1:end]    .+= ∂eblk1                  # ∂e_to_y₁
+    ∂S2f_acc[d.obs_in_y, kron_e_e]     .+= ∂eblk2 ./ 2            # ∂e_e_to_y₂
+    ∂S2f_acc[d.obs_in_y, d.kron_s_e]   .+= ∂eblk3 .+ ∂eblk4      # ∂s_e_to_y₂
+    ∂S3f_acc[d.obs_in_y, d.kron_e_v_v] .+= ∂eblk1 ./ 2            # ∂e_v_v_to_y₃
+    ∂S3f_acc[d.obs_in_y, d.kron_s_s_e] .+= ∂eblk5 ./ 2            # ∂s_s_e_to_y₃
+    ∂S3f_acc[d.obs_in_y, d.kron_s_e_e] .+= ∂eblk6 ./ 2            # ∂s_e_e_to_y₃
+    ∂S3f_acc[d.obs_in_y, d.kron_e_e_e] .+= ∂eblk7 ./ 6            # ∂e_e_e_to_y₃
+
+    # ════════════════════════════════════════════════════════════════════
+    # Stage 2+3: Disaggregate block matrices → slice & data cotangents
+    # ════════════════════════════════════════════════════════════════════
+    n = nˢ_i
+    vec_Ie_col = reshape(T.(vec_Iₑ), :, 1)
+
+    # Dense copies of frequently used slices
+    s₁  = d.s_to_s₁
+    e₁  = d.e_to_s₁
+    s₁² = d.s_to_s₁_by_s_to_s₁
+    e₁² = d.e_to_s₁_by_e_to_s₁
+    s₁e₁ = d.s_to_s₁_by_e_to_s₁
+    ss₂  = d.s_s_to_s₂
+    ee₂  = d.e_e_to_s₂
+    se₂  = d.s_e_to_s₂
+    vv₂  = d.v_v_to_s₂
+
+    # Local slice cotangent accumulators
+    ∂e₁_l  = zeros(T, n, ne)
+    ∂ss₂_l = zeros(T, n, n^2)
+    ∂ee₂_l = zeros(T, n, ne^2)
+    ∂se₂_l = zeros(T, n, n * ne)
+    ∂vv₂_l = zeros(T, size(vv₂))
+
+    # Block boundary arrays
+    sb = cumsum([0, n, n, n₂ˢ_i, n, n^2, n₃ˢ_i])          # ŝ_to_ŝ₃ row/col (compressed)
+    eb = cumsum([0, ne, ne^2, n*ne, n*ne, n^2*ne, n*ne^2, ne^3])  # ê_to_ŝ₃ cols
+    gb = eb  # Γ₃ row/col (same block sizes)
+
+    vvh = vv₂ ./ 2;  ssh = ss₂ ./ 2;  eeh = ee₂ ./ 2
+
+    # Reusable buffers for in-place kron adjoint operations
+    ∂s₁²_buf = zeros(T, n^2, n^2)
+    ∂e₁²_buf = zeros(T, n^2, ne^2)
+    ∂kron_buf = zeros(T, n^2, n * ne)
+    ∂vvh_buf = zeros(T, size(vvh))
+    ∂ssh_buf = zeros(T, size(ssh))
+    ∂eeh_buf = zeros(T, size(eeh))
+
+    # ── 2a: A_UU, A_LU, A_LL disaggregation ──
+    # Block boundaries within sub-matrices
+    bu = cumsum([0, n, n, n₂ˢ_i])                 # A_UU row/col blocks
+    bl = cumsum([0, n, n^2, n₃ˢ_i])               # A_LL row/col blocks (also A_LU rows)
+
+    # ── From ∂A_UU ──
+    # (1,1) s₁, (2,2) s₁
+    ∂s₁_l .+= ∂A_UU[bu[1]+1:bu[2], bu[1]+1:bu[2]] .+
+               ∂A_UU[bu[2]+1:bu[3], bu[2]+1:bu[3]]
+    # (2,3) ss₂/2 * D₂ˢ — decompress cols
+    ∂ss₂_l .+= ∂A_UU[bu[2]+1:bu[3], bu[3]+1:bu[4]] * d.D₂ˢ' ./ 2
+    # (3,3) L₂ˢ * kron(s₁,s₁) * D₂ˢ — decompress then kron_vjp
+    ∂inner33 = d.L₂ˢ' * ∂A_UU[bu[3]+1:bu[4], bu[3]+1:bu[4]] * d.D₂ˢ'
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂inner33, s₁, s₁)
+
+    # ── From ∂A_LU ──
+    # (1,1) s_vv₃/2
+    ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂A_LU[bl[1]+1:bl[2], bu[1]+1:bu[2]] ./ 2
+    # (2,1) kron(s₁, vv₂/2)
+    ∂vvh_buf .= 0
+    fill_kron_adjoint!(∂vvh_buf, ∂s₁_l, ∂A_LU[bl[2]+1:bl[3], bu[1]+1:bu[2]], vvh, s₁)
+    ∂vv₂_l .+= ∂vvh_buf ./ 2
+
+    # ── From ∂A_LL ──
+    # (1,1) s₁
+    ∂s₁_l .+= ∂A_LL[bl[1]+1:bl[2], bl[1]+1:bl[2]]
+    # (1,2) ss₂
+    ∂ss₂_l .+= ∂A_LL[bl[1]+1:bl[2], bl[2]+1:bl[3]]
+    # (1,3) sss₃/6 * D₃ˢ — decompress cols
+    ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂A_LL[bl[1]+1:bl[2], bl[3]+1:bl[4]] * d.D₃ˢ' ./ 6
+    # (2,2) kron(s₁,s₁)
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂A_LL[bl[2]+1:bl[3], bl[2]+1:bl[3]], s₁, s₁)
+    # (2,3) kron(s₁, ss₂/2) * D₃ˢ — decompress cols then kron_vjp
+    ∂inner56 = ∂A_LL[bl[2]+1:bl[3], bl[3]+1:bl[4]] * d.D₃ˢ'
+    ∂ssh_buf .= 0
+    fill_kron_adjoint!(∂ssh_buf, ∂s₁_l, ∂inner56, ssh, s₁)
+    ∂ss₂_l .+= ∂ssh_buf ./ 2
+    # (3,3) L₃ˢ * kron(s₁, kron(s₁,s₁)) * D₃ˢ — decompress then kron_vjp
+    ∂inner66 = d.L₃ˢ' * ∂A_LL[bl[3]+1:bl[4], bl[3]+1:bl[4]] * d.D₃ˢ'
+    ∂s₁²_buf .= 0
+    fill_kron_adjoint!(∂s₁²_buf, ∂s₁_l, ∂inner66, s₁², s₁)
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
+
+
+    # ── 2b: ê_to_ŝ₃ disaggregation ──
+    ∂ê₃ = ∂ê_to_ŝ₃
+    ss_s1e1 = d.s_s * s₁e₁   # pre-compute
+
+    # Row 1: (1,1) e₁
+    ∂e₁_l .+= ∂ê₃[sb[1]+1:sb[2], eb[1]+1:eb[2]]
+    # Row 2: (2,2) ee₂/2; (2,3) se₂
+    ∂ee₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[2]+1:eb[3]] ./ 2
+    ∂se₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[3]+1:eb[4]]
+    # Row 3: (3,2) L₂ˢ * kron(e₁,e₁) — decompress rows
+    fill_kron_adjoint!(∂e₁_l, ∂e₁_l, d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[2]+1:eb[3]], e₁, e₁)
+    # (3,3) L₂ˢ * I_plus_s_s * kron(s₁,e₁) — decompress rows
+    ∂k33 = d.I_plus_s_s' * d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[3]+1:eb[4]]
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂k33, e₁, s₁)
+    # Row 4: direct S₃ slices
+    ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂ê₃[sb[4]+1:sb[5], eb[1]+1:eb[2]] ./ 2
+    ∂se₂_l .+= ∂ê₃[sb[4]+1:sb[5], eb[4]+1:eb[5]]
+    ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[5]+1:eb[6]] ./ 2
+    ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[6]+1:eb[7]] ./ 2
+    ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[7]+1:eb[8]] ./ 6
+    # Row 5: (5,1) kron(e₁,vv₂/2)
+    ∂vvh_buf .= 0
+    fill_kron_adjoint!(∂vvh_buf, ∂e₁_l, ∂ê₃[sb[5]+1:sb[6], eb[1]+1:eb[2]], vvh, e₁)
+    ∂vv₂_l .+= ∂vvh_buf ./ 2
+    # (5,4) s_s * kron(s₁,e₁)
+    ∂k54 = d.s_s' * ∂ê₃[sb[5]+1:sb[6], eb[4]+1:eb[5]]
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂k54, e₁, s₁)
+    # (5,5) kron(s₁,se₂) + s_s * kron(ss₂/2, e₁)
+    ∂b55 = ∂ê₃[sb[5]+1:sb[6], eb[5]+1:eb[6]]
+    fill_kron_adjoint!(∂se₂_l, ∂s₁_l, ∂b55, se₂, s₁)
+    ∂k55b = d.s_s' * ∂b55
+    ∂ssh_buf .= 0
+    fill_kron_adjoint!(∂e₁_l, ∂ssh_buf, ∂k55b, e₁, ssh)
+    ∂ss₂_l .+= ∂ssh_buf ./ 2
+    # (5,6) kron(s₁,ee₂/2) + s_s * kron(se₂, e₁)
+    ∂b56 = ∂ê₃[sb[5]+1:sb[6], eb[6]+1:eb[7]]
+    ∂eeh_buf .= 0
+    fill_kron_adjoint!(∂eeh_buf, ∂s₁_l, ∂b56, eeh, s₁)
+    ∂ee₂_l .+= ∂eeh_buf ./ 2
+    ∂k56b = d.s_s' * ∂b56
+    fill_kron_adjoint!(∂e₁_l, ∂se₂_l, ∂k56b, e₁, se₂)
+    # (5,7) kron(e₁, ee₂/2)
+    ∂eeh_buf .= 0
+    fill_kron_adjoint!(∂eeh_buf, ∂e₁_l, ∂ê₃[sb[5]+1:sb[6], eb[7]+1:eb[8]], eeh, e₁)
+    ∂ee₂_l .+= ∂eeh_buf ./ 2
+    # Row 6: (6,5) L₃ˢ * (kron(s₁²,e₁) + kron(s₁,s_s*s₁e₁) + kron(e₁,s₁²)*e_ss) — decompress rows
+    ∂b65 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[5]+1:eb[6]]
+    ∂s₁²_buf .= 0                                            # Term 1: kron(s₁², e₁)
+    fill_kron_adjoint!(∂e₁_l, ∂s₁²_buf, ∂b65, e₁, s₁²)
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
+    ∂kron_buf .= 0                                            # Term 2: kron(s₁, ss_s1e1)
+    fill_kron_adjoint!(∂kron_buf, ∂s₁_l, ∂b65, ss_s1e1, s₁)
+    tmpC = d.s_s' * ∂kron_buf
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, tmpC, e₁, s₁)
+    ∂k65c = ∂b65 * d.e_ss'                           # Term 3: kron(e₁, s₁²) * e_ss
+    ∂s₁²_buf .= 0
+    fill_kron_adjoint!(∂s₁²_buf, ∂e₁_l, ∂k65c, s₁², e₁)
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
+    # (6,6) L₃ˢ * (kron(s₁e₁,e₁) + kron(e₁,s₁e₁)*e_es + kron(e₁,s_s*s₁e₁)*e_es) — decompress rows
+    ∂b66 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[6]+1:eb[7]]
+    ∂kron_buf .= 0                                            # Term 1: kron(s₁e₁, e₁)
+    fill_kron_adjoint!(∂e₁_l, ∂kron_buf, ∂b66, e₁, s₁e₁)
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂kron_buf, e₁, s₁)
+    ∂pre = ∂b66 * d.e_es'                            # shared for Terms 2+3
+    ∂kron_buf .= 0                                            # Term 2: kron(e₁, s₁e₁)
+    fill_kron_adjoint!(∂kron_buf, ∂e₁_l, ∂pre, s₁e₁, e₁)
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂kron_buf, e₁, s₁)
+    ∂kron_buf .= 0                                            # Term 3: kron(e₁, ss_s1e1)
+    fill_kron_adjoint!(∂kron_buf, ∂e₁_l, ∂pre, ss_s1e1, e₁)
+    tmpC = d.s_s' * ∂kron_buf
+    fill_kron_adjoint!(∂e₁_l, ∂s₁_l, tmpC, e₁, s₁)
+    # (6,7) L₃ˢ * kron(e₁, e₁²) — decompress rows
+    ∂e₁²_buf .= 0
+    fill_kron_adjoint!(∂e₁²_buf, ∂e₁_l, d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[7]+1:eb[8]], e₁², e₁)
+    fill_kron_adjoint!(∂e₁_l, ∂e₁_l, ∂e₁²_buf, e₁, e₁)
+
+    # ── 3a: Γ₃ disaggregation → ∂Σ̂ᶻ₁, ∂Σ̂ᶻ₂, ∂Δ̂μˢ₂ ──
+    ∂Γ = ∂Γ₃_iter
+    vΣ = vec(d.Σ̂ᶻ₁)
+
+    # Row 1: (1,4) kron(Δ̂μˢ₂',Ine)
+    ∂tmp14 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), Ine)[1]
+    ∂Δ̂μˢ₂_l .+= vec(∂tmp14')
+    # (1,5) kron(vec(Σ̂ᶻ₁)',Ine)
+    ∂tmp15 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[5]+1:gb[6]], reshape(vΣ, 1, :), Ine)[1]
+    ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp15'), n, n)
+    # Row 3: (3,3) kron(Σ̂ᶻ₁,Ine)
+    ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[3]+1:gb[4], gb[3]+1:gb[4]], d.Σ̂ᶻ₁, Ine)[1]
+    # Row 4: (4,1) kron(Δ̂μˢ₂,Ine)
+    ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[1]+1:gb[2]], reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
+    # (4,4) kron(Σ̂ᶻ₂_22 + Δ*Δ', Ine)
+    M44 = d.Σ̂ᶻ₂[n+1:2n, n+1:2n] + d.Δ̂μˢ₂ * d.Δ̂μˢ₂'
+    ∂M44 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[4]+1:gb[5]], Matrix(M44), Ine)[1]
+    ∂Σ̂ᶻ₂[n+1:2n, n+1:2n] .+= ∂M44
+    ∂Δ̂μˢ₂_l .+= (∂M44 + ∂M44') * d.Δ̂μˢ₂
+    # (4,5) kron(Σ̂ᶻ₂_23 + Δ*vΣ', Ine)
+    M45 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
+    ∂M45 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[5]+1:gb[6]], Matrix(M45), Ine)[1]
+    ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂M45
+    ∂Δ̂μˢ₂_l .+= ∂M45 * vΣ
+    ∂Σ̂ᶻ₁ .+= reshape(∂M45' * d.Δ̂μˢ₂, n, n)
+    # (4,7) kron(Δ̂μˢ₂, e4_nᵉ_nᵉ³)
+    ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[7]+1:gb[8]], reshape(d.Δ̂μˢ₂, :, 1), e4_nᵉ_nᵉ³)[1])
+    # Row 5: (5,1) kron(vΣ, Ine)
+    ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[1]+1:gb[2]], reshape(vΣ, :, 1), Ine)[1], n, n)
+    # (5,4) kron(Σ̂ᶻ₂_32 + vΣ*Δ', Ine)
+    M54 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
+    ∂M54 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[4]+1:gb[5]], Matrix(M54), Ine)[1]
+    ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂M54
+    ∂Σ̂ᶻ₁ .+= reshape(∂M54 * d.Δ̂μˢ₂, n, n)
+    ∂Δ̂μˢ₂_l .+= ∂M54' * vΣ
+    # (5,5) kron(Σ̂ᶻ₂_33 + vΣ*vΣ', Ine)
+    M55 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
+    ∂M55 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[5]+1:gb[6]], Matrix(M55), Ine)[1]
+    ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂M55
+    ∂Σ̂ᶻ₁ .+= reshape((∂M55 + ∂M55') * vΣ, n, n)
+    # (5,7) kron(vΣ, e4_nᵉ_nᵉ³)
+    ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[7]+1:gb[8]], reshape(vΣ, :, 1), e4_nᵉ_nᵉ³)[1], n, n)
+    # Row 6: (6,6) kron(Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)
+    ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[6]+1:gb[7], gb[6]+1:gb[7]], d.Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)[1]
+    # Row 7: (7,4) kron(Δ̂μˢ₂', e4')
+    ∂tmp74 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), e4_nᵉ_nᵉ³')[1]
+    ∂Δ̂μˢ₂_l .+= vec(∂tmp74')
+    # (7,5) kron(vΣ', e4')
+    ∂tmp75 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[5]+1:gb[6]], reshape(vΣ, 1, :), e4_nᵉ_nᵉ³')[1]
+    ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp75'), n, n)
+
+    # ── 3b: Eᴸᶻ disaggregation ──
+    ∂EL = ∂Eᴸᶻ_iter
+    # Only row block 6 is data-dependent
+    ∂EL6 = ∂EL[gb[6]+1:gb[7], :]
+    # Col 1: kron(Σ̂ᶻ₁, vec_Ie)
+    ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂EL6[:, sb[1]+1:sb[2]], d.Σ̂ᶻ₁, vec_Ie_col)[1]
+    # Col 4: kron(μˢ₃δμˢ₁', vec_Ie)
+    ∂μ_T = kron_vjp_helper(∂EL6[:, sb[4]+1:sb[5]], d.μˢ₃δμˢ₁', vec_Ie_col)[1]
+    ∂μˢ₃δμˢ₁ .+= ∂μ_T'   # n×n
+    # Col 5: kron(C₄, vec_Ie)
+    inner_C4 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
+    ss_s_M = d.ss_s
+    C4m = reshape(ss_s_M * vec(inner_C4), n, n^2)
+    ∂C4 = kron_vjp_helper(∂EL6[:, sb[5]+1:sb[6]], C4m, vec_Ie_col)[1]
+    ∂iC4 = reshape(ss_s_M' * vec(∂C4), n, n^2)
+    ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂iC4
+    ∂Δ̂μˢ₂_l .+= ∂iC4 * vΣ
+    ∂Σ̂ᶻ₁ .+= reshape(∂iC4' * d.Δ̂μˢ₂, n, n)
+    # Col 6: kron(C₅ * L₃ˢ', vec_Ie) — compress C₅ cols
+    inner_C5 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
+    C5m = reshape(Matrix(inner_C5), n, n^3)
+    C5m_c = C5m * d.L₃ˢ'
+    ∂C5_c = kron_vjp_helper(∂EL6[:, sb[6]+1:sb[7]], C5m_c, vec_Ie_col)[1]
+    ∂C5 = ∂C5_c * d.L₃ˢ
+    ∂iC5 = reshape(∂C5, n^2, n^2)
+    ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iC5
+    ∂Σ̂ᶻ₁ .+= reshape((∂iC5 + ∂iC5') * vΣ, n, n)
+
+    # ── 3c: μˢ₃δμˢ₁ adjoint ──
+    # μˢ₃δμˢ₁ = reshape((I - s₁²) \ vec(RHS), n, n)
+    ∂x_μ = vec(∂μˢ₃δμˢ₁)
+    I_m_s₁² = -s₁²
+    @inbounds for i in 1:n^2; I_m_s₁²[i,i] += one(T); end
+    ∂b_μ = I_m_s₁²' \ ∂x_μ
+    # ∂(kron(s₁,s₁)) = ∂b * vec(μ)'
+    ∂s₁²_from_μ = ∂b_μ * vec(d.μˢ₃δμˢ₁)'
+    fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_from_μ, s₁, s₁)
+
+    # Decompose ∂RHS:  RHS = L₁ * s₁' + L₂ * e₁'
+    ∂RHS = reshape(∂b_μ, n, n)
+
+    # Reconstruct L₁ and L₂
+    inner_M1 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
+    M1 = reshape(ss_s_M * vec(inner_M1), n^2, n)
+    inner_M2 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
+    M2 = reshape(Matrix(inner_M2), n^3, n)
+    M3 = ℒ.kron(d.Σ̂ᶻ₁, vec_Ie_col)
+
+    L₁ = ss₂ * M1 + d.s_s_s_to_s₃ * M2 / 6 +
+         d.s_e_e_to_s₃ * M3 / 2 + d.s_v_v_to_s₃ * d.Σ̂ᶻ₁ / 2
+
+    M4 = ℒ.kron(reshape(d.Δ̂μˢ₂, :, 1), Ine)
+    M5 = e4_nᵉ_nᵉ³'
+    M6 = ℒ.kron(reshape(vΣ, :, 1), Ine)
+
+    L₂ = se₂ * M4 + d.e_e_e_to_s₃ * M5 / 6 +
+         d.s_s_e_to_s₃ * M6 / 2 + d.e_v_v_to_s₃ * Ine / 2
+
+    ∂L₁ = ∂RHS * s₁;    ∂s₁_l .+= ∂RHS' * L₁
+    ∂L₂ = ∂RHS * e₁;    ∂e₁_l .+= ∂RHS' * L₂
+
+    # Decompose ∂L₁
+    ∂ss₂_l .+= ∂L₁ * M1'
+    ∂M1_raw = ss₂' * ∂L₁
+    ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂L₁ * M2' ./ 6
+    ∂M2_raw = d.s_s_s_to_s₃' * ∂L₁ ./ 6
+    ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂L₁ * M3' ./ 2
+    ∂M3_raw = d.s_e_e_to_s₃' * ∂L₁ ./ 2
+    ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂L₁ * d.Σ̂ᶻ₁' ./ 2
+    ∂Σ̂ᶻ₁ .+= d.s_v_v_to_s₃' * ∂L₁ ./ 2
+
+    # Decompose ∂L₂
+    ∂se₂_l .+= ∂L₂ * M4'
+    ∂M4_raw = se₂' * ∂L₂
+    ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂L₂ * M5' ./ 6
+    ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂L₂ * M6' ./ 2
+    ∂M6_raw = d.s_s_e_to_s₃' * ∂L₂ ./ 2
+    ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂L₂ ./ 2
+
+    # Decompose ∂M1 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁, ∂Δ̂μˢ₂
+    ∂iM1 = reshape(ss_s_M' * vec(∂M1_raw), n^2, n)
+    ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂iM1
+    ∂Σ̂ᶻ₁ .+= reshape(∂iM1 * d.Δ̂μˢ₂, n, n)
+    ∂Δ̂μˢ₂_l .+= ∂iM1' * vΣ
+    # Decompose ∂M2 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁
+    ∂iM2 = reshape(∂M2_raw, n^2, n^2)
+    ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iM2
+    ∂Σ̂ᶻ₁ .+= reshape((∂iM2 + ∂iM2') * vΣ, n, n)
+    # Decompose ∂M3 → ∂Σ̂ᶻ₁
+    ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂M3_raw, d.Σ̂ᶻ₁, vec_Ie_col)[1]
+    # Decompose ∂M4 → ∂Δ̂μˢ₂
+    ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂M4_raw, reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
+    # Decompose ∂M6 → ∂Σ̂ᶻ₁
+    ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂M6_raw, reshape(vΣ, :, 1), Ine)[1], n, n)
+
+    # ── 4: Scatter local cotangents to global accumulators ──
+    ∂𝐒₁_acc[d.iˢ, d.dependencies_in_states_idx] .+= ∂s₁_l
+    ∂𝐒₁_acc[d.iˢ, n₋+1:size(∂𝐒₁_acc, 2)] .+= ∂e₁_l
+    ∂S2f_acc[d.iˢ, d.kron_s_s]  .+= ∂ss₂_l
+    ∂S2f_acc[d.iˢ, kron_e_e]    .+= ∂ee₂_l
+    ∂S2f_acc[d.iˢ, d.kron_s_e]  .+= ∂se₂_l
+    ∂S2f_acc[d.iˢ, kron_v_v]    .+= ∂vv₂_l
+    ∂Σʸ₁_acc[d.iˢ, d.iˢ]       .+= ∂Σ̂ᶻ₁
+    ∂Σᶻ₂_acc[d.dependencies_extended_idx, d.dependencies_extended_idx] .+= ∂Σ̂ᶻ₂
+    ∂Δμˢ₂_acc[d.dependencies_in_states_idx] .+= ∂Δ̂μˢ₂_l
+
+    return nothing
+end
+
+
+# Shared last step of these pullbacks: cotangents of the solutions, derivatives and second-order
+# moments → cotangent of the parameters
+function third_order_moments_parameters_pullback(accumulators::NamedTuple,
+                                                 ∂SS_acc::Vector{T},
+                                                 ∂μʸ₂_in,
+                                                 ∂∇₁_acc::AbstractMatrix{T},
+                                                 ∂∇₂_acc::AbstractMatrix{T},
+                                                 ∂∇₃_acc::AbstractMatrix{T},
+                                                 𝐔₂::AbstractMatrix,
+                                                 𝐔₃::AbstractMatrix,
+                                                 so3_pb,
+                                                 ∇₃_pb,
+                                                 som2_pb,
+                                                 np::Int)::Vector{T} where T <: Real
+    (; ∂𝐒₁_acc, ∂S2f_acc, ∂S3f_acc, ∂Σʸ₁_acc, ∂Σᶻ₂_acc, ∂Δμˢ₂_acc) = accumulators
+
+    # ── Sub-rrule pullback chain ──
+
+    # S₃_full = S₃ * 𝐔₃  →  ∂S₃ = ∂S₃_full * 𝐔₃'
+    ∂𝐒₃_compressed = ∂S3f_acc * 𝐔₃'
+
+    # Third-order solution pullback: returns (NoTangent, ∂∇₁, ∂∇₂, ∂∇₃, ∂𝑺₁, ∂𝐒₂, NT, NT, NT)
+    so3_grad = so3_pb((∂𝐒₃_compressed, NoTangent()))
+    if !(so3_grad[2] isa AbstractZero); ∂∇₁_acc .+= so3_grad[2]; end
+    if !(so3_grad[3] isa AbstractZero); ∂∇₂_acc .+= so3_grad[3]; end
+    if !(so3_grad[4] isa AbstractZero); ∂∇₃_acc .+= so3_grad[4]; end
+    if !(so3_grad[5] isa AbstractZero); ∂𝐒₁_acc .+= so3_grad[5]; end
+    # so3_grad[6] is now compressed ∂𝐒₂_raw — kept separate
+
+    # Third-order derivatives pullback: returns (NoTangent, ∂params, ∂SS, NT, NT)
+    ∇₃_grad = ∇₃_pb(∂∇₃_acc)
+    ∂params_∇₃  = ∇₃_grad[2] isa AbstractZero ? zeros(T, np) : ∇₃_grad[2]
+    if !(∇₃_grad[3] isa AbstractZero); ∂SS_acc .+= ∇₃_grad[3]; end
+
+    # Convert full-space ∂S2f_acc to compressed and add compressed so3 gradient
+    ∂S2_raw_acc = ∂S2f_acc * 𝐔₂'
+    if !(so3_grad[6] isa AbstractZero); ∂S2_raw_acc .+= so3_grad[6]; end
+
+    # Second-order moments pullback: cotangent tuple for 15-element output
+    # (Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr, ŝŝ₂, ŝy₂, Σʸ₁, Σᶻ₁, SS, 𝐒₁, ∇₁, 𝐒₂, ∇₂, slvd)
+    ∂som2 = (
+        NoTangent(),             # ∂Σʸ₂ (not used by third-order)
+        ∂Σᶻ₂_acc,               # ∂Σᶻ₂
+        ∂μʸ₂_in isa AbstractZero ? NoTangent() : ∂μʸ₂_in,  # ∂μʸ₂
+        ∂Δμˢ₂_acc,              # ∂Δμˢ₂
+        NoTangent(),             # ∂autocorr (not used)
+        NoTangent(),             # ∂ŝ_to_ŝ₂ (not used)
+        NoTangent(),             # ∂ŝ_to_y₂ (not used)
+        ∂Σʸ₁_acc,               # ∂Σʸ₁
+        NoTangent(),             # ∂Σᶻ₁
+        ∂SS_acc,                 # ∂SS_and_pars
+        ∂𝐒₁_acc,                # ∂𝐒₁
+        ∂∇₁_acc,                # ∂∇₁
+        ∂S2_raw_acc,             # ∂𝐒₂ (compressed)
+        ∂∇₂_acc,                # ∂∇₂
+        NoTangent(),             # ∂slvd
+    )
+
+    som2_grad = som2_pb(∂som2)
+    ∂params_som2 = som2_grad[2] isa AbstractZero ? zeros(T, np) : som2_grad[2]
+
+    ∂parameters_total = ∂params_som2 .+ ∂params_∇₃
+
+    return ∂parameters_total
+end
+
+
 # ── calculate_third_order_moments rrule ────────────────────────────────────────
 function rrule(::typeof(calculate_third_order_moments),
                 parameters::Vector{T},
@@ -3756,9 +4214,7 @@ function rrule(::typeof(calculate_third_order_moments),
 
     # ── Step 4: Decompress S₃ ──
     𝐔₃ = 𝓂.constants.third_order.𝐔₃
-    𝐒₃_full = 𝐒₃ * 𝐔₃
-
-    𝐒₃_full = sparse(𝐒₃_full)
+    𝐒₃_full = sparse(𝐒₃ * 𝐔₃)
 
     # ── Step 5: Determine iteration groups ──
     orders = determine_efficient_order(𝐒₁, 𝐒₂, 𝐒₃_full, 𝓂.constants, observables,
@@ -4049,10 +4505,7 @@ function rrule(::typeof(calculate_third_order_moments),
     end
 
     # Convert to typed vector for type stability in pullback
-    if n_iters > 0 && all(x -> typeof(x) === typeof(iter_data[1]), iter_data)
-        iter_data = convert(Vector{typeof(iter_data[1])}, iter_data)
-    end
-    iter_data_typed = iter_data
+    iter_data_typed = identity.(iter_data)
 
     # Cache the 3rd-order covariance for reuse
     all_solved_3rd = solved && solved3 && solved_lyapunov
@@ -4101,18 +4554,13 @@ function rrule(::typeof(calculate_third_order_moments),
         ∂∇₂_acc   = zeros(T, size(∇₂))
         ∂∇₃_acc   = zeros(T, size(∇₃))
 
-        if !(∂SS_in isa AbstractZero); ∂SS_acc .+= ∂SS_in; end
+        accumulators = (; ∂𝐒₁_acc, ∂S2f_acc, ∂S3f_acc, ∂Σʸ₁_acc, ∂Σᶻ₂_acc, ∂Δμˢ₂_acc)
 
-        # Constants that don't change across iterations
-        ne = nᵉ
-        Ine = Matrix{T}(ℒ.I(ne))
+        if !(∂SS_in isa AbstractZero); ∂SS_acc .+= ∂SS_in; end
 
         # ──── Reverse loop over iterations ────
         for iter_idx in n_iters:-1:1
             d = iter_data_typed[iter_idx]
-            nˢ_i = d.nˢ
-            n₂ˢ_i = d.n₂ˢ
-            n₃ˢ_i = d.n₃ˢ
 
             # ── Gather ∂Σʸ₃tmp from ∂Σʸ₃ (reverse of scatter) ──
             nObs_iter = length(d.variance_observable)
@@ -4166,417 +4614,19 @@ function rrule(::typeof(calculate_third_order_moments),
             ∂Eᴸᶻ_iter .+= ê_d' * ∂C_sym * ŝ_d
             ∂ŝ_to_ŝ₃ .+= ∂C_sym' * ê_d * EL_d
 
-            # Extract ∂A_UU, ∂A_LU, ∂A_LL from ∂ŝ_to_ŝ₃
-            ∂A_UU = ∂ŝ_to_ŝ₃[ru_i, ru_i]
-            ∂A_LU = ∂ŝ_to_ŝ₃[rl_i, ru_i]
-            ∂A_LL = ∂ŝ_to_ŝ₃[rl_i, rl_i]
-
-
-            # ── Disaggregate ŝ_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
-            # ŝ_to_y₃ = [s_to_y₁+svv/2 | s_to_y₁ | ss_to_y₂/2 | s_to_y₁ | ss_to_y₂ | sss_to_y₃/6]
-            c = 0
-            ∂blk1 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk2 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk3 = ∂ŝ_to_y₃[:, c+1:c+n₂ˢ_i];     c += n₂ˢ_i   # compressed
-            ∂blk4 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk5 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i^2];    c += nˢ_i^2
-            ∂blk6 = ∂ŝ_to_y₃[:, c+1:end]
-
-            ∂𝐒₁_acc[d.obs_in_y, d.dependencies_in_states_idx] .+= ∂blk1 .+ ∂blk2 .+ ∂blk4     # ∂s_to_y₁
-            ∂S2f_acc[d.obs_in_y, d.kron_s_s]                  .+= (∂blk3 * d.D₂ˢ') ./ 2 .+ ∂blk5           # ∂s_s_to_y₂ (decompress blk3)
-            ∂S3f_acc[d.obs_in_y, d.kron_s_v_v]                .+= ∂blk1 ./ 2                     # ∂s_v_v_to_y₃
-            ∂S3f_acc[d.obs_in_y, d.kron_s_s_s]                .+= (∂blk6 * d.D₃ˢ') ./ 6  # ∂s_s_s_to_y₃ (decompress blk6)
-
-            # ── Disaggregate ê_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
-            # ê_to_y₃ = [e_to_y₁+evv/2 | ee_to_y₂/2 | se_to_y₂ | se_to_y₂ | sse_to_y₃/2 | see_to_y₃/2 | eee_to_y₃/6]
-            c = 0
-            ∂eblk1 = ∂ê_to_y₃[:, c+1:c+nᵉ];          c += nᵉ
-            ∂eblk2 = ∂ê_to_y₃[:, c+1:c+nᵉ^2];        c += nᵉ^2
-            ∂eblk3 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
-            ∂eblk4 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
-            ∂eblk5 = ∂ê_to_y₃[:, c+1:c+nˢ_i^2*nᵉ];   c += nˢ_i^2*nᵉ
-            ∂eblk6 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ^2];   c += nˢ_i*nᵉ^2
-            ∂eblk7 = ∂ê_to_y₃[:, c+1:end]
-
-            ∂𝐒₁_acc[d.obs_in_y, n₋+1:end]    .+= ∂eblk1                  # ∂e_to_y₁
-            ∂S2f_acc[d.obs_in_y, kron_e_e]     .+= ∂eblk2 ./ 2            # ∂e_e_to_y₂
-            ∂S2f_acc[d.obs_in_y, d.kron_s_e]   .+= ∂eblk3 .+ ∂eblk4      # ∂s_e_to_y₂
-            ∂S3f_acc[d.obs_in_y, d.kron_e_v_v] .+= ∂eblk1 ./ 2            # ∂e_v_v_to_y₃
-            ∂S3f_acc[d.obs_in_y, d.kron_s_s_e] .+= ∂eblk5 ./ 2            # ∂s_s_e_to_y₃
-            ∂S3f_acc[d.obs_in_y, d.kron_s_e_e] .+= ∂eblk6 ./ 2            # ∂s_e_e_to_y₃
-            ∂S3f_acc[d.obs_in_y, d.kron_e_e_e] .+= ∂eblk7 ./ 6            # ∂e_e_e_to_y₃
-
-            # ════════════════════════════════════════════════════════════════════
-            # Stage 2+3: Disaggregate block matrices → slice & data cotangents
-            # ════════════════════════════════════════════════════════════════════
-            n = nˢ_i
-            vec_Ie_col = reshape(T.(vec_Iₑ), :, 1)
-
-            # Dense copies of frequently used slices
-            s₁  = d.s_to_s₁
-            e₁  = d.e_to_s₁
-            s₁² = d.s_to_s₁_by_s_to_s₁
-            e₁² = d.e_to_s₁_by_e_to_s₁
-            s₁e₁ = d.s_to_s₁_by_e_to_s₁
-            ss₂  = d.s_s_to_s₂
-            ee₂  = d.e_e_to_s₂
-            se₂  = d.s_e_to_s₂
-            vv₂  = d.v_v_to_s₂
-
-            # Local slice cotangent accumulators
-            ∂s₁_l  = zeros(T, n, n)
-            ∂e₁_l  = zeros(T, n, ne)
-            ∂ss₂_l = zeros(T, n, n^2)
-            ∂ee₂_l = zeros(T, n, ne^2)
-            ∂se₂_l = zeros(T, n, n * ne)
-            ∂vv₂_l = zeros(T, size(vv₂))
-            ∂Σ̂ᶻ₁  = zeros(T, n, n)
-            ∂Σ̂ᶻ₂  = zeros(T, size(d.Σ̂ᶻ₂))
+            ∂Σ̂ᶻ₁ = zeros(T, d.nˢ, d.nˢ)
+            ∂Σ̂ᶻ₂ = zeros(T, size(d.Σ̂ᶻ₂))
             if ∂Σ̂ᶻ₁_struct !== nothing
                 ∂Σ̂ᶻ₁ .+= ∂Σ̂ᶻ₁_struct
                 ∂Σ̂ᶻ₂ .+= ∂Σ̂ᶻ₂_struct
             end
-            ∂Δ̂μˢ₂_l = zeros(T, n)
 
-            # Block boundary arrays
-            sb = cumsum([0, n, n, n₂ˢ_i, n, n^2, n₃ˢ_i])          # ŝ_to_ŝ₃ row/col (compressed)
-            eb = cumsum([0, ne, ne^2, n*ne, n*ne, n^2*ne, n*ne^2, ne^3])  # ê_to_ŝ₃ cols
-            gb = eb  # Γ₃ row/col (same block sizes)
-
-            vvh = vv₂ ./ 2;  ssh = ss₂ ./ 2;  eeh = ee₂ ./ 2
-
-            # Reusable buffers for in-place kron adjoint operations
-            ∂s₁²_buf = zeros(T, n^2, n^2)
-            ∂e₁²_buf = zeros(T, n^2, ne^2)
-            ∂kron_buf = zeros(T, n^2, n * ne)
-            ∂vvh_buf = zeros(T, size(vvh))
-            ∂ssh_buf = zeros(T, size(ssh))
-            ∂eeh_buf = zeros(T, size(eeh))
-
-            # ── 2a: A_UU, A_LU, A_LL disaggregation ──
-            # Block boundaries within sub-matrices
-            bu = cumsum([0, n, n, n₂ˢ_i])                 # A_UU row/col blocks
-            bl = cumsum([0, n, n^2, n₃ˢ_i])               # A_LL row/col blocks (also A_LU rows)
-
-            # ── From ∂A_UU ──
-            # (1,1) s₁, (2,2) s₁
-            ∂s₁_l .+= ∂A_UU[bu[1]+1:bu[2], bu[1]+1:bu[2]] .+
-                       ∂A_UU[bu[2]+1:bu[3], bu[2]+1:bu[3]]
-            # (2,3) ss₂/2 * D₂ˢ — decompress cols
-            ∂ss₂_l .+= ∂A_UU[bu[2]+1:bu[3], bu[3]+1:bu[4]] * d.D₂ˢ' ./ 2
-            # (3,3) L₂ˢ * kron(s₁,s₁) * D₂ˢ — decompress then kron_vjp
-            ∂inner33 = d.L₂ˢ' * ∂A_UU[bu[3]+1:bu[4], bu[3]+1:bu[4]] * d.D₂ˢ'
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂inner33, s₁, s₁)
-
-            # ── From ∂A_LU ──
-            # (1,1) s_vv₃/2
-            ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂A_LU[bl[1]+1:bl[2], bu[1]+1:bu[2]] ./ 2
-            # (2,1) kron(s₁, vv₂/2)
-            ∂vvh_buf .= 0
-            fill_kron_adjoint!(∂vvh_buf, ∂s₁_l, ∂A_LU[bl[2]+1:bl[3], bu[1]+1:bu[2]], vvh, s₁)
-            ∂vv₂_l .+= ∂vvh_buf ./ 2
-
-            # ── From ∂A_LL ──
-            # (1,1) s₁
-            ∂s₁_l .+= ∂A_LL[bl[1]+1:bl[2], bl[1]+1:bl[2]]
-            # (1,2) ss₂
-            ∂ss₂_l .+= ∂A_LL[bl[1]+1:bl[2], bl[2]+1:bl[3]]
-            # (1,3) sss₃/6 * D₃ˢ — decompress cols
-            ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂A_LL[bl[1]+1:bl[2], bl[3]+1:bl[4]] * d.D₃ˢ' ./ 6
-            # (2,2) kron(s₁,s₁)
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂A_LL[bl[2]+1:bl[3], bl[2]+1:bl[3]], s₁, s₁)
-            # (2,3) kron(s₁, ss₂/2) * D₃ˢ — decompress cols then kron_vjp
-            ∂inner56 = ∂A_LL[bl[2]+1:bl[3], bl[3]+1:bl[4]] * d.D₃ˢ'
-            ∂ssh_buf .= 0
-            fill_kron_adjoint!(∂ssh_buf, ∂s₁_l, ∂inner56, ssh, s₁)
-            ∂ss₂_l .+= ∂ssh_buf ./ 2
-            # (3,3) L₃ˢ * kron(s₁, kron(s₁,s₁)) * D₃ˢ — decompress then kron_vjp
-            ∂inner66 = d.L₃ˢ' * ∂A_LL[bl[3]+1:bl[4], bl[3]+1:bl[4]] * d.D₃ˢ'
-            ∂s₁²_buf .= 0
-            fill_kron_adjoint!(∂s₁²_buf, ∂s₁_l, ∂inner66, s₁², s₁)
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
-
-
-            # ── 2b: ê_to_ŝ₃ disaggregation ──
-            ∂ê₃ = ∂ê_to_ŝ₃
-            ss_s1e1 = d.s_s * s₁e₁   # pre-compute
-
-            # Row 1: (1,1) e₁
-            ∂e₁_l .+= ∂ê₃[sb[1]+1:sb[2], eb[1]+1:eb[2]]
-            # Row 2: (2,2) ee₂/2; (2,3) se₂
-            ∂ee₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[2]+1:eb[3]] ./ 2
-            ∂se₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[3]+1:eb[4]]
-            # Row 3: (3,2) L₂ˢ * kron(e₁,e₁) — decompress rows
-            fill_kron_adjoint!(∂e₁_l, ∂e₁_l, d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[2]+1:eb[3]], e₁, e₁)
-            # (3,3) L₂ˢ * I_plus_s_s * kron(s₁,e₁) — decompress rows
-            ∂k33 = d.I_plus_s_s' * d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[3]+1:eb[4]]
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂k33, e₁, s₁)
-            # Row 4: direct S₃ slices
-            ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂ê₃[sb[4]+1:sb[5], eb[1]+1:eb[2]] ./ 2
-            ∂se₂_l .+= ∂ê₃[sb[4]+1:sb[5], eb[4]+1:eb[5]]
-            ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[5]+1:eb[6]] ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[6]+1:eb[7]] ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[7]+1:eb[8]] ./ 6
-            # Row 5: (5,1) kron(e₁,vv₂/2)
-            ∂vvh_buf .= 0
-            fill_kron_adjoint!(∂vvh_buf, ∂e₁_l, ∂ê₃[sb[5]+1:sb[6], eb[1]+1:eb[2]], vvh, e₁)
-            ∂vv₂_l .+= ∂vvh_buf ./ 2
-            # (5,4) s_s * kron(s₁,e₁)
-            ∂k54 = d.s_s' * ∂ê₃[sb[5]+1:sb[6], eb[4]+1:eb[5]]
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂k54, e₁, s₁)
-            # (5,5) kron(s₁,se₂) + s_s * kron(ss₂/2, e₁)
-            ∂b55 = ∂ê₃[sb[5]+1:sb[6], eb[5]+1:eb[6]]
-            fill_kron_adjoint!(∂se₂_l, ∂s₁_l, ∂b55, se₂, s₁)
-            ∂k55b = d.s_s' * ∂b55
-            ∂ssh_buf .= 0
-            fill_kron_adjoint!(∂e₁_l, ∂ssh_buf, ∂k55b, e₁, ssh)
-            ∂ss₂_l .+= ∂ssh_buf ./ 2
-            # (5,6) kron(s₁,ee₂/2) + s_s * kron(se₂, e₁)
-            ∂b56 = ∂ê₃[sb[5]+1:sb[6], eb[6]+1:eb[7]]
-            ∂eeh_buf .= 0
-            fill_kron_adjoint!(∂eeh_buf, ∂s₁_l, ∂b56, eeh, s₁)
-            ∂ee₂_l .+= ∂eeh_buf ./ 2
-            ∂k56b = d.s_s' * ∂b56
-            fill_kron_adjoint!(∂e₁_l, ∂se₂_l, ∂k56b, e₁, se₂)
-            # (5,7) kron(e₁, ee₂/2)
-            ∂eeh_buf .= 0
-            fill_kron_adjoint!(∂eeh_buf, ∂e₁_l, ∂ê₃[sb[5]+1:sb[6], eb[7]+1:eb[8]], eeh, e₁)
-            ∂ee₂_l .+= ∂eeh_buf ./ 2
-            # Row 6: (6,5) L₃ˢ * (kron(s₁²,e₁) + kron(s₁,s_s*s₁e₁) + kron(e₁,s₁²)*e_ss) — decompress rows
-            ∂b65 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[5]+1:eb[6]]
-            ∂s₁²_buf .= 0                                            # Term 1: kron(s₁², e₁)
-            fill_kron_adjoint!(∂e₁_l, ∂s₁²_buf, ∂b65, e₁, s₁²)
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
-            ∂kron_buf .= 0                                            # Term 2: kron(s₁, ss_s1e1)
-            fill_kron_adjoint!(∂kron_buf, ∂s₁_l, ∂b65, ss_s1e1, s₁)
-            tmpC = d.s_s' * ∂kron_buf
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, tmpC, e₁, s₁)
-            ∂k65c = ∂b65 * d.e_ss'                           # Term 3: kron(e₁, s₁²) * e_ss
-            ∂s₁²_buf .= 0
-            fill_kron_adjoint!(∂s₁²_buf, ∂e₁_l, ∂k65c, s₁², e₁)
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_buf, s₁, s₁)
-            # (6,6) L₃ˢ * (kron(s₁e₁,e₁) + kron(e₁,s₁e₁)*e_es + kron(e₁,s_s*s₁e₁)*e_es) — decompress rows
-            ∂b66 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[6]+1:eb[7]]
-            ∂kron_buf .= 0                                            # Term 1: kron(s₁e₁, e₁)
-            fill_kron_adjoint!(∂e₁_l, ∂kron_buf, ∂b66, e₁, s₁e₁)
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂kron_buf, e₁, s₁)
-            ∂pre = ∂b66 * d.e_es'                            # shared for Terms 2+3
-            ∂kron_buf .= 0                                            # Term 2: kron(e₁, s₁e₁)
-            fill_kron_adjoint!(∂kron_buf, ∂e₁_l, ∂pre, s₁e₁, e₁)
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, ∂kron_buf, e₁, s₁)
-            ∂kron_buf .= 0                                            # Term 3: kron(e₁, ss_s1e1)
-            fill_kron_adjoint!(∂kron_buf, ∂e₁_l, ∂pre, ss_s1e1, e₁)
-            tmpC = d.s_s' * ∂kron_buf
-            fill_kron_adjoint!(∂e₁_l, ∂s₁_l, tmpC, e₁, s₁)
-            # (6,7) L₃ˢ * kron(e₁, e₁²) — decompress rows
-            ∂e₁²_buf .= 0
-            fill_kron_adjoint!(∂e₁²_buf, ∂e₁_l, d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[7]+1:eb[8]], e₁², e₁)
-            fill_kron_adjoint!(∂e₁_l, ∂e₁_l, ∂e₁²_buf, e₁, e₁)
-
-            # ── 3a: Γ₃ disaggregation → ∂Σ̂ᶻ₁, ∂Σ̂ᶻ₂, ∂Δ̂μˢ₂ ──
-            ∂Γ = ∂Γ₃_iter
-            vΣ = vec(d.Σ̂ᶻ₁)
-
-            # Row 1: (1,4) kron(Δ̂μˢ₂',Ine)
-            ∂tmp14 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), Ine)[1]
-            ∂Δ̂μˢ₂_l .+= vec(∂tmp14')
-            # (1,5) kron(vec(Σ̂ᶻ₁)',Ine)
-            ∂tmp15 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[5]+1:gb[6]], reshape(vΣ, 1, :), Ine)[1]
-            ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp15'), n, n)
-            # Row 3: (3,3) kron(Σ̂ᶻ₁,Ine)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[3]+1:gb[4], gb[3]+1:gb[4]], d.Σ̂ᶻ₁, Ine)[1]
-            # Row 4: (4,1) kron(Δ̂μˢ₂,Ine)
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[1]+1:gb[2]], reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
-            # (4,4) kron(Σ̂ᶻ₂_22 + Δ*Δ', Ine)
-            M44 = d.Σ̂ᶻ₂[n+1:2n, n+1:2n] + d.Δ̂μˢ₂ * d.Δ̂μˢ₂'
-            ∂M44 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[4]+1:gb[5]], Matrix(M44), Ine)[1]
-            ∂Σ̂ᶻ₂[n+1:2n, n+1:2n] .+= ∂M44
-            ∂Δ̂μˢ₂_l .+= (∂M44 + ∂M44') * d.Δ̂μˢ₂
-            # (4,5) kron(Σ̂ᶻ₂_23 + Δ*vΣ', Ine)
-            M45 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
-            ∂M45 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[5]+1:gb[6]], Matrix(M45), Ine)[1]
-            ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂M45
-            ∂Δ̂μˢ₂_l .+= ∂M45 * vΣ
-            ∂Σ̂ᶻ₁ .+= reshape(∂M45' * d.Δ̂μˢ₂, n, n)
-            # (4,7) kron(Δ̂μˢ₂, e4_nᵉ_nᵉ³)
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[7]+1:gb[8]], reshape(d.Δ̂μˢ₂, :, 1), e4_nᵉ_nᵉ³)[1])
-            # Row 5: (5,1) kron(vΣ, Ine)
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[1]+1:gb[2]], reshape(vΣ, :, 1), Ine)[1], n, n)
-            # (5,4) kron(Σ̂ᶻ₂_32 + vΣ*Δ', Ine)
-            M54 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
-            ∂M54 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[4]+1:gb[5]], Matrix(M54), Ine)[1]
-            ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂M54
-            ∂Σ̂ᶻ₁ .+= reshape(∂M54 * d.Δ̂μˢ₂, n, n)
-            ∂Δ̂μˢ₂_l .+= ∂M54' * vΣ
-            # (5,5) kron(Σ̂ᶻ₂_33 + vΣ*vΣ', Ine)
-            M55 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            ∂M55 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[5]+1:gb[6]], Matrix(M55), Ine)[1]
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂M55
-            ∂Σ̂ᶻ₁ .+= reshape((∂M55 + ∂M55') * vΣ, n, n)
-            # (5,7) kron(vΣ, e4_nᵉ_nᵉ³)
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[7]+1:gb[8]], reshape(vΣ, :, 1), e4_nᵉ_nᵉ³)[1], n, n)
-            # Row 6: (6,6) kron(Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[6]+1:gb[7], gb[6]+1:gb[7]], d.Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)[1]
-            # Row 7: (7,4) kron(Δ̂μˢ₂', e4')
-            ∂tmp74 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), e4_nᵉ_nᵉ³')[1]
-            ∂Δ̂μˢ₂_l .+= vec(∂tmp74')
-            # (7,5) kron(vΣ', e4')
-            ∂tmp75 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[5]+1:gb[6]], reshape(vΣ, 1, :), e4_nᵉ_nᵉ³')[1]
-            ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp75'), n, n)
-
-            # ── 3b: Eᴸᶻ disaggregation ──
-            ∂EL = ∂Eᴸᶻ_iter
-            # Only row block 6 is data-dependent
-            ∂EL6 = ∂EL[gb[6]+1:gb[7], :]
-            # Col 1: kron(Σ̂ᶻ₁, vec_Ie)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂EL6[:, sb[1]+1:sb[2]], d.Σ̂ᶻ₁, vec_Ie_col)[1]
-            # Col 4: kron(μˢ₃δμˢ₁', vec_Ie)
-            ∂μ_T = kron_vjp_helper(∂EL6[:, sb[4]+1:sb[5]], d.μˢ₃δμˢ₁', vec_Ie_col)[1]
-            ∂μˢ₃δμˢ₁ = Matrix(∂μ_T')   # n×n
-            # Col 5: kron(C₄, vec_Ie)
-            inner_C4 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
-            ss_s_M = d.ss_s
-            C4m = reshape(ss_s_M * vec(inner_C4), n, n^2)
-            ∂C4 = kron_vjp_helper(∂EL6[:, sb[5]+1:sb[6]], C4m, vec_Ie_col)[1]
-            ∂iC4 = reshape(ss_s_M' * vec(∂C4), n, n^2)
-            ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂iC4
-            ∂Δ̂μˢ₂_l .+= ∂iC4 * vΣ
-            ∂Σ̂ᶻ₁ .+= reshape(∂iC4' * d.Δ̂μˢ₂, n, n)
-            # Col 6: kron(C₅ * L₃ˢ', vec_Ie) — compress C₅ cols
-            inner_C5 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            C5m = reshape(Matrix(inner_C5), n, n^3)
-            C5m_c = C5m * d.L₃ˢ'
-            ∂C5_c = kron_vjp_helper(∂EL6[:, sb[6]+1:sb[7]], C5m_c, vec_Ie_col)[1]
-            ∂C5 = ∂C5_c * d.L₃ˢ
-            ∂iC5 = reshape(∂C5, n^2, n^2)
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iC5
-            ∂Σ̂ᶻ₁ .+= reshape((∂iC5 + ∂iC5') * vΣ, n, n)
-
-            # ── 3c: μˢ₃δμˢ₁ adjoint ──
-            # μˢ₃δμˢ₁ = reshape((I - s₁²) \ vec(RHS), n, n)
-            ∂x_μ = vec(∂μˢ₃δμˢ₁)
-            I_m_s₁² = -s₁²
-            @inbounds for i in 1:n^2; I_m_s₁²[i,i] += one(T); end
-            ∂b_μ = I_m_s₁²' \ ∂x_μ
-            # ∂(kron(s₁,s₁)) = ∂b * vec(μ)'
-            ∂s₁²_from_μ = ∂b_μ * vec(d.μˢ₃δμˢ₁)'
-            fill_kron_adjoint!(∂s₁_l, ∂s₁_l, ∂s₁²_from_μ, s₁, s₁)
-
-            # Decompose ∂RHS:  RHS = L₁ * s₁' + L₂ * e₁'
-            ∂RHS = reshape(∂b_μ, n, n)
-
-            # Reconstruct L₁ and L₂
-            inner_M1 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
-            M1 = reshape(ss_s_M * vec(inner_M1), n^2, n)
-            inner_M2 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            M2 = reshape(Matrix(inner_M2), n^3, n)
-            M3 = ℒ.kron(d.Σ̂ᶻ₁, vec_Ie_col)
-
-            L₁ = ss₂ * M1 + d.s_s_s_to_s₃ * M2 / 6 +
-                 d.s_e_e_to_s₃ * M3 / 2 + d.s_v_v_to_s₃ * d.Σ̂ᶻ₁ / 2
-
-            M4 = ℒ.kron(reshape(d.Δ̂μˢ₂, :, 1), Ine)
-            M5 = e4_nᵉ_nᵉ³'
-            M6 = ℒ.kron(reshape(vΣ, :, 1), Ine)
-
-            L₂ = se₂ * M4 + d.e_e_e_to_s₃ * M5 / 6 +
-                 d.s_s_e_to_s₃ * M6 / 2 + d.e_v_v_to_s₃ * Ine / 2
-
-            ∂L₁ = ∂RHS * s₁;    ∂s₁_l .+= ∂RHS' * L₁
-            ∂L₂ = ∂RHS * e₁;    ∂e₁_l .+= ∂RHS' * L₂
-
-            # Decompose ∂L₁
-            ∂ss₂_l .+= ∂L₁ * M1'
-            ∂M1_raw = ss₂' * ∂L₁
-            ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂L₁ * M2' ./ 6
-            ∂M2_raw = d.s_s_s_to_s₃' * ∂L₁ ./ 6
-            ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂L₁ * M3' ./ 2
-            ∂M3_raw = d.s_e_e_to_s₃' * ∂L₁ ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂L₁ * d.Σ̂ᶻ₁' ./ 2
-            ∂Σ̂ᶻ₁ .+= d.s_v_v_to_s₃' * ∂L₁ ./ 2
-
-            # Decompose ∂L₂
-            ∂se₂_l .+= ∂L₂ * M4'
-            ∂M4_raw = se₂' * ∂L₂
-            ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂L₂ * M5' ./ 6
-            ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂L₂ * M6' ./ 2
-            ∂M6_raw = d.s_s_e_to_s₃' * ∂L₂ ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂L₂ ./ 2
-
-            # Decompose ∂M1 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁, ∂Δ̂μˢ₂
-            ∂iM1 = reshape(ss_s_M' * vec(∂M1_raw), n^2, n)
-            ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂iM1
-            ∂Σ̂ᶻ₁ .+= reshape(∂iM1 * d.Δ̂μˢ₂, n, n)
-            ∂Δ̂μˢ₂_l .+= ∂iM1' * vΣ
-            # Decompose ∂M2 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁
-            ∂iM2 = reshape(∂M2_raw, n^2, n^2)
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iM2
-            ∂Σ̂ᶻ₁ .+= reshape((∂iM2 + ∂iM2') * vΣ, n, n)
-            # Decompose ∂M3 → ∂Σ̂ᶻ₁
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂M3_raw, d.Σ̂ᶻ₁, vec_Ie_col)[1]
-            # Decompose ∂M4 → ∂Δ̂μˢ₂
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂M4_raw, reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
-            # Decompose ∂M6 → ∂Σ̂ᶻ₁
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂M6_raw, reshape(vΣ, :, 1), Ine)[1], n, n)
-
-            # ── 4: Scatter local cotangents to global accumulators ──
-            ∂𝐒₁_acc[d.iˢ, d.dependencies_in_states_idx] .+= ∂s₁_l
-            ∂𝐒₁_acc[d.iˢ, n₋+1:size(∂𝐒₁_acc, 2)] .+= ∂e₁_l
-            ∂S2f_acc[d.iˢ, d.kron_s_s]  .+= ∂ss₂_l
-            ∂S2f_acc[d.iˢ, kron_e_e]    .+= ∂ee₂_l
-            ∂S2f_acc[d.iˢ, d.kron_s_e]  .+= ∂se₂_l
-            ∂S2f_acc[d.iˢ, kron_v_v]    .+= ∂vv₂_l
-            ∂Σʸ₁_acc[d.iˢ, d.iˢ]       .+= ∂Σ̂ᶻ₁
-            ∂Σᶻ₂_acc[d.dependencies_extended_idx, d.dependencies_extended_idx] .+= ∂Σ̂ᶻ₂
-            ∂Δμˢ₂_acc[d.dependencies_in_states_idx] .+= ∂Δ̂μˢ₂_l
+            third_order_moments_block_pullback!(accumulators, d, ∂ŝ_to_y₃, ∂ê_to_y₃, ∂ŝ_to_ŝ₃, ∂ê_to_ŝ₃, ∂Γ₃_iter, ∂Eᴸᶻ_iter,
+                                                zeros(T, d.nˢ, d.nˢ), ∂Σ̂ᶻ₁, ∂Σ̂ᶻ₂, zeros(T, d.nˢ), zeros(T, d.nˢ, d.nˢ), so, n₋, nᵉ)
         end
 
-        # ── Sub-rrule pullback chain ──
-
-        # S₃_full = S₃ * 𝐔₃  →  ∂S₃ = ∂S₃_full * 𝐔₃'
-        ∂𝐒₃_compressed = ∂S3f_acc * 𝐔₃'
-
-        # Third-order solution pullback: returns (NoTangent, ∂∇₁, ∂∇₂, ∂∇₃, ∂𝑺₁, ∂𝐒₂, NT, NT, NT)
-        so3_grad = so3_pb((∂𝐒₃_compressed, NoTangent()))
-        if !(so3_grad[2] isa AbstractZero); ∂∇₁_acc .+= so3_grad[2]; end
-        if !(so3_grad[3] isa AbstractZero); ∂∇₂_acc .+= so3_grad[3]; end
-        if !(so3_grad[4] isa AbstractZero); ∂∇₃_acc .+= so3_grad[4]; end
-        if !(so3_grad[5] isa AbstractZero); ∂𝐒₁_acc .+= so3_grad[5]; end
-        # so3_grad[6] is now compressed ∂𝐒₂_raw — kept separate
-
-        # Third-order derivatives pullback: returns (NoTangent, ∂params, ∂SS, NT, NT)
-        ∇₃_grad = ∇₃_pb(∂∇₃_acc)
-        ∂params_∇₃  = ∇₃_grad[2] isa AbstractZero ? zeros(T, np) : ∇₃_grad[2]
-        if !(∇₃_grad[3] isa AbstractZero); ∂SS_acc .+= ∇₃_grad[3]; end
-
-        # Convert full-space ∂S2f_acc to compressed and add compressed so3 gradient
-        ∂S2_raw_acc = ∂S2f_acc * 𝐔₂'
-        if !(so3_grad[6] isa AbstractZero); ∂S2_raw_acc .+= so3_grad[6]; end
-
-        # Second-order moments pullback: cotangent tuple for 15-element output
-        # (Σʸ₂, Σᶻ₂, μʸ₂, Δμˢ₂, autocorr, ŝŝ₂, ŝy₂, Σʸ₁, Σᶻ₁, SS, 𝐒₁, ∇₁, 𝐒₂, ∇₂, slvd)
-        ∂som2 = (
-            NoTangent(),             # ∂Σʸ₂ (not used by third-order)
-            ∂Σᶻ₂_acc,               # ∂Σᶻ₂
-            ∂μʸ₂_in isa AbstractZero ? NoTangent() : ∂μʸ₂_in,  # ∂μʸ₂
-            ∂Δμˢ₂_acc,              # ∂Δμˢ₂
-            NoTangent(),             # ∂autocorr (not used)
-            NoTangent(),             # ∂ŝ_to_ŝ₂ (not used)
-            NoTangent(),             # ∂ŝ_to_y₂ (not used)
-            ∂Σʸ₁_acc,               # ∂Σʸ₁
-            NoTangent(),             # ∂Σᶻ₁
-            ∂SS_acc,                 # ∂SS_and_pars
-            ∂𝐒₁_acc,                # ∂𝐒₁
-            ∂∇₁_acc,                # ∂∇₁
-            ∂S2_raw_acc,             # ∂𝐒₂ (compressed)
-            ∂∇₂_acc,                # ∂∇₂
-            NoTangent(),             # ∂slvd
-        )
-
-        som2_grad = som2_pb(∂som2)
-        ∂params_som2 = som2_grad[2] isa AbstractZero ? zeros(T, np) : som2_grad[2]
-
-        ∂parameters_total = ∂params_som2 .+ ∂params_∇₃
+        ∂parameters_total = third_order_moments_parameters_pullback(accumulators, ∂SS_acc, ∂μʸ₂_in, ∂∇₁_acc, ∂∇₂_acc, ∂∇₃_acc,
+                                                                    𝐔₂, 𝐔₃, so3_pb, ∇₃_pb, som2_pb, np)
 
         return NoTangent(), ∂parameters_total, NoTangent(), NoTangent()
     end
@@ -4632,9 +4682,7 @@ function rrule(::typeof(calculate_third_order_moments_with_autocorrelation),
 
     # ── Step 4: Decompress S₃ ──
     𝐔₃ = 𝓂.constants.third_order.𝐔₃
-    𝐒₃_full = 𝐒₃ * 𝐔₃
-
-    𝐒₃_full = sparse(𝐒₃_full)
+    𝐒₃_full = sparse(𝐒₃ * 𝐔₃)
 
     # ── Step 5: Determine iteration groups ──
     orders = determine_efficient_order(𝐒₁, 𝐒₂, 𝐒₃_full, 𝓂.constants, observables,
@@ -4981,10 +5029,7 @@ function rrule(::typeof(calculate_third_order_moments_with_autocorrelation),
     end
 
     # Convert to typed vector for type stability in pullback
-    if n_iters > 0
-        iter_data = convert(Vector{typeof(iter_data[1])}, iter_data)
-    end
-    iter_data_typed = iter_data
+    iter_data_typed = identity.(iter_data)
 
     # Cache the 3rd-order covariance for reuse
     all_solved_3rd = solved && solved3 && solved_lyapunov
@@ -5043,11 +5088,11 @@ function rrule(::typeof(calculate_third_order_moments_with_autocorrelation),
         ∂∇₂_acc   = zeros(T, size(∇₂))
         ∂∇₃_acc   = zeros(T, size(∇₃))
 
+        accumulators = (; ∂𝐒₁_acc, ∂S2f_acc, ∂S3f_acc, ∂Σʸ₁_acc, ∂Σᶻ₂_acc, ∂Δμˢ₂_acc)
+
         if !(∂SS_in isa AbstractZero); ∂SS_acc .+= ∂SS_in; end
 
-        # Constants that don't change across iterations
         ne = nᵉ
-        Ine = Matrix{T}(ℒ.I(ne))
 
         # ──── Reverse loop over iterations ────
         for iter_idx in n_iters:-1:1
@@ -5320,396 +5365,12 @@ function rrule(::typeof(calculate_third_order_moments_with_autocorrelation),
             # Add autocorrelation contributions
             ∂ŝ_to_ŝ₃ .+= ∂ŝ_to_ŝ₃_ac
 
-            # Extract ∂A_UU, ∂A_LU, ∂A_LL from ∂ŝ_to_ŝ₃
-            ∂A_UU = ∂ŝ_to_ŝ₃[ru_i, ru_i]
-            ∂A_LU = ∂ŝ_to_ŝ₃[rl_i, ru_i]
-            ∂A_LL = ∂ŝ_to_ŝ₃[rl_i, rl_i]
-
-            # ── Disaggregate ŝ_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
-            n₂ˢ_i = d.n₂ˢ;  n₃ˢ_i = d.n₃ˢ
-            c = 0
-            ∂blk1 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk2 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk3 = ∂ŝ_to_y₃[:, c+1:c+n₂ˢ_i];     c += n₂ˢ_i   # compressed
-            ∂blk4 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i];      c += nˢ_i
-            ∂blk5 = ∂ŝ_to_y₃[:, c+1:c+nˢ_i^2];    c += nˢ_i^2
-            ∂blk6 = ∂ŝ_to_y₃[:, c+1:end]
-
-            ∂𝐒₁_acc[d.obs_in_y, d.dependencies_in_states_idx] .+= ∂blk1 .+ ∂blk2 .+ ∂blk4
-            ∂S2f_acc[d.obs_in_y, d.kron_s_s]                  .+= (∂blk3 * d.D₂ˢ') ./ 2 .+ ∂blk5  # decompress blk3
-            ∂S3f_acc[d.obs_in_y, d.kron_s_v_v]                .+= ∂blk1 ./ 2
-            ∂S3f_acc[d.obs_in_y, d.kron_s_s_s]                .+= (∂blk6 * d.D₃ˢ') ./ 6  # decompress blk6
-
-            # ── Disaggregate ê_to_y₃ → ∂𝐒₁, ∂𝐒₂, ∂𝐒₃ ──
-            c = 0
-            ∂eblk1 = ∂ê_to_y₃[:, c+1:c+nᵉ];          c += nᵉ
-            ∂eblk2 = ∂ê_to_y₃[:, c+1:c+nᵉ^2];        c += nᵉ^2
-            ∂eblk3 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
-            ∂eblk4 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ];     c += nˢ_i*nᵉ
-            ∂eblk5 = ∂ê_to_y₃[:, c+1:c+nˢ_i^2*nᵉ];   c += nˢ_i^2*nᵉ
-            ∂eblk6 = ∂ê_to_y₃[:, c+1:c+nˢ_i*nᵉ^2];   c += nˢ_i*nᵉ^2
-            ∂eblk7 = ∂ê_to_y₃[:, c+1:end]
-
-            ∂𝐒₁_acc[d.obs_in_y, n₋+1:end]    .+= ∂eblk1
-            ∂S2f_acc[d.obs_in_y, kron_e_e]     .+= ∂eblk2 ./ 2
-            ∂S2f_acc[d.obs_in_y, d.kron_s_e]   .+= ∂eblk3 .+ ∂eblk4
-            ∂S3f_acc[d.obs_in_y, d.kron_e_v_v] .+= ∂eblk1 ./ 2
-            ∂S3f_acc[d.obs_in_y, d.kron_s_s_e] .+= ∂eblk5 ./ 2
-            ∂S3f_acc[d.obs_in_y, d.kron_s_e_e] .+= ∂eblk6 ./ 2
-            ∂S3f_acc[d.obs_in_y, d.kron_e_e_e] .+= ∂eblk7 ./ 6
-
-            # ════════════════════════════════════════════════════════════════════
-            # Stage 2+3: Disaggregate block matrices → slice & data cotangents
-            # ════════════════════════════════════════════════════════════════════
-
-            # Dense copies of frequently used slices
-            s₁  = d.s_to_s₁
-            e₁  = d.e_to_s₁
-            s₁² = d.s_to_s₁_by_s_to_s₁
-            e₁² = d.e_to_s₁_by_e_to_s₁
-            s₁e₁ = d.s_to_s₁_by_e_to_s₁
-            ss₂  = d.s_s_to_s₂
-            ee₂  = d.e_e_to_s₂
-            se₂  = d.s_e_to_s₂
-            vv₂  = d.v_v_to_s₂
-
-            # Local slice cotangent accumulators
-            ∂s₁_l  = ∂s₁_ac    # start with autocorrelation contribution
-            ∂e₁_l  = zeros(T, n, ne)
-            ∂ss₂_l = zeros(T, n, n^2)
-            ∂ee₂_l = zeros(T, n, ne^2)
-            ∂se₂_l = zeros(T, n, n * ne)
-            ∂vv₂_l = zeros(T, size(vv₂))
-            ∂Σ̂ᶻ₁  = ∂Σ̂ᶻ₁_ac    # start with autocorrelation contribution
-            ∂Σ̂ᶻ₂  = ∂Σ̂ᶻ₂_ac    # start with autocorrelation contribution
-            ∂Δ̂μˢ₂_l = ∂Δ̂μˢ₂_ac  # start with autocorrelation contribution
-
-            # Block boundary arrays
-            sb = cumsum([0, n, n, n₂ˢ_i, n, n^2, n₃ˢ_i])          # ŝ_to_ŝ₃ row/col (compressed)
-            eb = cumsum([0, ne, ne^2, n*ne, n*ne, n^2*ne, n*ne^2, ne^3])
-            gb = eb
-
-            vvh = vv₂ ./ 2;  ssh = ss₂ ./ 2;  eeh = ee₂ ./ 2
-
-            # ── 2a: A_UU, A_LU, A_LL disaggregation ──
-            # Block boundaries within sub-matrices
-            bu = cumsum([0, n, n, n₂ˢ_i])                 # A_UU row/col blocks
-            bl = cumsum([0, n, n^2, n₃ˢ_i])               # A_LL row/col blocks (also A_LU rows)
-
-            # ── From ∂A_UU ──
-            # (1,1) s₁, (2,2) s₁
-            ∂s₁_l .+= ∂A_UU[bu[1]+1:bu[2], bu[1]+1:bu[2]] .+
-                       ∂A_UU[bu[2]+1:bu[3], bu[2]+1:bu[3]]
-            # (2,3) ss₂/2 * D₂ˢ — decompress cols
-            ∂ss₂_l .+= ∂A_UU[bu[2]+1:bu[3], bu[3]+1:bu[4]] * d.D₂ˢ' ./ 2
-            # (3,3) L₂ˢ * kron(s₁,s₁) * D₂ˢ — decompress then kron_vjp
-            ∂inner33 = d.L₂ˢ' * ∂A_UU[bu[3]+1:bu[4], bu[3]+1:bu[4]] * d.D₂ˢ'
-            tmpL, tmpR = kron_vjp_helper(∂inner33, s₁, s₁)
-            ∂s₁_l .+= tmpL .+ tmpR
-
-            # ── From ∂A_LU ──
-            # (1,1) s_vv₃/2
-            ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂A_LU[bl[1]+1:bl[2], bu[1]+1:bu[2]] ./ 2
-            # (2,1) kron(s₁, vv₂/2)
-            tmpA, tmpB = kron_vjp_helper(∂A_LU[bl[2]+1:bl[3], bu[1]+1:bu[2]], s₁, vvh)
-            ∂s₁_l .+= tmpA;  ∂vv₂_l .+= tmpB ./ 2
-
-            # ── From ∂A_LL ──
-            # (1,1) s₁
-            ∂s₁_l .+= ∂A_LL[bl[1]+1:bl[2], bl[1]+1:bl[2]]
-            # (1,2) ss₂
-            ∂ss₂_l .+= ∂A_LL[bl[1]+1:bl[2], bl[2]+1:bl[3]]
-            # (1,3) sss₃/6 * D₃ˢ — decompress cols
-            ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂A_LL[bl[1]+1:bl[2], bl[3]+1:bl[4]] * d.D₃ˢ' ./ 6
-            # (2,2) kron(s₁,s₁)
-            tmpL, tmpR = kron_vjp_helper(∂A_LL[bl[2]+1:bl[3], bl[2]+1:bl[3]], s₁, s₁)
-            ∂s₁_l .+= tmpL .+ tmpR
-            # (2,3) kron(s₁, ss₂/2) * D₃ˢ — decompress cols then kron_vjp
-            ∂inner56 = ∂A_LL[bl[2]+1:bl[3], bl[3]+1:bl[4]] * d.D₃ˢ'
-            tmpA, tmpB = kron_vjp_helper(∂inner56, s₁, ssh)
-            ∂s₁_l .+= tmpA;  ∂ss₂_l .+= tmpB ./ 2
-            # (3,3) L₃ˢ * kron(s₁, kron(s₁,s₁)) * D₃ˢ — decompress then kron_vjp
-            ∂inner66 = d.L₃ˢ' * ∂A_LL[bl[3]+1:bl[4], bl[3]+1:bl[4]] * d.D₃ˢ'
-            tmpA, tmpB = kron_vjp_helper(∂inner66, s₁, s₁²)
-            ∂s₁_l .+= tmpA
-            tmpL, tmpR = kron_vjp_helper(tmpB, s₁, s₁)
-            ∂s₁_l .+= tmpL .+ tmpR
-
-            # ── 2b: ê_to_ŝ₃ disaggregation ──
-            ∂ê₃ = ∂ê_to_ŝ₃
-            ss_s1e1 = d.s_s * s₁e₁
-
-            # Row 1: (1,1) e₁
-            ∂e₁_l .+= ∂ê₃[sb[1]+1:sb[2], eb[1]+1:eb[2]]
-            # Row 2: (2,2) ee₂/2; (2,3) se₂
-            ∂ee₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[2]+1:eb[3]] ./ 2
-            ∂se₂_l .+= ∂ê₃[sb[2]+1:sb[3], eb[3]+1:eb[4]]
-            # Row 3: (3,2) L₂ˢ * kron(e₁,e₁) — decompress rows
-            tmpL, tmpR = kron_vjp_helper(d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[2]+1:eb[3]], e₁, e₁)
-            ∂e₁_l .+= tmpL .+ tmpR
-            # (3,3) L₂ˢ * I_plus_s_s * kron(s₁,e₁) — decompress rows
-            ∂k33 = d.I_plus_s_s' * d.L₂ˢ' * ∂ê₃[sb[3]+1:sb[4], eb[3]+1:eb[4]]
-            tmpA, tmpB = kron_vjp_helper(∂k33, s₁, e₁)
-            ∂s₁_l .+= tmpA;  ∂e₁_l .+= tmpB
-            # Row 4: direct S₃ slices
-            ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂ê₃[sb[4]+1:sb[5], eb[1]+1:eb[2]] ./ 2
-            ∂se₂_l .+= ∂ê₃[sb[4]+1:sb[5], eb[4]+1:eb[5]]
-            ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[5]+1:eb[6]] ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[6]+1:eb[7]] ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂ê₃[sb[4]+1:sb[5], eb[7]+1:eb[8]] ./ 6
-            # Row 5: (5,1) kron(e₁,vv₂/2)
-            tmpA, tmpB = kron_vjp_helper(∂ê₃[sb[5]+1:sb[6], eb[1]+1:eb[2]], e₁, vvh)
-            ∂e₁_l .+= tmpA;  ∂vv₂_l .+= tmpB ./ 2
-            # (5,4) s_s * kron(s₁,e₁)
-            ∂k54 = d.s_s' * ∂ê₃[sb[5]+1:sb[6], eb[4]+1:eb[5]]
-            tmpA, tmpB = kron_vjp_helper(∂k54, s₁, e₁)
-            ∂s₁_l .+= tmpA;  ∂e₁_l .+= tmpB
-            # (5,5) kron(s₁,se₂) + s_s * kron(ss₂/2, e₁)
-            ∂b55 = ∂ê₃[sb[5]+1:sb[6], eb[5]+1:eb[6]]
-            tmpA, tmpB = kron_vjp_helper(∂b55, s₁, se₂)
-            ∂s₁_l .+= tmpA;  ∂se₂_l .+= tmpB
-            ∂k55b = d.s_s' * ∂b55
-            tmpA, tmpB = kron_vjp_helper(∂k55b, ssh, e₁)
-            ∂ss₂_l .+= tmpA ./ 2;  ∂e₁_l .+= tmpB
-            # (5,6) kron(s₁,ee₂/2) + s_s * kron(se₂, e₁)
-            ∂b56 = ∂ê₃[sb[5]+1:sb[6], eb[6]+1:eb[7]]
-            tmpA, tmpB = kron_vjp_helper(∂b56, s₁, eeh)
-            ∂s₁_l .+= tmpA;  ∂ee₂_l .+= tmpB ./ 2
-            ∂k56b = d.s_s' * ∂b56
-            tmpA, tmpB = kron_vjp_helper(∂k56b, se₂, e₁)
-            ∂se₂_l .+= tmpA;  ∂e₁_l .+= tmpB
-            # (5,7) kron(e₁, ee₂/2)
-            tmpA, tmpB = kron_vjp_helper(∂ê₃[sb[5]+1:sb[6], eb[7]+1:eb[8]], e₁, eeh)
-            ∂e₁_l .+= tmpA;  ∂ee₂_l .+= tmpB ./ 2
-            # Row 6: (6,5) L₃ˢ * (kron(s₁²,e₁) + kron(s₁,s_s*s₁e₁) + kron(e₁,s₁²)*e_ss) — decompress rows
-            ∂b65 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[5]+1:eb[6]]
-            tmpA, tmpB = kron_vjp_helper(∂b65, s₁², e₁)
-            ∂e₁_l .+= tmpB
-            tmpL, tmpR = kron_vjp_helper(tmpA, s₁, s₁);  ∂s₁_l .+= tmpL .+ tmpR
-            tmpA, tmpB = kron_vjp_helper(∂b65, s₁, ss_s1e1)
-            ∂s₁_l .+= tmpA
-            tmpC = d.s_s' * tmpB
-            tmpL, tmpR = kron_vjp_helper(tmpC, s₁, e₁);  ∂s₁_l .+= tmpL;  ∂e₁_l .+= tmpR
-            ∂k65c = ∂b65 * d.e_ss'
-            tmpA, tmpB = kron_vjp_helper(∂k65c, e₁, s₁²)
-            ∂e₁_l .+= tmpA
-            tmpL, tmpR = kron_vjp_helper(tmpB, s₁, s₁);  ∂s₁_l .+= tmpL .+ tmpR
-            # (6,6) L₃ˢ * (kron(s₁e₁,e₁) + kron(e₁,s₁e₁)*e_es + kron(e₁,s_s*s₁e₁)*e_es) — decompress rows
-            ∂b66 = d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[6]+1:eb[7]]
-            tmpA, tmpB = kron_vjp_helper(∂b66, s₁e₁, e₁)
-            ∂e₁_l .+= tmpB
-            tmpL, tmpR = kron_vjp_helper(tmpA, s₁, e₁);  ∂s₁_l .+= tmpL;  ∂e₁_l .+= tmpR
-            ∂pre = ∂b66 * d.e_es'
-            tmpA, tmpB = kron_vjp_helper(∂pre, e₁, s₁e₁)
-            ∂e₁_l .+= tmpA
-            tmpL, tmpR = kron_vjp_helper(tmpB, s₁, e₁);  ∂s₁_l .+= tmpL;  ∂e₁_l .+= tmpR
-            tmpA, tmpB = kron_vjp_helper(∂pre, e₁, ss_s1e1)
-            ∂e₁_l .+= tmpA
-            tmpC = d.s_s' * tmpB
-            tmpL, tmpR = kron_vjp_helper(tmpC, s₁, e₁);  ∂s₁_l .+= tmpL;  ∂e₁_l .+= tmpR
-            # (6,7) L₃ˢ * kron(e₁, e₁²) — decompress rows
-            tmpA, tmpB = kron_vjp_helper(d.L₃ˢ' * ∂ê₃[sb[6]+1:sb[7], eb[7]+1:eb[8]], e₁, e₁²)
-            ∂e₁_l .+= tmpA
-            tmpL, tmpR = kron_vjp_helper(tmpB, e₁, e₁);  ∂e₁_l .+= tmpL .+ tmpR
-
-            # ── 3a: Γ₃ disaggregation → ∂Σ̂ᶻ₁, ∂Σ̂ᶻ₂, ∂Δ̂μˢ₂ ──
-            ∂Γ = ∂Γ₃_iter
-            vΣ = vec(d.Σ̂ᶻ₁)
-
-            # Row 1: (1,4) kron(Δ̂μˢ₂',Ine)
-            ∂tmp14 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), Ine)[1]
-            ∂Δ̂μˢ₂_l .+= vec(∂tmp14')
-            # (1,5) kron(vec(Σ̂ᶻ₁)',Ine)
-            ∂tmp15 = kron_vjp_helper(∂Γ[gb[1]+1:gb[2], gb[5]+1:gb[6]], reshape(vΣ, 1, :), Ine)[1]
-            ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp15'), n, n)
-            # Row 3: (3,3) kron(Σ̂ᶻ₁,Ine)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[3]+1:gb[4], gb[3]+1:gb[4]], d.Σ̂ᶻ₁, Ine)[1]
-            # Row 4: (4,1) kron(Δ̂μˢ₂,Ine)
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[1]+1:gb[2]], reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
-            # (4,4) kron(Σ̂ᶻ₂_22 + Δ*Δ', Ine)
-            M44 = d.Σ̂ᶻ₂[n+1:2n, n+1:2n] + d.Δ̂μˢ₂ * d.Δ̂μˢ₂'
-            ∂M44 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[4]+1:gb[5]], Matrix(M44), Ine)[1]
-            ∂Σ̂ᶻ₂[n+1:2n, n+1:2n] .+= ∂M44
-            ∂Δ̂μˢ₂_l .+= (∂M44 + ∂M44') * d.Δ̂μˢ₂
-            # (4,5) kron(Σ̂ᶻ₂_23 + Δ*vΣ', Ine)
-            M45 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
-            ∂M45 = kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[5]+1:gb[6]], Matrix(M45), Ine)[1]
-            ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂M45
-            ∂Δ̂μˢ₂_l .+= ∂M45 * vΣ
-            ∂Σ̂ᶻ₁ .+= reshape(∂M45' * d.Δ̂μˢ₂, n, n)
-            # (4,7) kron(Δ̂μˢ₂, e4_nᵉ_nᵉ³)
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂Γ[gb[4]+1:gb[5], gb[7]+1:gb[8]], reshape(d.Δ̂μˢ₂, :, 1), e4_nᵉ_nᵉ³)[1])
-            # Row 5: (5,1) kron(vΣ, Ine)
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[1]+1:gb[2]], reshape(vΣ, :, 1), Ine)[1], n, n)
-            # (5,4) kron(Σ̂ᶻ₂_32 + vΣ*Δ', Ine)
-            M54 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
-            ∂M54 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[4]+1:gb[5]], Matrix(M54), Ine)[1]
-            ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂M54
-            ∂Σ̂ᶻ₁ .+= reshape(∂M54 * d.Δ̂μˢ₂, n, n)
-            ∂Δ̂μˢ₂_l .+= ∂M54' * vΣ
-            # (5,5) kron(Σ̂ᶻ₂_33 + vΣ*vΣ', Ine)
-            M55 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            ∂M55 = kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[5]+1:gb[6]], Matrix(M55), Ine)[1]
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂M55
-            ∂Σ̂ᶻ₁ .+= reshape((∂M55 + ∂M55') * vΣ, n, n)
-            # (5,7) kron(vΣ, e4_nᵉ_nᵉ³)
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂Γ[gb[5]+1:gb[6], gb[7]+1:gb[8]], reshape(vΣ, :, 1), e4_nᵉ_nᵉ³)[1], n, n)
-            # Row 6: (6,6) kron(Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂Γ[gb[6]+1:gb[7], gb[6]+1:gb[7]], d.Σ̂ᶻ₁, e4_nᵉ²_nᵉ²)[1]
-            # Row 7: (7,4) kron(Δ̂μˢ₂', e4')
-            ∂tmp74 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[4]+1:gb[5]], reshape(d.Δ̂μˢ₂, 1, :), e4_nᵉ_nᵉ³')[1]
-            ∂Δ̂μˢ₂_l .+= vec(∂tmp74')
-            # (7,5) kron(vΣ', e4')
-            ∂tmp75 = kron_vjp_helper(∂Γ[gb[7]+1:gb[8], gb[5]+1:gb[6]], reshape(vΣ, 1, :), e4_nᵉ_nᵉ³')[1]
-            ∂Σ̂ᶻ₁ .+= reshape(vec(∂tmp75'), n, n)
-
-            # ── 3b: Eᴸᶻ disaggregation ──
-            ∂EL = ∂Eᴸᶻ_iter
-            # Only row block 6 is data-dependent
-            ∂EL6 = ∂EL[gb[6]+1:gb[7], :]
-            # Col 1: kron(Σ̂ᶻ₁, vec_Ie)
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂EL6[:, sb[1]+1:sb[2]], d.Σ̂ᶻ₁, vec_Ie_col)[1]
-            # Col 4: kron(μˢ₃δμˢ₁', vec_Ie)
-            ∂μ_T = kron_vjp_helper(∂EL6[:, sb[4]+1:sb[5]], d.μˢ₃δμˢ₁', vec_Ie_col)[1]
-            ∂μˢ₃δμˢ₁ = ∂μˢ₃δμˢ₁_ac .+ Matrix(∂μ_T')
-            # Col 5: kron(C₄, vec_Ie)
-            inner_C4 = d.Σ̂ᶻ₂[n+1:2n, 2n+1:end] + d.Δ̂μˢ₂ * vΣ'
-            C4m = reshape(ss_s_M * vec(inner_C4), n, n^2)
-            ∂C4 = kron_vjp_helper(∂EL6[:, sb[5]+1:sb[6]], C4m, vec_Ie_col)[1]
-            ∂iC4 = reshape(ss_s_M' * vec(∂C4), n, n^2)
-            ∂Σ̂ᶻ₂[n+1:2n, 2n+1:end] .+= ∂iC4
-            ∂Δ̂μˢ₂_l .+= ∂iC4 * vΣ
-            ∂Σ̂ᶻ₁ .+= reshape(∂iC4' * d.Δ̂μˢ₂, n, n)
-            # Col 6: kron(C₅ * L₃ˢ', vec_Ie) — compress col 6
-            inner_C5 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            C5m = reshape(Matrix(inner_C5), n, n^3)
-            C5m_c = C5m * d.L₃ˢ'
-            ∂C5_c = kron_vjp_helper(∂EL6[:, sb[6]+1:sb[7]], C5m_c, vec_Ie_col)[1]
-            ∂C5 = ∂C5_c * d.L₃ˢ
-            ∂iC5 = reshape(∂C5, n^2, n^2)
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iC5
-            ∂Σ̂ᶻ₁ .+= reshape((∂iC5 + ∂iC5') * vΣ, n, n)
-
-            # ── 3c: μˢ₃δμˢ₁ adjoint ──
-            ∂x_μ = vec(∂μˢ₃δμˢ₁)
-            I_m_s₁² = -s₁²
-            @inbounds for i in 1:n^2; I_m_s₁²[i,i] += one(T); end
-            ∂b_μ = I_m_s₁²' \ ∂x_μ
-            ∂s₁²_from_μ = ∂b_μ * vec(d.μˢ₃δμˢ₁)'
-            tmpL, tmpR = kron_vjp_helper(∂s₁²_from_μ, s₁, s₁);  ∂s₁_l .+= tmpL .+ tmpR
-
-            ∂RHS = reshape(∂b_μ, n, n)
-
-            inner_M1 = d.Σ̂ᶻ₂[2n+1:end, n+1:2n] + vΣ * d.Δ̂μˢ₂'
-            M1 = reshape(ss_s_M * vec(inner_M1), n^2, n)
-            inner_M2 = d.Σ̂ᶻ₂[2n+1:end, 2n+1:end] + vΣ * vΣ'
-            M2 = reshape(Matrix(inner_M2), n^3, n)
-            M3 = ℒ.kron(d.Σ̂ᶻ₁, vec_Ie_col)
-
-            L₁ = ss₂ * M1 + d.s_s_s_to_s₃ * M2 / 6 +
-                 d.s_e_e_to_s₃ * M3 / 2 + d.s_v_v_to_s₃ * d.Σ̂ᶻ₁ / 2
-
-            M4 = ℒ.kron(reshape(d.Δ̂μˢ₂, :, 1), Ine)
-            M5 = e4_nᵉ_nᵉ³'
-            M6 = ℒ.kron(reshape(vΣ, :, 1), Ine)
-
-            L₂ = se₂ * M4 + d.e_e_e_to_s₃ * M5 / 6 +
-                 d.s_s_e_to_s₃ * M6 / 2 + d.e_v_v_to_s₃ * Ine / 2
-
-            ∂L₁ = ∂RHS * s₁;    ∂s₁_l .+= ∂RHS' * L₁
-            ∂L₂ = ∂RHS * e₁;    ∂e₁_l .+= ∂RHS' * L₂
-
-            # Decompose ∂L₁
-            ∂ss₂_l .+= ∂L₁ * M1'
-            ∂M1_raw = ss₂' * ∂L₁
-            ∂S3f_acc[d.iˢ, d.kron_s_s_s] .+= ∂L₁ * M2' ./ 6
-            ∂M2_raw = d.s_s_s_to_s₃' * ∂L₁ ./ 6
-            ∂S3f_acc[d.iˢ, d.kron_s_e_e] .+= ∂L₁ * M3' ./ 2
-            ∂M3_raw = d.s_e_e_to_s₃' * ∂L₁ ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_s_v_v] .+= ∂L₁ * d.Σ̂ᶻ₁' ./ 2
-            ∂Σ̂ᶻ₁ .+= d.s_v_v_to_s₃' * ∂L₁ ./ 2
-
-            # Decompose ∂L₂
-            ∂se₂_l .+= ∂L₂ * M4'
-            ∂M4_raw = se₂' * ∂L₂
-            ∂S3f_acc[d.iˢ, d.kron_e_e_e] .+= ∂L₂ * M5' ./ 6
-            ∂S3f_acc[d.iˢ, d.kron_s_s_e] .+= ∂L₂ * M6' ./ 2
-            ∂M6_raw = d.s_s_e_to_s₃' * ∂L₂ ./ 2
-            ∂S3f_acc[d.iˢ, d.kron_e_v_v] .+= ∂L₂ ./ 2
-
-            # Decompose ∂M1 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁, ∂Δ̂μˢ₂
-            ∂iM1 = reshape(ss_s_M' * vec(∂M1_raw), n^2, n)
-            ∂Σ̂ᶻ₂[2n+1:end, n+1:2n] .+= ∂iM1
-            ∂Σ̂ᶻ₁ .+= reshape(∂iM1 * d.Δ̂μˢ₂, n, n)
-            ∂Δ̂μˢ₂_l .+= ∂iM1' * vΣ
-            # Decompose ∂M2 → ∂Σ̂ᶻ₂, ∂Σ̂ᶻ₁
-            ∂iM2 = reshape(∂M2_raw, n^2, n^2)
-            ∂Σ̂ᶻ₂[2n+1:end, 2n+1:end] .+= ∂iM2
-            ∂Σ̂ᶻ₁ .+= reshape((∂iM2 + ∂iM2') * vΣ, n, n)
-            # Decompose ∂M3 → ∂Σ̂ᶻ₁
-            ∂Σ̂ᶻ₁ .+= kron_vjp_helper(∂M3_raw, d.Σ̂ᶻ₁, vec_Ie_col)[1]
-            # Decompose ∂M4 → ∂Δ̂μˢ₂
-            ∂Δ̂μˢ₂_l .+= vec(kron_vjp_helper(∂M4_raw, reshape(d.Δ̂μˢ₂, :, 1), Ine)[1])
-            # Decompose ∂M6 → ∂Σ̂ᶻ₁
-            ∂Σ̂ᶻ₁ .+= reshape(kron_vjp_helper(∂M6_raw, reshape(vΣ, :, 1), Ine)[1], n, n)
-
-            # ── 4: Scatter local cotangents to global accumulators ──
-            ∂𝐒₁_acc[d.iˢ, d.dependencies_in_states_idx] .+= ∂s₁_l
-            ∂𝐒₁_acc[d.iˢ, n₋+1:size(∂𝐒₁_acc, 2)] .+= ∂e₁_l
-            ∂S2f_acc[d.iˢ, d.kron_s_s]  .+= ∂ss₂_l
-            ∂S2f_acc[d.iˢ, kron_e_e]    .+= ∂ee₂_l
-            ∂S2f_acc[d.iˢ, d.kron_s_e]  .+= ∂se₂_l
-            ∂S2f_acc[d.iˢ, kron_v_v]    .+= ∂vv₂_l
-            ∂Σʸ₁_acc[d.iˢ, d.iˢ]       .+= ∂Σ̂ᶻ₁
-            ∂Σᶻ₂_acc[d.dependencies_extended_idx, d.dependencies_extended_idx] .+= ∂Σ̂ᶻ₂
-            ∂Δμˢ₂_acc[d.dependencies_in_states_idx] .+= ∂Δ̂μˢ₂_l
+            third_order_moments_block_pullback!(accumulators, d, ∂ŝ_to_y₃, ∂ê_to_y₃, ∂ŝ_to_ŝ₃, ∂ê_to_ŝ₃, ∂Γ₃_iter, ∂Eᴸᶻ_iter,
+                                                ∂s₁_ac, ∂Σ̂ᶻ₁_ac, ∂Σ̂ᶻ₂_ac, ∂Δ̂μˢ₂_ac, ∂μˢ₃δμˢ₁_ac, so, n₋, nᵉ)
         end
 
-        # ── Sub-rrule pullback chain ──
-
-        # S₃_full = S₃ * 𝐔₃  →  ∂S₃ = ∂S₃_full * 𝐔₃'
-        ∂𝐒₃_compressed = ∂S3f_acc * 𝐔₃'
-
-        # Third-order solution pullback
-        so3_grad = so3_pb((∂𝐒₃_compressed, NoTangent()))
-        if !(so3_grad[2] isa AbstractZero); ∂∇₁_acc .+= so3_grad[2]; end
-        if !(so3_grad[3] isa AbstractZero); ∂∇₂_acc .+= so3_grad[3]; end
-        if !(so3_grad[4] isa AbstractZero); ∂∇₃_acc .+= so3_grad[4]; end
-        if !(so3_grad[5] isa AbstractZero); ∂𝐒₁_acc .+= so3_grad[5]; end
-        # so3_grad[6] is now compressed ∂𝐒₂_raw — kept separate
-
-        # Third-order derivatives pullback
-        ∇₃_grad = ∇₃_pb(∂∇₃_acc)
-        ∂params_∇₃  = ∇₃_grad[2] isa AbstractZero ? zeros(T, np) : ∇₃_grad[2]
-        if !(∇₃_grad[3] isa AbstractZero); ∂SS_acc .+= ∇₃_grad[3]; end
-
-        # Convert full-space ∂S2f_acc to compressed and add compressed so3 gradient
-        ∂S2_raw_acc = ∂S2f_acc * 𝐔₂'
-        if !(so3_grad[6] isa AbstractZero); ∂S2_raw_acc .+= so3_grad[6]; end
-
-        # Second-order moments pullback
-        ∂som2 = (
-            NoTangent(),             # ∂Σʸ₂
-            ∂Σᶻ₂_acc,               # ∂Σᶻ₂
-            ∂μʸ₂_in isa AbstractZero ? NoTangent() : ∂μʸ₂_in,  # ∂μʸ₂
-            ∂Δμˢ₂_acc,              # ∂Δμˢ₂
-            NoTangent(),             # ∂autocorr (not used)
-            NoTangent(),             # ∂ŝ_to_ŝ₂ (not used)
-            NoTangent(),             # ∂ŝ_to_y₂ (not used)
-            ∂Σʸ₁_acc,               # ∂Σʸ₁
-            NoTangent(),             # ∂Σᶻ₁
-            ∂SS_acc,                 # ∂SS_and_pars
-            ∂𝐒₁_acc,                # ∂𝐒₁
-            ∂∇₁_acc,                # ∂∇₁
-            ∂S2_raw_acc,             # ∂𝐒₂ (compressed)
-            ∂∇₂_acc,                # ∂∇₂
-            NoTangent(),             # ∂slvd
-        )
-
-        som2_grad = som2_pb(∂som2)
-        ∂params_som2 = som2_grad[2] isa AbstractZero ? zeros(T, np) : som2_grad[2]
-
-        ∂parameters_total = ∂params_som2 .+ ∂params_∇₃
+        ∂parameters_total = third_order_moments_parameters_pullback(accumulators, ∂SS_acc, ∂μʸ₂_in, ∂∇₁_acc, ∂∇₂_acc, ∂∇₃_acc,
+                                                                    𝐔₂, 𝐔₃, so3_pb, ∇₃_pb, som2_pb, np)
 
         return NoTangent(), ∂parameters_total, NoTangent(), NoTangent()
     end
@@ -6168,14 +5829,12 @@ function rrule(::typeof(calculate_second_order_solution),
     # Doubling power-cache: enable capture so the pullback's adjoint solve can
     # reuse A^(2^k), B^(2^k) from this forward pass.
     cache_eligible_2nd = !schur_used_2nd && sylv_alg_2nd == :doubling
-    pow_iters_captured_2nd = 0
+    captured_powers_2nd = (0, 0)
     if schur_used_2nd
         solved = true
     else
         if cache_eligible_2nd
-            ℂ.sylvester_workspace.pow_iters = 0
-            ℂ.sylvester_workspace.pow_capture = true
-            ℂ.sylvester_workspace.pow_transposed = true
+            open_power_capture!(ℂ.sylvester_workspace, transposed = true)
         end
         𝐒₂, solved = solve_sylvester_equation(A, B, C, ℂ.sylvester_workspace,
                                             initial_guess = initial_guess,
@@ -6183,9 +5842,7 @@ function rrule(::typeof(calculate_second_order_solution),
                                             preconditioner = opts.sylvester_preconditioner,
                                             tol = opts.tol.second_order.ad.sylvester,
                                             verbose = opts.verbose)
-        ℂ.sylvester_workspace.pow_capture = false
-        pow_iters_captured_2nd = ℂ.sylvester_workspace.pow_iters
-        ℂ.sylvester_workspace.pow_iters = 0
+        captured_powers_2nd = close_power_capture!(ℂ.sylvester_workspace)
     end
     𝐒₂_stable = copy(𝐒₂)
 
@@ -6241,7 +5898,7 @@ function rrule(::typeof(calculate_second_order_solution),
 
     # `let` rebinds the captured variables that are assigned more than once
     # above, so the pullback does not box them.
-    second_order_solution_pullback = let pow_iters_captured_2nd = pow_iters_captured_2nd, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, Z_schur = Z_schur, schur_used_2nd = schur_used_2nd, s_schur = s_schur, Ā_schur = Ā_schur, spinv = spinv
+    second_order_solution_pullback = let captured_powers_2nd = captured_powers_2nd, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, Z_schur = Z_schur, schur_used_2nd = schur_used_2nd, s_schur = s_schur, Ā_schur = Ā_schur, spinv = spinv
     function second_order_solution_pullback_inner(∂𝐒₂_solved) 
         # @timeit_debug timer "Second order solution - pullback" begin
             
@@ -6280,20 +5937,12 @@ function rrule(::typeof(calculate_second_order_solution),
         end
         if !solved_ad && !schur_used_2nd   # B was not formed on the Schur path
             ws = ℂ.sylvester_workspace
-            cache_valid = cache_eligible_2nd &&
-                          pow_iters_captured_2nd >= 1 &&
-                          ws.pow_transposed
-            saved_capture = ws.pow_capture
-            if cache_valid
-                ws.pow_iters = pow_iters_captured_2nd
-                ws.pow_capture = false
-            end
+            replay_powers!(ws, captured_powers_2nd)
             ∂C, solved_ad = solve_sylvester_equation(float64_matrix_if(S, At), Bt, ∂𝐒₂, ws,
                                                   sylvester_algorithm = sylv_alg_2nd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.second_order.ad.sylvester,
                                                   verbose = opts.verbose)
-            ws.pow_capture = saved_capture
             ws.pow_iters = 0
         end
 
@@ -7328,94 +6977,17 @@ function mul_fill_kron_adjoint_∂A_with_perm!(M1::AbstractMatrix,
     end
 end
 
-# Dead code: compressed_kron_pullback_2arg! — never called anywhere (2-arg compressed_kron is also dead)
-#=
-# Helper: adjoint of compressed_kron(A, σ; tol) w.r.t. A and σ.
-# Forward contribution for each sorted output column triple (α≥β≥γ) is:
-#   Y[row,col] += A[i,α] * σ[(j-1)*nᵣ+k, (β-1)*nᶜ+γ]
-# where row is obtained by sorting (i,j,k) into i₁≥j₁≥k₁.
-function compressed_kron_pullback_2arg!(∂A::AbstractMatrix{T},
-                                        ∂σ::AbstractMatrix{T},
-                                        ∂Y::AbstractMatrix{T},
-                                        A::AbstractMatrix{TA},
-                                        σ::AbstractMatrix{Tσ};
-                                        tol::AbstractFloat = eps()) where {T <: Real, TA <: Real, Tσ <: Real}
-
-    nᵣ, nᶜ = size(A)
-    size(σ) == (nᵣ^2, nᶜ^2) || throw(DimensionMismatch("σ must be $(nᵣ^2)×$(nᶜ^2), got $(size(σ))"))
-
-    As = A isa SparseMatrixCSC ? A : sparse(A)
-    σs = σ isa SparseMatrixCSC ? σ : sparse(σ)
-
-    rv_A = SparseArrays.rowvals(As)
-    nzv_A = nonzeros(As)
-    rv_σ = SparseArrays.rowvals(σs)
-    nzv_σ = nonzeros(σs)
-
-    ranges_A = Vector{UnitRange{Int}}(undef, nᶜ)
-    ranges_σ = Vector{UnitRange{Int}}(undef, nᶜ^2)
-    @inbounds for col in 1:nᶜ
-        ranges_A[col] = SparseArrays.nzrange(As, col)
-    end
-    @inbounds for col in 1:(nᶜ^2)
-        ranges_σ[col] = SparseArrays.nzrange(σs, col)
-    end
-
-    @inbounds for α in 1:nᶜ
-        rng_A = ranges_A[α]
-        isempty(rng_A) && continue
-
-        for β in 1:α
-            for γ in 1:β
-                σ_col = (β - 1) * nᶜ + γ
-                rng_σ = ranges_σ[σ_col]
-                isempty(rng_σ) && continue
-
-                col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
-
-                for pA in rng_A
-                    i = rv_A[pA]
-                    a_val = nzv_A[pA]
-
-                    for pσ in rng_σ
-                        s = rv_σ[pσ]
-                        σ_val = nzv_σ[pσ]
-
-                        val = a_val * σ_val
-                        abs(val) > tol || continue
-
-                        j = (s - 1) ÷ nᵣ + 1
-                        k = (s - 1) % nᵣ + 1
-
-                        i₁ = i; j₁ = j; k₁ = k
-                        if i₁ < j₁; i₁, j₁ = j₁, i₁; end
-                        if j₁ < k₁; j₁, k₁ = k₁, j₁; end
-                        if i₁ < j₁; i₁, j₁ = j₁, i₁; end
-
-                        row = (i₁ - 1) * i₁ * (i₁ + 1) ÷ 6 + (j₁ - 1) * j₁ ÷ 2 + k₁
-                        g = ∂Y[row, col]
-                        abs(g) <= tol && continue
-
-                        ∂A[i, α] += g * σ_val
-                        ∂σ[s, σ_col] += g * a_val
-                    end
-                end
-            end
-        end
-    end
-
-    return
-end
-=#
 
 # Helper: adjoint of compressed_permuted_mixed_kron(A, σ; tol) w.r.t. A and σ.
-function compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
-                                                  ∂σ::AbstractMatrix{T},
-                                                  ∂Y::AbstractMatrix{T},
-                                                  A::AbstractMatrix{TA},
-                                                  σ::AbstractMatrix{Tσ};
-                                                  tol::AbstractFloat = eps()) where {T <: Real, TA <: Real, Tσ <: Real}
-
+# `cotangent_column(col)` returns column `col` of the cotangent ∂Y. It is called only for the columns
+# that can be nonzero, so that callers can compute them one by one. With `∂σ = nothing` the
+# contribution to σ is skipped.
+function accumulate_mixed_kron_adjoint!(cotangent_column::F,
+                                        ∂A::AbstractMatrix{T},
+                                        ∂σ::Union{Nothing, AbstractMatrix{T}},
+                                        A::AbstractMatrix{TA},
+                                        σ::AbstractMatrix{Tσ},
+                                        tol::AbstractFloat)::Nothing where {F <: Function, T <: Real, TA <: Real, Tσ <: Real}
     nr, nc = size(A)
     size(σ) == (nr^2, nc^2) || throw(DimensionMismatch("σ must be $(nr^2)×$(nc^2), got $(size(σ))"))
 
@@ -7427,135 +6999,45 @@ function compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
     rv_σ = SparseArrays.rowvals(σs)
     nzv_σ = nonzeros(σs)
 
-    ranges_A = Vector{UnitRange{Int}}(undef, nc)
-    ranges_σ = Vector{UnitRange{Int}}(undef, nc^2)
-    @inbounds for col in 1:nc
-        ranges_A[col] = SparseArrays.nzrange(As, col)
-    end
-    @inbounds for col in 1:(nc^2)
-        ranges_σ[col] = SparseArrays.nzrange(σs, col)
-    end
-
-    G = Matrix(∂Y)
-
     @inbounds for α in 1:nc
-        rng_Aα = ranges_A[α]
+        rng_Aα = SparseArrays.nzrange(As, α)
         for β in 1:α
-            rng_Aβ = ranges_A[β]
+            rng_Aβ = SparseArrays.nzrange(As, β)
+            σ_col_αβ = (α - 1) * nc + β
+            rng_σαβ = SparseArrays.nzrange(σs, σ_col_αβ)
             for γ in 1:β
-                rng_Aγ = ranges_A[γ]
+                rng_Aγ = SparseArrays.nzrange(As, γ)
 
                 σ_col_βγ = (β - 1) * nc + γ
                 σ_col_αγ = (α - 1) * nc + γ
-                σ_col_αβ = (α - 1) * nc + β
 
-                rng_σβγ = ranges_σ[σ_col_βγ]
-                rng_σαγ = ranges_σ[σ_col_αγ]
-                rng_σαβ = ranges_σ[σ_col_αβ]
+                rng_σβγ = SparseArrays.nzrange(σs, σ_col_βγ)
+                rng_σαγ = SparseArrays.nzrange(σs, σ_col_αγ)
 
-                has_t1 = !isempty(rng_Aα) && !isempty(rng_σβγ)
-                has_t2 = !isempty(rng_Aβ) && !isempty(rng_σαγ)
-                has_t3 = !isempty(rng_Aγ) && !isempty(rng_σαβ)
-
-                (has_t1 || has_t2 || has_t3) || continue
-
-                col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
-
-                if has_t1
-                    for ia in rng_Aα
-                        p = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σβγ
-                            qr = rv_σ[is]
-                            q = (qr - 1) ÷ nr + 1
-                            r = qr - (q - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[p, α] += g * σ_val
-                            ∂σ[qr, σ_col_βγ] += g * a_val
-                        end
-                    end
+                if (isempty(rng_Aα) || isempty(rng_σβγ)) &&
+                   (isempty(rng_Aβ) || isempty(rng_σαγ)) &&
+                   (isempty(rng_Aγ) || isempty(rng_σαβ))
+                    continue
                 end
 
-                if has_t2
-                    for ia in rng_Aβ
-                        q = rv_A[ia]
+                g_col = cotangent_column((α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ)
+
+                # The three terms A[:, α] ⊗ σ[:, (β, γ)], A[:, β] ⊗ σ[:, (α, γ)], A[:, γ] ⊗ σ[:, (α, β)]
+                for (a_col, rng_A, σ_col, rng_σ) in ((α, rng_Aα, σ_col_βγ, rng_σβγ),
+                                                     (β, rng_Aβ, σ_col_αγ, rng_σαγ),
+                                                     (γ, rng_Aγ, σ_col_αβ, rng_σαβ))
+                    for ia in rng_A
+                        a_row = rv_A[ia]
                         a_val = nzv_A[ia]
-                        for is in rng_σαγ
-                            pr = rv_σ[is]
-                            p = (pr - 1) ÷ nr + 1
-                            r = pr - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
+                        for is in rng_σ
+                            σ_row = rv_σ[is]
+                            g = g_col[mixed_triple_row(a_row, σ_row, nr)]
                             abs(g) <= tol && continue
 
-                            σ_val = nzv_σ[is]
-                            ∂A[q, β] += g * σ_val
-                            ∂σ[pr, σ_col_αγ] += g * a_val
-                        end
-                    end
-                end
-
-                if has_t3
-                    for ia in rng_Aγ
-                        r = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σαβ
-                            pq = rv_σ[is]
-                            p = (pq - 1) ÷ nr + 1
-                            q = pq - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
+                            ∂A[a_row, a_col] += g * nzv_σ[is]
+                            if ∂σ !== nothing
+                                ∂σ[σ_row, σ_col] += g * a_val
                             end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[r, γ] += g * σ_val
-                            ∂σ[pq, σ_col_αβ] += g * a_val
                         end
                     end
                 end
@@ -7563,7 +7045,19 @@ function compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
         end
     end
 
-    return
+    return nothing
+end
+
+
+function compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
+                                                  ∂σ::AbstractMatrix{T},
+                                                  ∂Y::AbstractMatrix{T},
+                                                  A::AbstractMatrix{TA},
+                                                  σ::AbstractMatrix{Tσ};
+                                                  tol::AbstractFloat = eps())::Nothing where {T <: Real, TA <: Real, Tσ <: Real}
+    G = ∂Y isa Matrix ? ∂Y : Matrix(∂Y)
+
+    return accumulate_mixed_kron_adjoint!(col -> view(G, :, col), ∂A, ∂σ, A, σ, tol)
 end
 
 
@@ -7573,150 +7067,8 @@ function compressed_permuted_mixed_kron_pullback_∂A!(∂A::AbstractMatrix{T},
                                                      ∂Y::AbstractMatrix{T},
                                                      A::AbstractMatrix{TA},
                                                      σ::AbstractMatrix{Tσ};
-                                                     tol::AbstractFloat = eps()) where {T <: Real, TA <: Real, Tσ <: Real}
-
-    nr, nc = size(A)
-    size(σ) == (nr^2, nc^2) || throw(DimensionMismatch("σ must be $(nr^2)×$(nc^2), got $(size(σ))"))
-
-    As = A isa SparseMatrixCSC ? A : sparse(A)
-    σs = σ isa SparseMatrixCSC ? σ : sparse(σ)
-
-    rv_A = SparseArrays.rowvals(As)
-    nzv_A = nonzeros(As)
-    rv_σ = SparseArrays.rowvals(σs)
-    nzv_σ = nonzeros(σs)
-
-    ranges_A = Vector{UnitRange{Int}}(undef, nc)
-    ranges_σ = Vector{UnitRange{Int}}(undef, nc^2)
-    @inbounds for col in 1:nc
-        ranges_A[col] = SparseArrays.nzrange(As, col)
-    end
-    @inbounds for col in 1:(nc^2)
-        ranges_σ[col] = SparseArrays.nzrange(σs, col)
-    end
-
-    G = ∂Y
-
-    @inbounds for α in 1:nc
-        rng_Aα = ranges_A[α]
-        for β in 1:α
-            rng_Aβ = ranges_A[β]
-            for γ in 1:β
-                rng_Aγ = ranges_A[γ]
-
-                σ_col_βγ = (β - 1) * nc + γ
-                σ_col_αγ = (α - 1) * nc + γ
-                σ_col_αβ = (α - 1) * nc + β
-
-                rng_σβγ = ranges_σ[σ_col_βγ]
-                rng_σαγ = ranges_σ[σ_col_αγ]
-                rng_σαβ = ranges_σ[σ_col_αβ]
-
-                has_t1 = !isempty(rng_Aα) && !isempty(rng_σβγ)
-                has_t2 = !isempty(rng_Aβ) && !isempty(rng_σαγ)
-                has_t3 = !isempty(rng_Aγ) && !isempty(rng_σαβ)
-
-                (has_t1 || has_t2 || has_t3) || continue
-
-                col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
-
-                if has_t1
-                    for ia in rng_Aα
-                        p = rv_A[ia]
-                        for is in rng_σβγ
-                            qr = rv_σ[is]
-                            q = (qr - 1) ÷ nr + 1
-                            r = qr - (q - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[p, α] += g * σ_val
-                        end
-                    end
-                end
-
-                if has_t2
-                    for ia in rng_Aβ
-                        q = rv_A[ia]
-                        for is in rng_σαγ
-                            pr = rv_σ[is]
-                            p = (pr - 1) ÷ nr + 1
-                            r = pr - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[q, β] += g * σ_val
-                        end
-                    end
-                end
-
-                if has_t3
-                    for ia in rng_Aγ
-                        r = rv_A[ia]
-                        for is in rng_σαβ
-                            pq = rv_σ[is]
-                            p = (pq - 1) ÷ nr + 1
-                            q = pq - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = G[row, col]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[r, γ] += g * σ_val
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    return
+                                                     tol::AbstractFloat = eps())::Nothing where {T <: Real, TA <: Real, Tσ <: Real}
+    return accumulate_mixed_kron_adjoint!(col -> view(∂Y, :, col), ∂A, nothing, A, σ, tol)
 end
 
 
@@ -7743,27 +7095,7 @@ function mul_compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
                                                       M2::AbstractMatrix,
                                                       A::AbstractMatrix{TA},
                                                       σ::AbstractMatrix{Tσ};
-                                                      tol::AbstractFloat = eps()) where {T <: Real, TA <: Real, Tσ <: Real}
-
-    nr, nc = size(A)
-    size(σ) == (nr^2, nc^2) || throw(DimensionMismatch("σ must be $(nr^2)×$(nc^2), got $(size(σ))"))
-
-    As = A isa SparseMatrixCSC ? A : sparse(A)
-    σs = σ isa SparseMatrixCSC ? σ : sparse(σ)
-
-    rv_A = SparseArrays.rowvals(As)
-    nzv_A = nonzeros(As)
-    rv_σ = SparseArrays.rowvals(σs)
-    nzv_σ = nonzeros(σs)
-
-    ranges_A = Vector{UnitRange{Int}}(undef, nc)
-    ranges_σ = Vector{UnitRange{Int}}(undef, nc^2)
-    @inbounds for col in 1:nc
-        ranges_A[col] = SparseArrays.nzrange(As, col)
-    end
-    @inbounds for col in 1:(nc^2)
-        ranges_σ[col] = SparseArrays.nzrange(σs, col)
-    end
+                                                      tol::AbstractFloat = eps())::Nothing where {T <: Real, TA <: Real, Tσ <: Real}
 
     g_col = Vector{T}(undef, size(M1, 1))
     # A ThreadedSparseMatrixCSC has no sparse matrix-vector method, so mul! on it
@@ -7772,135 +7104,13 @@ function mul_compressed_permuted_mixed_kron_pullback!(∂A::AbstractMatrix{T},
     M2v = M2 isa ThreadedSparseArrays.ThreadedSparseMatrixCSC ? M2.A : M2
     m2_col = Vector{T}(undef, size(M2, 1))
 
-    @inbounds for α in 1:nc
-        rng_Aα = ranges_A[α]
-        for β in 1:α
-            rng_Aβ = ranges_A[β]
-            for γ in 1:β
-                rng_Aγ = ranges_A[γ]
-
-                σ_col_βγ = (β - 1) * nc + γ
-                σ_col_αγ = (α - 1) * nc + γ
-                σ_col_αβ = (α - 1) * nc + β
-
-                rng_σβγ = ranges_σ[σ_col_βγ]
-                rng_σαγ = ranges_σ[σ_col_αγ]
-                rng_σαβ = ranges_σ[σ_col_αβ]
-
-                has_t1 = !isempty(rng_Aα) && !isempty(rng_σβγ)
-                has_t2 = !isempty(rng_Aβ) && !isempty(rng_σαγ)
-                has_t3 = !isempty(rng_Aγ) && !isempty(rng_σαβ)
-
-                (has_t1 || has_t2 || has_t3) || continue
-
-                col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
-
-                # Compute g_col = M1 * M2[:, col] lazily for this triple
-                mul_dense!(g_col, M1v, dense_column!(m2_col, M2v, col))
-
-                if has_t1
-                    for ia in rng_Aα
-                        p = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σβγ
-                            qr = rv_σ[is]
-                            q = (qr - 1) ÷ nr + 1
-                            r = qr - (q - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = g_col[row]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[p, α] += g * σ_val
-                            ∂σ[qr, σ_col_βγ] += g * a_val
-                        end
-                    end
-                end
-
-                if has_t2
-                    for ia in rng_Aβ
-                        q = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σαγ
-                            pr = rv_σ[is]
-                            p = (pr - 1) ÷ nr + 1
-                            r = pr - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = g_col[row]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[q, β] += g * σ_val
-                            ∂σ[pr, σ_col_αγ] += g * a_val
-                        end
-                    end
-                end
-
-                if has_t3
-                    for ia in rng_Aγ
-                        r = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σαβ
-                            pq = rv_σ[is]
-                            p = (pq - 1) ÷ nr + 1
-                            q = pq - (p - 1) * nr
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            g = g_col[row]
-                            abs(g) <= tol && continue
-
-                            σ_val = nzv_σ[is]
-                            ∂A[r, γ] += g * σ_val
-                            ∂σ[pq, σ_col_αβ] += g * a_val
-                        end
-                    end
-                end
-            end
-        end
+    # g_col = M1 * M2[:, col]
+    function cotangent_column(col::Int)
+        mul_dense!(g_col, M1v, dense_column!(m2_col, M2v, col))
+        return g_col
     end
 
-    return
+    return accumulate_mixed_kron_adjoint!(cotangent_column, ∂A, ∂σ, A, σ, tol)
 end
 
 
@@ -8430,14 +7640,12 @@ function rrule(::typeof(calculate_third_order_solution),
     B = schur_used_3rd ? spzeros(S, 0, 0) : build_B₃()
     sylv_alg_3rd = opts.sylvester_algorithm³ == :schur ? schur_fallback_sylvester_algorithm(size(C, 2)) : opts.sylvester_algorithm³
     cache_eligible_3rd = !schur_used_3rd && sylv_alg_3rd == :doubling
-    pow_iters_captured_3rd = 0
+    captured_powers_3rd = (0, 0)
     if schur_used_3rd
         solved = true
     else
         if cache_eligible_3rd
-            ℂ.sylvester_workspace.pow_iters = 0
-            ℂ.sylvester_workspace.pow_capture = true
-            ℂ.sylvester_workspace.pow_transposed = true
+            open_power_capture!(ℂ.sylvester_workspace, transposed = true)
         end
         𝐒₃, solved = solve_sylvester_equation(A, B, C, ℂ.sylvester_workspace,
                                             initial_guess = initial_guess_sylv,
@@ -8445,9 +7653,7 @@ function rrule(::typeof(calculate_third_order_solution),
                                             preconditioner = opts.sylvester_preconditioner,
                                             tol = opts.tol.third_order.ad.sylvester,
                                             verbose = opts.verbose)
-        ℂ.sylvester_workspace.pow_capture = false
-        pow_iters_captured_3rd = ℂ.sylvester_workspace.pow_iters
-        ℂ.sylvester_workspace.pow_iters = 0
+        captured_powers_3rd = close_power_capture!(ℂ.sylvester_workspace)
     end
 
     𝐒₃ = choose_matrix_format(𝐒₃, multithreaded = false, tol = opts.tol.third_order.droptol)
@@ -8513,7 +7719,7 @@ function rrule(::typeof(calculate_third_order_solution),
     # =========================================================================
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
-    third_order_solution_pullback = let pow_iters_captured_3rd = pow_iters_captured_3rd, Z_schur3 = Z_schur3, schur_used_3rd = schur_used_3rd, s_schur3 = s_schur3, Ā_schur3 = Ā_schur3, 𝐗₃ = 𝐗₃, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, ∇₁₊ = ∇₁₊, 𝐒₂₊╱𝟎 = 𝐒₂₊╱𝟎, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, spinv = spinv, 𝐒₁₊╱𝟎 = 𝐒₁₊╱𝟎
+    third_order_solution_pullback = let captured_powers_3rd = captured_powers_3rd, Z_schur3 = Z_schur3, schur_used_3rd = schur_used_3rd, s_schur3 = s_schur3, Ā_schur3 = Ā_schur3, 𝐗₃ = 𝐗₃, 𝐒₁₋╱𝟏ₑ = 𝐒₁₋╱𝟏ₑ, ∇₁₊ = ∇₁₊, 𝐒₂₊╱𝟎 = 𝐒₂₊╱𝟎, ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎 = ⎸𝐒₂k𝐒₁₋╱𝟏ₑ➕𝐒₁𝐒₂₋⎹╱𝐒₂╱𝟎, spinv = spinv, 𝐒₁₊╱𝟎 = 𝐒₁₊╱𝟎
     function third_order_solution_pullback_inner(∂𝐒₃_solved)
         ∂𝐒₃ = choose_matrix_format(unthunk(∂𝐒₃_solved[1]))
 
@@ -8532,20 +7738,12 @@ function rrule(::typeof(calculate_third_order_solution),
             # Schur adjoint failed: the generic solver needs B
             Bt_adj = schur_used_3rd ? choose_matrix_format(build_B₃()') : Bt
             ws = ℂ.sylvester_workspace
-            cache_valid = cache_eligible_3rd &&
-                          pow_iters_captured_3rd >= 1 &&
-                          ws.pow_transposed
-            saved_capture = ws.pow_capture
-            if cache_valid
-                ws.pow_iters = pow_iters_captured_3rd
-                ws.pow_capture = false
-            end
+            replay_powers!(ws, captured_powers_3rd)
             ∂C_adj, slvd = solve_sylvester_equation(float64_matrix_if(S, At), Bt_adj, ∂𝐒₃, ws,
                                                   sylvester_algorithm = sylv_alg_3rd,
                                                   preconditioner = opts.sylvester_preconditioner,
                                                   tol = opts.tol.third_order.ad.sylvester,
                                                   verbose = opts.verbose)
-            ws.pow_capture = saved_capture
             ws.pow_iters = 0
         end
         if !slvd
@@ -8837,6 +8035,10 @@ function rrule(::typeof(calculate_third_order_solution),
 end
 
 
+# One concrete type for the solution of a matrix equation, without a copy if it is dense already
+dense_solution(X::Matrix{Float64}) = X
+dense_solution(X::AbstractMatrix{Float64}) = Matrix(X)
+
 function rrule(::typeof(solve_sylvester_equation),
     A::M,
     B::N,
@@ -8849,39 +8051,22 @@ function rrule(::typeof(solve_sylvester_equation),
     # timer::TimerOutput = TimerOutput(),
     verbose::Bool = false) where {M <: AbstractMatrix{Float64}, N <: AbstractMatrix{Float64}, O <: AbstractMatrix{Float64}}
 
-    # Enable doubling-power capture only for the dense-dense :doubling path
-    # (the dense-dense overload of solve_sylvester_equation populates 𝐀_pow/𝐁_pow).
-    # Enable doubling-power capture for the :doubling algorithm path.
-    # The solver overloads populate 𝕊ℂ.𝐀_pow / 𝐁_pow during forward iteration so
-    # the pullback can skip squaring. With pow_transposed=true, powers are stored
-    # in transposed form directly, saving a post-hoc transpose pass.
+    # Capture the powers of the :doubling solve, so that the pullback can skip squaring.
+    # They are stored transposed, as the adjoint equation needs them.
     # (:schur means :doubling for a generic Sylvester equation.)
-    if sylvester_algorithm == :schur
-        sylvester_algorithm = schur_fallback_sylvester_algorithm(size(B, 2))
+    algorithm = sylvester_algorithm == :schur ? schur_fallback_sylvester_algorithm(size(B, 2)) : sylvester_algorithm
+    if algorithm == :doubling
+        open_power_capture!(𝕊ℂ, transposed = true)
     end
-    cache_eligible = sylvester_algorithm == :doubling
-    if cache_eligible
-        𝕊ℂ.pow_iters = 0
-        𝕊ℂ.pow_capture = true
-        𝕊ℂ.pow_transposed = true
-    end
-    P, solved = solve_sylvester_equation(A, B, C, 𝕊ℂ,
-                                    sylvester_algorithm = sylvester_algorithm,
+    P_any_format, solved = solve_sylvester_equation(A, B, C, 𝕊ℂ,
+                                    sylvester_algorithm = algorithm,
                                     preconditioner = preconditioner,
                                     tol = tol,
                                     verbose = verbose,
                                     initial_guess = initial_guess)
-    𝕊ℂ.pow_capture = false
-    pow_iters_captured = 𝕊ℂ.pow_iters
-    𝕊ℂ.pow_iters = 0
+    captured_powers = close_power_capture!(𝕊ℂ)
+    P = dense_solution(P_any_format)
 
-    if size(𝕊ℂ.P) != size(P)
-        𝕊ℂ.P = zeros(eltype(P), size(P)...)
-    end
-    copyto!(𝕊ℂ.P, P)
-    P_cached = 𝕊ℂ.P
-
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, size(A, 1), size(B, 1))
 
     # Precompute transposes once outside the pullback closure: needed for both
     # the matmul forming ∂A/∂B (every call) and the fallback adjoint solve
@@ -8896,38 +8081,28 @@ function rrule(::typeof(solve_sylvester_equation),
             return NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()
         end
 
-        cache_valid = cache_eligible &&
-                      pow_iters_captured >= 1 &&
-                      𝕊ℂ.pow_transposed
-        saved_capture = 𝕊ℂ.pow_capture
-        if cache_valid
-            𝕊ℂ.pow_iters = pow_iters_captured
-            𝕊ℂ.pow_capture = false
-        end
+        replay_powers!(𝕊ℂ, captured_powers)
         ∂C, slvd = solve_sylvester_equation(At, Bt, ∂P₁, 𝕊ℂ,
-                                            sylvester_algorithm = sylvester_algorithm,
+                                            sylvester_algorithm = algorithm,
                                             preconditioner = preconditioner,
                                             tol = tol,
                                             verbose = verbose)
-        𝕊ℂ.pow_capture = saved_capture
         𝕊ℂ.pow_iters = 0
-
-        solved = solved && slvd
 
         if !slvd
             return NoTangent(), NoTangent(), NoTangent(), NoTangent(), NoTangent()
         end
 
-        # ∂C is n×m, B' is m×m, P_cached is n×m, A is n×n
+        # ∂C is n×m, B' is m×m, P is n×m, A is n×n
         # Intermediate products are n×m and m×n — not n×n or m×m,
         # so workspace buffers 𝐀 (n×n) / 𝐁 (m×m) are wrong shape when n ≠ m.
-        ∂A = (∂C * Bt) * P_cached'
-        ∂B = (P_cached' * At) * ∂C
+        ∂A = (∂C * Bt) * P'
+        ∂B = (P' * At) * ∂C
 
         return NoTangent(), ∂A, ∂B, ∂C, NoTangent()
     end
 
-    return (P_cached, solved), solve_sylvester_equation_pullback
+    return (P, solved), solve_sylvester_equation_pullback
 end
 
 function rrule(::typeof(solve_lyapunov_equation),
@@ -8944,28 +8119,18 @@ function rrule(::typeof(solve_lyapunov_equation),
                 verbose::Bool = false,
                 has_unit_roots::Bool = false)
 
-    # Enable doubling-power capture for the :doubling algorithm path.
-    # With pow_transposed=true, powers are stored in transposed form directly.
+    # Capture the powers of the :doubling solve, stored transposed for the adjoint equation.
     if lyapunov_algorithm == :doubling
-        workspace.pow_iters = 0
-        workspace.pow_capture = true
-        workspace.pow_transposed = true
+        open_power_capture!(workspace, transposed = true)
     end
-    P, solved = solve_lyapunov_equation(A, C, workspace,
+    P_any_format, solved = solve_lyapunov_equation(A, C, workspace,
                             initial_guess = initial_guess,
                             lyapunov_algorithm = lyapunov_algorithm,
                             tol = tol,
                             verbose = verbose,
                             has_unit_roots = has_unit_roots)
-    workspace.pow_capture = false
-    pow_iters_captured = workspace.pow_iters
-    workspace.pow_iters = 0
-    if size(workspace.P) != size(P)
-        workspace.P = zeros(eltype(P), size(P)...)
-    end
-    copyto!(workspace.P, P)
-    P_cached = workspace.P
-    ensure_lyapunov_doubling_buffers!(workspace)
+    captured_powers = close_power_capture!(workspace)
+    P = dense_solution(P_any_format)
     A_dense = collect(A)
     # Precompute Aᵀ once outside the pullback closure: needed by the matmul
     # forming ∂A (every call) and by the fallback adjoint solve.
@@ -8981,25 +8146,12 @@ function rrule(::typeof(solve_lyapunov_equation),
         end
 
         # Adjoint Lyapunov: ∂P is generally not symmetric, so issymmetric will route to full-space.
-        # Prefer the forward dense doubling solver in replay mode against the
-        # transposed power cache when the forward pass populated workspace.𝐀_pow;
-        # otherwise fall back to the legacy solver call.
-        cache_valid = lyapunov_algorithm == :doubling &&
-                      pow_iters_captured >= 1 &&
-                      workspace.pow_transposed
-        saved_capture = workspace.pow_capture
-        if cache_valid
-            workspace.pow_iters = pow_iters_captured
-            workspace.pow_capture = false
-        end
+        replay_powers!(workspace, captured_powers)
         ∂C, slvd = solve_lyapunov_equation(At, ∂P₁, workspace,
                                            lyapunov_algorithm = lyapunov_algorithm,
                                            tol = tol,
                                            verbose = verbose)
-        workspace.pow_capture = saved_capture
         workspace.pow_iters = 0
-    
-        solved = solved && slvd
 
         if !slvd
             return NoTangent(), NoTangent(), NoTangent(), NoTangent()
@@ -9011,15 +8163,15 @@ function rrule(::typeof(solve_lyapunov_equation),
         fill!(∂A, 0)
 
         mul_dense!(tmp_n1, ∂C, A_dense)
-        mul_dense!(∂A, tmp_n1, P_cached')
+        mul_dense!(∂A, tmp_n1, P')
 
         mul_dense!(tmp_n2, ∂C', A_dense)
-        mul_dense!(∂A, tmp_n2, P_cached, 1, 1)
+        mul_dense!(∂A, tmp_n2, P, 1, 1)
 
         return NoTangent(), ∂A, ∂C, NoTangent()
     end
     
-    return (P_cached, solved), solve_lyapunov_equation_pullback
+    return (P, solved), solve_lyapunov_equation_pullback
 end
 
 function rrule(::typeof(find_shocks),
@@ -11194,7 +10346,6 @@ function second_order_joint_warmup_solver_pullback!(
             u = JJt \ r
 
             ∂step = copy(∂z)
-            ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
             mul_dense!(∂jac, u, ∂step', 1, 1)
 
@@ -11205,70 +10356,38 @@ function second_order_joint_warmup_solver_pullback!(
 
             ℒ.axpy!(1, ∂r, ∂target)
             ℒ.axpy!(-1, ∂r, ∂y)
-
-            ∂state0_eval = zeros(Float64, length(state0))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            second_order_warmup_observation_and_jacobian_pullback!(
-                ∂state0_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                state0,
-                z_now,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-        )
-
-            ℒ.axpy!(1, ∂state0_eval, ∂state0)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z_prev)
-            copyto!(∂z, ∂z_prev)
-        else
-            ∂state0_eval = zeros(Float64, length(state0))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            second_order_warmup_observation_and_jacobian_pullback!(
-                ∂state0_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                state0,
-                z_now,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-        )
-
-            ℒ.axpy!(1, ∂state0_eval, ∂state0)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
         end
+
+        ∂state0_eval = zeros(Float64, length(state0))
+        ∂warmup_x_eval = zeros(Float64, n_z)
+        second_order_warmup_observation_and_jacobian_pullback!(
+            ∂state0_eval,
+            ∂warmup_x_eval,
+            ∂𝐒¹⁻ᵛ,
+            ∂𝐒¹ᵉ,
+            ∂𝐒²⁻ᵛ,
+            ∂𝐒²⁻ᵉ,
+            ∂𝐒²ᵉ,
+            ∂𝐒⁻¹,
+            ∂𝐒⁻²,
+            state0,
+            z_now,
+            𝐒¹⁻ᵛ,
+            𝐒¹ᵉ,
+            𝐒²⁻ᵛ,
+            𝐒²⁻ᵉ,
+            𝐒²ᵉ,
+            𝐒⁻¹,
+            𝐒⁻²,
+            ∂y,
+            ∂jac,
+            I_aug,
+            I_state_vol,
+            I_exo,
+    )
+
+        ℒ.axpy!(1, ∂state0_eval, ∂state0)
+        ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
     end
 
     return nothing
@@ -11802,7 +10921,6 @@ function pruned_second_order_joint_warmup_solver_pullback!(
             u = JJt \ r
 
             ∂step = copy(∂z)
-            ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
             mul_dense!(∂jac, u, ∂step', 1, 1)
 
@@ -11813,82 +10931,44 @@ function pruned_second_order_joint_warmup_solver_pullback!(
 
             ℒ.axpy!(1, ∂r, ∂target)
             ℒ.axpy!(-1, ∂r, ∂y)
-
-            ∂state10_eval = zeros(Float64, length(state10))
-            ∂state20_eval = zeros(Float64, length(state20))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            pruned_second_order_warmup_observation_and_jacobian_pullback!(
-                ∂state10_eval,
-                ∂state20_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                state10,
-                state20,
-                z_now,
-                𝐒¹⁻,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-        )
-
-            ℒ.axpy!(1, ∂state10_eval, ∂state10)
-            ℒ.axpy!(1, ∂state20_eval, ∂state20)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z_prev)
-            copyto!(∂z, ∂z_prev)
-        else
-            ∂state10_eval = zeros(Float64, length(state10))
-            ∂state20_eval = zeros(Float64, length(state20))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            pruned_second_order_warmup_observation_and_jacobian_pullback!(
-                ∂state10_eval,
-                ∂state20_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                state10,
-                state20,
-                z_now,
-                𝐒¹⁻,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-        )
-
-            ℒ.axpy!(1, ∂state10_eval, ∂state10)
-            ℒ.axpy!(1, ∂state20_eval, ∂state20)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
         end
+
+        ∂state10_eval = zeros(Float64, length(state10))
+        ∂state20_eval = zeros(Float64, length(state20))
+        ∂warmup_x_eval = zeros(Float64, n_z)
+        pruned_second_order_warmup_observation_and_jacobian_pullback!(
+            ∂state10_eval,
+            ∂state20_eval,
+            ∂warmup_x_eval,
+            ∂𝐒¹⁻,
+            ∂𝐒¹⁻ᵛ,
+            ∂𝐒¹ᵉ,
+            ∂𝐒²⁻ᵛ,
+            ∂𝐒²⁻ᵉ,
+            ∂𝐒²ᵉ,
+            ∂𝐒⁻¹,
+            ∂𝐒⁻²,
+            state10,
+            state20,
+            z_now,
+            𝐒¹⁻,
+            𝐒¹⁻ᵛ,
+            𝐒¹ᵉ,
+            𝐒²⁻ᵛ,
+            𝐒²⁻ᵉ,
+            𝐒²ᵉ,
+            𝐒⁻¹,
+            𝐒⁻²,
+            ∂y,
+            ∂jac,
+            I_aug,
+            I_state_vol,
+            I_exo,
+    )
+
+        ℒ.axpy!(1, ∂state10_eval, ∂state10)
+        ℒ.axpy!(1, ∂state20_eval, ∂state20)
+        ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
     end
 
     return nothing
@@ -12078,11 +11158,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ = collect_if_filled(𝐒²⁻ᵛ)
+    𝐒²⁻ = collect_if_filled(𝐒²⁻)
+    𝐒²⁻ᵉ = collect_if_filled(𝐒²⁻ᵉ)
+    𝐒²ᵉ = collect_if_filled(𝐒²ᵉ)
+    𝐒⁻² = collect_if_filled(𝐒⁻²)
 
     state₁ = state[1][T.past_not_future_and_mixed_idx]
     state₂ = state[2][T.past_not_future_and_mixed_idx]
@@ -12701,13 +11781,13 @@ function rrule(::typeof(calculate_loglikelihood),
 
         ℒ.rmul!(∂data_in_deviations, ∂llh)
         
-        ∂state[1] = ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state[1] * ∂llh
-        ∂state[2] = ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state[2] * ∂llh
+        # A new vector: `∂state` is a buffer that the next call of the pullback uses again
+        ∂initial_state = [ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂s * ∂llh for ∂s in ∂state]
 
         # end # timeit_debug
         # end # timeit_debug
 
-        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations, NoTangent(), ∂state, NoTangent()
+        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations, NoTangent(), ∂initial_state, NoTangent()
     end
     end
 
@@ -13268,11 +12348,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ = collect_if_filled(𝐒²⁻ᵛ)
+    𝐒²⁻ = collect_if_filled(𝐒²⁻)
+    𝐒²⁻ᵉ = collect_if_filled(𝐒²⁻ᵉ)
+    𝐒²ᵉ = collect_if_filled(𝐒²ᵉ)
+    𝐒⁻² = collect_if_filled(𝐒⁻²)
 
     n_exo² = T.nExo * (T.nExo + 1) ÷ 2
     kronxx = [zeros(n_exo²) for _ in 1:size(data_in_deviations,2)]
@@ -14790,12 +13870,12 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ = 𝐒[2][cond_var_idx,shock²_cols]
     𝐒⁻² = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²⁻ᵛᵉ   = nnz_or_length(𝐒²⁻ᵛᵉ)   / length(𝐒²⁻ᵛᵉ) > .1 ? collect(𝐒²⁻ᵛᵉ)   : 𝐒²⁻ᵛᵉ
-    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ = collect_if_filled(𝐒²⁻ᵛ)
+    𝐒²⁻ = collect_if_filled(𝐒²⁻)
+    𝐒²⁻ᵉ = collect_if_filled(𝐒²⁻ᵉ)
+    𝐒²⁻ᵛᵉ = collect_if_filled(𝐒²⁻ᵛᵉ)
+    𝐒²ᵉ = collect_if_filled(𝐒²ᵉ)
+    𝐒⁻² = collect_if_filled(𝐒⁻²)
 
     𝐒³⁻ᵛ = 𝐒[3][cond_var_idx,var_vol³_cols]
     𝐒³⁻ᵉ² = 𝐒[3][cond_var_idx,shockvar³2_cols]
@@ -14803,10 +13883,10 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒³ᵉ  = 𝐒[3][cond_var_idx,shock³_cols]
     𝐒⁻³  = 𝐒[3][T.past_not_future_and_mixed_idx,:]
 
-    𝐒³⁻ᵛ    = nnz_or_length(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
-    𝐒³⁻ᵉ    = nnz_or_length(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
-    𝐒³ᵉ     = nnz_or_length(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
-    𝐒⁻³     = nnz_or_length(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
+    𝐒³⁻ᵛ = collect_if_filled(𝐒³⁻ᵛ)
+    𝐒³⁻ᵉ = collect_if_filled(𝐒³⁻ᵉ)
+    𝐒³ᵉ = collect_if_filled(𝐒³ᵉ)
+    𝐒⁻³ = collect_if_filled(𝐒⁻³)
 
     state₁ = state[1][T.past_not_future_and_mixed_idx]
     state₂ = state[2][T.past_not_future_and_mixed_idx]
@@ -15073,6 +14153,8 @@ function rrule(::typeof(calculate_loglikelihood),
     llh = -(2 * logabsdets + shocks² + (length(observables_index) * n_effective_obs + n_hidden_warmup_shock_dims) * log(2π)) / 2
 
 
+    # Dense buffers of a fixed type: the pullback updates them in place, so that they are neither
+    # boxed nor reallocated in each period.
     ∂𝐒 = [zero(𝐒[1]), zero(𝐒[2]), zero(𝐒[3])]
 
     ∂data_in_deviations = similar(data_in_deviations)
@@ -15081,35 +14163,35 @@ function rrule(::typeof(calculate_loglikelihood),
 
     ∂𝐒ⁱ = zero(𝐒ⁱ)
 
-    ∂𝐒²ᵉ = zero(𝐒²ᵉ)
+    ∂𝐒²ᵉ = zeros(size(𝐒²ᵉ))
 
-    ∂𝐒ⁱ³ᵉ = zero(𝐒ⁱ³ᵉ)
+    ∂𝐒ⁱ³ᵉ = zeros(size(𝐒ⁱ³ᵉ))
 
-    ∂𝐒¹ᵉ = zero(𝐒¹ᵉ)
+    ∂𝐒¹ᵉ = zeros(size(𝐒¹ᵉ))
 
-    ∂𝐒¹⁻ = zero(𝐒¹⁻)
+    ∂𝐒¹⁻ = zeros(size(𝐒¹⁻))
 
-    ∂𝐒²⁻ = zero(𝐒²⁻)
+    ∂𝐒²⁻ = zeros(size(𝐒²⁻))
 
-    ∂𝐒²⁻ᵉ = zero(𝐒²⁻ᵉ)
+    ∂𝐒²⁻ᵉ = zeros(size(𝐒²⁻ᵉ))
 
-    ∂𝐒²⁻ᵛᵉ = zero(𝐒²⁻ᵛᵉ)
+    ∂𝐒²⁻ᵛᵉ = zeros(size(𝐒²⁻ᵛᵉ))
 
-    ∂𝐒³⁻ᵉ = zero(𝐒³⁻ᵉ)
+    ∂𝐒³⁻ᵉ = zeros(size(𝐒³⁻ᵉ))
 
-    ∂𝐒³⁻ᵉ² = zero(𝐒³⁻ᵉ²)
+    ∂𝐒³⁻ᵉ² = zeros(size(𝐒³⁻ᵉ²))
 
-    ∂𝐒¹⁻ᵛ = zero(𝐒¹⁻ᵛ)
+    ∂𝐒¹⁻ᵛ = zeros(size(𝐒¹⁻ᵛ))
 
-    ∂𝐒²⁻ᵛ = zero(𝐒²⁻ᵛ)
+    ∂𝐒²⁻ᵛ = zeros(size(𝐒²⁻ᵛ))
 
-    ∂𝐒³⁻ᵛ = zero(𝐒³⁻ᵛ)
+    ∂𝐒³⁻ᵛ = zeros(size(𝐒³⁻ᵛ))
 
-    ∂𝐒⁻¹ = zero(𝐒⁻¹)
+    ∂𝐒⁻¹ = zeros(size(𝐒⁻¹))
 
-    ∂𝐒⁻² = zero(𝐒⁻²)
+    ∂𝐒⁻² = zeros(size(𝐒⁻²))
 
-    ∂𝐒⁻³ = zero(𝐒⁻³)
+    ∂𝐒⁻³ = zeros(size(𝐒⁻³))
 
     ∂aug_state₁̂ = zero(aug_state₁̂[1])
     ∂aug_state₂_cross = zeros(size(∂aug_state₁̂))
@@ -15137,13 +14219,13 @@ function rrule(::typeof(calculate_loglikelihood),
     kronxS      = zeros(T.nExo * length(cond_var_idx))
     kron_Ix      = zeros(n_exo², T.nExo)
     kron_Ixx     = zeros(n_exo³, T.nExo)
-    ∂𝐒ⁱ²ᵉ_tmp   = zero(𝐒ⁱ²ᵉ[1])
+    ∂𝐒ⁱ²ᵉ       = zeros(size(𝐒ⁱ²ᵉ[1]))
     ∂state_pair_left = zeros(T.nPast_not_future_and_mixed)
     ∂state_pair_right = zeros(T.nPast_not_future_and_mixed)
 
     # `let` rebinds captured variables that are assigned more than once
     # above, so they are not boxed (boxing makes every use dynamic).
-    inversion_filter_loglikelihood_pullback = let ∂kronstate¹⁻_vol = ∂kronstate¹⁻_vol, ∂state¹⁻_vol = ∂state¹⁻_vol, ∂aug_state₁̂ = ∂aug_state₁̂, ∂𝐒⁻³ = ∂𝐒⁻³, ∂𝐒⁻² = ∂𝐒⁻², ∂𝐒⁻¹ = ∂𝐒⁻¹, ∂𝐒³⁻ᵛ = ∂𝐒³⁻ᵛ, ∂𝐒²⁻ᵛ = ∂𝐒²⁻ᵛ, ∂𝐒¹⁻ᵛ = ∂𝐒¹⁻ᵛ, ∂𝐒³⁻ᵉ² = ∂𝐒³⁻ᵉ², ∂𝐒³⁻ᵉ = ∂𝐒³⁻ᵉ, ∂𝐒²⁻ᵛᵉ = ∂𝐒²⁻ᵛᵉ, ∂𝐒²⁻ᵉ = ∂𝐒²⁻ᵉ, ∂𝐒²⁻ = ∂𝐒²⁻, ∂𝐒¹⁻ = ∂𝐒¹⁻, ∂𝐒¹ᵉ = ∂𝐒¹ᵉ, ∂𝐒²ᵉ = ∂𝐒²ᵉ, warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_state30 = warmup_state30, warmup_state20 = warmup_state20, warmup_state10 = warmup_state10, 𝐒ⁱ³ᵉ = 𝐒ⁱ³ᵉ, 𝐒⁻³ = 𝐒⁻³, 𝐒³ᵉ = 𝐒³ᵉ, 𝐒³⁻ᵉ = 𝐒³⁻ᵉ, 𝐒³⁻ᵛ = 𝐒³⁻ᵛ, 𝐒⁻² = 𝐒⁻², 𝐒²ᵉ = 𝐒²ᵉ, 𝐒²⁻ᵛᵉ = 𝐒²⁻ᵛᵉ, 𝐒²⁻ᵉ = 𝐒²⁻ᵉ, 𝐒²⁻ = 𝐒²⁻, 𝐒²⁻ᵛ = 𝐒²⁻ᵛ
+    inversion_filter_loglikelihood_pullback = let warmup_jac = warmup_jac, x_warmup = x_warmup, warmup_state30 = warmup_state30, warmup_state20 = warmup_state20, warmup_state10 = warmup_state10, 𝐒ⁱ³ᵉ = 𝐒ⁱ³ᵉ, 𝐒⁻³ = 𝐒⁻³, 𝐒³ᵉ = 𝐒³ᵉ, 𝐒³⁻ᵉ = 𝐒³⁻ᵉ, 𝐒³⁻ᵛ = 𝐒³⁻ᵛ, 𝐒⁻² = 𝐒⁻², 𝐒²ᵉ = 𝐒²ᵉ, 𝐒²⁻ᵛᵉ = 𝐒²⁻ᵛᵉ, 𝐒²⁻ᵉ = 𝐒²⁻ᵉ, 𝐒²⁻ = 𝐒²⁻, 𝐒²⁻ᵛ = 𝐒²⁻ᵛ
     function inversion_filter_loglikelihood_pullback_inner(∂llh)
         local state¹⁻_vol, state¹⁻, state²⁻, state³⁻  # per-period temporaries of the pullback
         # @timeit_debug timer "Inversion filter - pullback" begin
@@ -15184,27 +14266,27 @@ function rrule(::typeof(calculate_loglikelihood),
 
         for i in reverse(axes(data_in_deviations,2))
             # state₁ = 𝐒⁻¹ * aug_state₁[i]
-            ∂𝐒⁻¹ += ∂state[1] * aug_state₁[i]'
+            mul_dense!(∂𝐒⁻¹, ∂state[1], aug_state₁[i]', 1, 1) # ∂𝐒⁻¹ += ∂state[1] * aug_state₁[i]'
 
             ∂aug_state₁ = 𝐒⁻¹' * ∂state[1]
 
             # state₂ = 𝐒⁻¹ * aug_state₂[i] + 𝐒⁻² * kron_aug_state₁[i] / 2
-            ∂𝐒⁻¹ += ∂state[2] * aug_state₂[i]'
+            mul_dense!(∂𝐒⁻¹, ∂state[2], aug_state₂[i]', 1, 1) # ∂𝐒⁻¹ += ∂state[2] * aug_state₂[i]'
 
             ∂aug_state₂ = 𝐒⁻¹' * ∂state[2]
 
-            ∂𝐒⁻² += ∂state[2] * kron_aug_state₁[i]' / 2
+            mul_dense!(∂𝐒⁻², ∂state[2], kron_aug_state₁[i]', 1/2, 1) # ∂𝐒⁻² += ∂state[2] * kron_aug_state₁[i]' / 2
 
             ∂kronaug_state₁ = 𝐒⁻²' * ∂state[2] / 2
 
             # state₃ = 𝐒⁻¹ * aug_state₃[i] + 𝐒⁻² * ℒ.kron(aug_state₁̂[i], aug_state₂[i]) + 𝐒⁻³ * ℒ.kron(kron_aug_state₁[i],aug_state₁[i]) / 6
-            ∂𝐒⁻¹ += ∂state[3] * aug_state₃[i]'
+            mul_dense!(∂𝐒⁻¹, ∂state[3], aug_state₃[i]', 1, 1) # ∂𝐒⁻¹ += ∂state[3] * aug_state₃[i]'
 
             ∂aug_state₃ = 𝐒⁻¹' * ∂state[3]
 
-            ∂𝐒⁻² += ∂state[3] * compressed_kron²(aug_state₁̂[i], aug_state₂[i])'
+            mul_dense!(∂𝐒⁻², ∂state[3], compressed_kron²(aug_state₁̂[i], aug_state₂[i])', 1, 1) # ∂𝐒⁻² += ∂state[3] * compressed_kron²(aug_state₁̂[i], aug_state₂[i])'
 
-            ∂aug_state₁̂ *= 0
+            fill!(∂aug_state₁̂, 0)
 
             ∂kronaug_state₁̂₂ = 𝐒⁻²' * ∂state[3]
 
@@ -15215,7 +14297,7 @@ function rrule(::typeof(calculate_loglikelihood),
                                   aug_state₂[i])
             ∂aug_state₂ .+= ∂aug_state₂_cross
 
-            ∂𝐒⁻³ += ∂state[3] * compressed_kron³_power(aug_state₁[i])' / 6
+            mul_dense!(∂𝐒⁻³, ∂state[3], compressed_kron³_power(aug_state₁[i])', 1/6, 1) # ∂𝐒⁻³ += ∂state[3] * compressed_kron³_power(aug_state₁[i])' / 6
 
             ∂kronkronaug_state₁ = 𝐒⁻³' * ∂state[3] / 6
 
@@ -15229,9 +14311,9 @@ function rrule(::typeof(calculate_loglikelihood),
             ∂aug_state₁ .+= ∂aug_state₁_pair
 
             if i < size(data_in_deviations,2)
-                ∂state[1] *= 0
-                ∂state[2] *= 0
-                ∂state[3] *= 0
+                fill!(∂state[1], 0)
+                fill!(∂state[2], 0)
+                fill!(∂state[3], 0)
             end
 
             # aug_state₁[i] = [state₁; 1; x[i]]
@@ -15291,7 +14373,7 @@ function rrule(::typeof(calculate_loglikelihood),
             accumulate_sym_kron_jacobian_pullback!(∂x, ∂kronIx, x[i], i < size(data_in_deviations, 2) ? -1 : 1)
 
             compressed_kron²!(kron_Ix, x[i], J)
-            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, ∂jacc, kron_Ix', -1, 0)
+            mul_dense!(∂𝐒ⁱ²ᵉ, ∂jacc, kron_Ix', -1, 0)
 
             mul_dense!(kron_Ixx, 𝐒ⁱ³ᵉ', ∂jacc, 3/2, 0)
             ∂kronIxx = kron_Ixx
@@ -15331,7 +14413,7 @@ function rrule(::typeof(calculate_loglikelihood),
             # Pair KKT cotangent in the compressed pair basis. The full-coordinate form was
             #   ∂𝐒ⁱ²ᵉ += reshape(2 * ℒ.kron(S[1:T.nExo], ℒ.kron(x[i], λ[i])) - ℒ.kron(kronxx[i], S[T.nExo+1:end]), size(∂𝐒ⁱ²ᵉ))
             # Two preallocated rank-1 updates rather than a column loop. The
-            # loop form read `∂𝐒ⁱ²ᵉ_tmp[:, c]` back on the right of a `.+=`, which
+            # loop form read `∂𝐒ⁱ²ᵉ[:, c]` back on the right of a `.+=`, which
             # materialises the column: 240 B per call at nExo = 2 rising to
             # 328 kB at nExo = 40, and 1.6-5.8x slower than `ger!`.
             xᵢ = x[i]
@@ -15342,9 +14424,8 @@ function rrule(::typeof(calculate_loglikelihood),
                     pair_top[pair_column] = p == q ? S1[p] * xᵢ[q] : S1[p] * xᵢ[q] + S1[q] * xᵢ[p]
                 end
             end
-            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, λ[i], pair_top', 2, 1)
-            mul_dense!(∂𝐒ⁱ²ᵉ_tmp, S2, kronxx[i]', -1, 1)
-            ∂𝐒ⁱ²ᵉ = ∂𝐒ⁱ²ᵉ_tmp
+            mul_dense!(∂𝐒ⁱ²ᵉ, λ[i], pair_top', 2, 1)
+            mul_dense!(∂𝐒ⁱ²ᵉ, S2, kronxx[i]', -1, 1)
 
             # Triple KKT cotangent in the compressed triple basis. The full-coordinate form was
             #   ∂𝐒ⁱ³ᵉ += reshape(3 * ℒ.kron(S[1:T.nExo], ℒ.kron(ℒ.kron(x[i], x[i]), λ[i])) - ℒ.kron(kronxxx[i], S[T.nExo+1:end]), size(∂𝐒ⁱ³ᵉ))
@@ -15353,7 +14434,7 @@ function rrule(::typeof(calculate_loglikelihood),
             mul_dense!(∂𝐒ⁱ³ᵉ, S2, kronxxx[i]', -1, 1)
 
             # 𝐒ⁱ = 𝐒¹ᵉ + 𝐒²⁻ᵉ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol) + 𝐒²⁻ᵛᵉ * ℒ.kron(ℒ.I(T.nExo), state²⁻_vol) + 𝐒³⁻ᵉ² * ℒ.kron(ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol), state¹⁻_vol) / 2
-            ∂kronstate¹⁻_vol *= 0
+            fill!(∂kronstate¹⁻_vol, 0)
 
             state¹⁻_vol = [aug_state₁[i][1:T.nPast_not_future_and_mixed];1] # define here as it is used multiple times later
             state¹⁻ = aug_state₁[i][1:T.nPast_not_future_and_mixed]
@@ -15361,15 +14442,15 @@ function rrule(::typeof(calculate_loglikelihood),
             state²⁻_vol = [state²⁻; 0]
             state³⁻ = aug_state₃[i][1:T.nPast_not_future_and_mixed]
 
-            ∂𝐒¹ᵉ += ∂𝐒ⁱ
+            ∂𝐒¹ᵉ .+= ∂𝐒ⁱ
 
-            ∂state¹⁻_vol *= 0
+            fill!(∂state¹⁻_vol, 0)
 
             ∂kronIstate¹⁻_vol = 𝐒²⁻ᵉ' * ∂𝐒ⁱ
 
             fill_kron_adjoint_∂A!(∂kronIstate¹⁻_vol, ∂state¹⁻_vol, ℒ.I(T.nExo))
 
-            ∂𝐒²⁻ᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)'
+            mul_dense!(∂𝐒²⁻ᵉ, ∂𝐒ⁱ, ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)', 1, 1) # ∂𝐒²⁻ᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state¹⁻_vol)'
 
             ∂kronIstate²⁻ = 𝐒²⁻ᵛᵉ' * ∂𝐒ⁱ
 
@@ -15377,15 +14458,15 @@ function rrule(::typeof(calculate_loglikelihood),
 
             fill_kron_adjoint_∂A!(∂kronIstate²⁻, ∂state²⁻_vol, ℒ.I(T.nExo))
 
-            ∂𝐒²⁻ᵛᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state²⁻_vol)'
+            mul_dense!(∂𝐒²⁻ᵛᵉ, ∂𝐒ⁱ, ℒ.kron(ℒ.I(T.nExo), state²⁻_vol)', 1, 1) # ∂𝐒²⁻ᵛᵉ += ∂𝐒ⁱ * ℒ.kron(ℒ.I(T.nExo), state²⁻_vol)'
 
-            ∂state[2] += ∂state²⁻_vol[1:end-1]
+            ∂state[2] .+= @view ∂state²⁻_vol[1:end-1]
 
             # Forward value of the state-vol pair; must not touch the
             # ∂kronstate¹⁻_vol cotangent, which is still being accumulated.
             compressed_kron²_power!(kronstate¹⁻_vol_buf, state¹⁻_vol)
             ℒ.kron!(kron_buffer3sv, J, kronstate¹⁻_vol_buf)
-            ∂𝐒³⁻ᵉ² += ∂𝐒ⁱ * kron_buffer3sv' / 2
+            mul_dense!(∂𝐒³⁻ᵉ², ∂𝐒ⁱ, kron_buffer3sv', 1/2, 1) # ∂𝐒³⁻ᵉ² += ∂𝐒ⁱ * kron_buffer3sv' / 2
             ∂kronIstate¹⁻_volstate¹⁻_vol = 𝐒³⁻ᵉ²' * ∂𝐒ⁱ / 2
             ∂state_pair = zeros(n_state_vol)
             @inbounds for j in 1:T.nExo
@@ -15395,9 +14476,9 @@ function rrule(::typeof(calculate_loglikelihood),
             end
             
             # 𝐒ⁱ²ᵉ[i] = 𝐒²ᵉ / 2 + 𝐒³⁻ᵉ * ℒ.kron(II, state¹⁻_vol) / 2
-            ∂𝐒²ᵉ += ∂𝐒ⁱ²ᵉ / 2
+            ℒ.axpy!(1/2, ∂𝐒ⁱ²ᵉ, ∂𝐒²ᵉ) # ∂𝐒²ᵉ += ∂𝐒ⁱ²ᵉ / 2
             
-            ∂𝐒³⁻ᵉ += ∂𝐒ⁱ²ᵉ * ℒ.kron(II, state¹⁻_vol)' / 2
+            mul_dense!(∂𝐒³⁻ᵉ, ∂𝐒ⁱ²ᵉ, ℒ.kron(II, state¹⁻_vol)', 1/2, 1) # ∂𝐒³⁻ᵉ += ∂𝐒ⁱ²ᵉ * ℒ.kron(II, state¹⁻_vol)' / 2
             
             ∂kronIIstate¹⁻_vol = 𝐒³⁻ᵉ' * ∂𝐒ⁱ²ᵉ / 2
 
@@ -15407,28 +14488,28 @@ function rrule(::typeof(calculate_loglikelihood),
             @inbounds @simd for k in eachindex(∂shock_independent); ∂data_in_deviations[k, i] = ∂shock_independent[k]; end
 
             # mul_dense!(shock_independent, 𝐒¹⁻ᵛ, state¹⁻_vol, -1, 1)
-            ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
+            mul_dense!(∂𝐒¹⁻ᵛ, ∂shock_independent, state¹⁻_vol', -1, 1) # ∂𝐒¹⁻ᵛ -= ∂shock_independent * state¹⁻_vol'
 
-            ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
+            mul_dense!(∂state¹⁻_vol, 𝐒¹⁻ᵛ', ∂shock_independent, -1, 1) # ∂state¹⁻_vol -= 𝐒¹⁻ᵛ' * ∂shock_independent
 
             # mul_dense!(shock_independent, 𝐒¹⁻, state²⁻, -1, 1)
-            ∂𝐒¹⁻ -= ∂shock_independent * state²⁻'
+            mul_dense!(∂𝐒¹⁻, ∂shock_independent, state²⁻', -1, 1) # ∂𝐒¹⁻ -= ∂shock_independent * state²⁻'
 
-            ∂state[2] -= 𝐒¹⁻' * ∂shock_independent
+            mul_dense!(∂state[2], 𝐒¹⁻', ∂shock_independent, -1, 1) # ∂state[2] -= 𝐒¹⁻' * ∂shock_independent
 
             # mul_dense!(shock_independent, 𝐒¹⁻, state³⁻, -1, 1)
-            ∂𝐒¹⁻ -= ∂shock_independent * state³⁻'
+            mul_dense!(∂𝐒¹⁻, ∂shock_independent, state³⁻', -1, 1) # ∂𝐒¹⁻ -= ∂shock_independent * state³⁻'
 
-            ∂state[3] -= 𝐒¹⁻' * ∂shock_independent
+            mul_dense!(∂state[3], 𝐒¹⁻', ∂shock_independent, -1, 1) # ∂state[3] -= 𝐒¹⁻' * ∂shock_independent
 
             # mul_dense!(shock_independent, 𝐒²⁻ᵛ, ℒ.kron(state¹⁻_vol, state¹⁻_vol), -1/2, 1)
             kron_sv = compressed_kron²_power(state¹⁻_vol)
-            ∂𝐒²⁻ᵛ -= ∂shock_independent * kron_sv' / 2
+            mul_dense!(∂𝐒²⁻ᵛ, ∂shock_independent, kron_sv', -1/2, 1) # ∂𝐒²⁻ᵛ -= ∂shock_independent * kron_sv' / 2
 
-            ∂kronstate¹⁻_vol -= 𝐒²⁻ᵛ' * ∂shock_independent / 2
+            mul_dense!(∂kronstate¹⁻_vol, 𝐒²⁻ᵛ', ∂shock_independent, -1/2, 1) # ∂kronstate¹⁻_vol -= 𝐒²⁻ᵛ' * ∂shock_independent / 2
 
             # mul_dense!(shock_independent, 𝐒²⁻, ℒ.kron(state¹⁻, state²⁻), -1, 1)
-            ∂𝐒²⁻ -= ∂shock_independent * compressed_kron²(state¹⁻, state²⁻)'
+            mul_dense!(∂𝐒²⁻, ∂shock_independent, compressed_kron²(state¹⁻, state²⁻)', -1, 1) # ∂𝐒²⁻ -= ∂shock_independent * compressed_kron²(state¹⁻, state²⁻)'
 
             ∂kronstate¹⁻²⁻ = -𝐒²⁻' * ∂shock_independent
 
@@ -15441,7 +14522,7 @@ function rrule(::typeof(calculate_loglikelihood),
             ∂state[2] .+= ∂state_pair_right
 
             # mul_dense!(shock_independent, 𝐒³⁻ᵛ, ℒ.kron(state¹⁻_vol, ℒ.kron(state¹⁻_vol, state¹⁻_vol)), -1/6, 1)   
-            ∂𝐒³⁻ᵛ -= ∂shock_independent * compressed_kron³_power(state¹⁻_vol)' / 6
+            mul_dense!(∂𝐒³⁻ᵛ, ∂shock_independent, compressed_kron³_power(state¹⁻_vol)', -1/6, 1) # ∂𝐒³⁻ᵛ -= ∂shock_independent * compressed_kron³_power(state¹⁻_vol)' / 6
 
             ∂kronstate¹⁻_volstate¹⁻_vol = -𝐒³⁻ᵛ' * ∂shock_independent / 6
 
@@ -15453,7 +14534,7 @@ function rrule(::typeof(calculate_loglikelihood),
             ∂state¹⁻_vol .+= ∂state_pair
 
             # state¹⁻_vol = vcat(state¹⁻, 1)
-            ∂state[1] += ∂state¹⁻_vol[1:end-1]
+            ∂state[1] .+= @view ∂state¹⁻_vol[1:end-1]
         end
 
         if use_joint_warmup && !isempty(x_warmup)
@@ -15566,13 +14647,12 @@ function rrule(::typeof(calculate_loglikelihood),
         ∂𝐒[2] *= ∂llh
         ∂𝐒[3] *= ∂llh
 
-        ∂state[1] = ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state[1] * ∂llh
-        ∂state[2] = ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state[2] * ∂llh
-        ∂state[3] = ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂state[3] * ∂llh
+        # A new vector: `∂state` is a buffer that the next call of the pullback uses again
+        ∂initial_state = [ℒ.I(T.nVars)[:,T.past_not_future_and_mixed_idx] * ∂s * ∂llh for ∂s in ∂state]
 
         # end # timeit_debug
 
-        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations * ∂llh, NoTangent(), ∂state, NoTangent()
+        return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations * ∂llh, NoTangent(), ∂initial_state, NoTangent()
     end
     end
 
@@ -16933,7 +16013,6 @@ function third_order_joint_warmup_solver_pullback!(
             u = JJt \ r
 
             ∂step = copy(∂z)
-            ∂z_prev = copy(∂z)
             ∂u = jac_now * ∂step
             mul_dense!(∂jac, u, ∂step', 1, 1)
 
@@ -16944,98 +16023,52 @@ function third_order_joint_warmup_solver_pullback!(
 
             ℒ.axpy!(1, ∂r, ∂target)
             ℒ.axpy!(-1, ∂r, ∂y)
-
-            ∂state_eval = zeros(Float64, length(state0))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            third_order_warmup_observation_and_jacobian_pullback!(
-                ∂state_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒³⁻ᵛ,
-                ∂𝐒³⁻ᵉ²,
-                ∂𝐒³⁻ᵉ,
-                ∂𝐒³ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                ∂𝐒⁻³,
-                state0,
-                z_now,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒³⁻ᵛ,
-                𝐒³⁻ᵉ²,
-                𝐒³⁻ᵉ,
-                𝐒³ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                𝐒⁻³,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-                shock_state_state_indices = shock_state_state_indices,
-                shock_state_state_rows = shock_state_state_rows,
-                shock_shock_state_indices = shock_shock_state_indices,
-                shock_shock_state_rows = shock_shock_state_rows,
-        )
-
-            ℒ.axpy!(1, ∂state_eval, ∂state0)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z_prev)
-            copyto!(∂z, ∂z_prev)
-        else
-            ∂state_eval = zeros(Float64, length(state0))
-            ∂warmup_x_eval = zeros(Float64, n_z)
-            third_order_warmup_observation_and_jacobian_pullback!(
-                ∂state_eval,
-                ∂warmup_x_eval,
-                ∂𝐒¹⁻ᵛ,
-                ∂𝐒¹ᵉ,
-                ∂𝐒²⁻ᵛ,
-                ∂𝐒²⁻ᵉ,
-                ∂𝐒²ᵉ,
-                ∂𝐒³⁻ᵛ,
-                ∂𝐒³⁻ᵉ²,
-                ∂𝐒³⁻ᵉ,
-                ∂𝐒³ᵉ,
-                ∂𝐒⁻¹,
-                ∂𝐒⁻²,
-                ∂𝐒⁻³,
-                state0,
-                z_now,
-                𝐒¹⁻ᵛ,
-                𝐒¹ᵉ,
-                𝐒²⁻ᵛ,
-                𝐒²⁻ᵉ,
-                𝐒²ᵉ,
-                𝐒³⁻ᵛ,
-                𝐒³⁻ᵉ²,
-                𝐒³⁻ᵉ,
-                𝐒³ᵉ,
-                𝐒⁻¹,
-                𝐒⁻²,
-                𝐒⁻³,
-                ∂y,
-                ∂jac,
-                I_aug,
-                I_state_vol,
-                I_exo,
-                shock_state_state_indices = shock_state_state_indices,
-                shock_state_state_rows = shock_state_state_rows,
-                shock_shock_state_indices = shock_shock_state_indices,
-                shock_shock_state_rows = shock_shock_state_rows,
-        )
-
-            ℒ.axpy!(1, ∂state_eval, ∂state0)
-            ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
         end
+
+        ∂state_eval = zeros(Float64, length(state0))
+        ∂warmup_x_eval = zeros(Float64, n_z)
+        third_order_warmup_observation_and_jacobian_pullback!(
+            ∂state_eval,
+            ∂warmup_x_eval,
+            ∂𝐒¹⁻ᵛ,
+            ∂𝐒¹ᵉ,
+            ∂𝐒²⁻ᵛ,
+            ∂𝐒²⁻ᵉ,
+            ∂𝐒²ᵉ,
+            ∂𝐒³⁻ᵛ,
+            ∂𝐒³⁻ᵉ²,
+            ∂𝐒³⁻ᵉ,
+            ∂𝐒³ᵉ,
+            ∂𝐒⁻¹,
+            ∂𝐒⁻²,
+            ∂𝐒⁻³,
+            state0,
+            z_now,
+            𝐒¹⁻ᵛ,
+            𝐒¹ᵉ,
+            𝐒²⁻ᵛ,
+            𝐒²⁻ᵉ,
+            𝐒²ᵉ,
+            𝐒³⁻ᵛ,
+            𝐒³⁻ᵉ²,
+            𝐒³⁻ᵉ,
+            𝐒³ᵉ,
+            𝐒⁻¹,
+            𝐒⁻²,
+            𝐒⁻³,
+            ∂y,
+            ∂jac,
+            I_aug,
+            I_state_vol,
+            I_exo,
+            shock_state_state_indices = shock_state_state_indices,
+            shock_state_state_rows = shock_state_state_rows,
+            shock_shock_state_indices = shock_shock_state_indices,
+            shock_shock_state_rows = shock_shock_state_rows,
+    )
+
+        ℒ.axpy!(1, ∂state_eval, ∂state0)
+        ℒ.axpy!(1, ∂warmup_x_eval, ∂z)
     end
 
     return nothing
@@ -17137,11 +16170,11 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒²ᵉ  = 𝐒[2][cond_var_idx,shock²_idxs]
     𝐒⁻²  = 𝐒[2][T.past_not_future_and_mixed_idx,:]
 
-    𝐒²⁻ᵛ    = nnz_or_length(𝐒²⁻ᵛ)    / length(𝐒²⁻ᵛ)  > .1 ? collect(𝐒²⁻ᵛ)    : 𝐒²⁻ᵛ
-    𝐒²⁻     = nnz_or_length(𝐒²⁻)     / length(𝐒²⁻)   > .1 ? collect(𝐒²⁻)     : 𝐒²⁻
-    𝐒²⁻ᵉ    = nnz_or_length(𝐒²⁻ᵉ)    / length(𝐒²⁻ᵉ)  > .1 ? collect(𝐒²⁻ᵉ)    : 𝐒²⁻ᵉ
-    𝐒²ᵉ     = nnz_or_length(𝐒²ᵉ)     / length(𝐒²ᵉ)   > .1 ? collect(𝐒²ᵉ)     : 𝐒²ᵉ
-    𝐒⁻²     = nnz_or_length(𝐒⁻²)     / length(𝐒⁻²)   > .1 ? collect(𝐒⁻²)     : 𝐒⁻²
+    𝐒²⁻ᵛ = collect_if_filled(𝐒²⁻ᵛ)
+    𝐒²⁻ = collect_if_filled(𝐒²⁻)
+    𝐒²⁻ᵉ = collect_if_filled(𝐒²⁻ᵉ)
+    𝐒²ᵉ = collect_if_filled(𝐒²ᵉ)
+    𝐒⁻² = collect_if_filled(𝐒⁻²)
 
     𝐒³⁻ᵛ  = 𝐒[3][cond_var_idx,var_vol³_idxs]
     𝐒³⁻ᵉ² = 𝐒[3][cond_var_idx,shockvar³2_idxs]
@@ -17149,10 +16182,10 @@ function rrule(::typeof(calculate_loglikelihood),
     𝐒³ᵉ   = 𝐒[3][cond_var_idx,shock³_idxs]
     𝐒⁻³   = 𝐒[3][T.past_not_future_and_mixed_idx,:]
 
-    𝐒³⁻ᵛ    = nnz_or_length(𝐒³⁻ᵛ)    / length(𝐒³⁻ᵛ)  > .1 ? collect(𝐒³⁻ᵛ)    : 𝐒³⁻ᵛ
-    𝐒³⁻ᵉ    = nnz_or_length(𝐒³⁻ᵉ)    / length(𝐒³⁻ᵉ)  > .1 ? collect(𝐒³⁻ᵉ)    : 𝐒³⁻ᵉ
-    𝐒³ᵉ     = nnz_or_length(𝐒³ᵉ)     / length(𝐒³ᵉ)   > .1 ? collect(𝐒³ᵉ)     : 𝐒³ᵉ
-    𝐒⁻³     = nnz_or_length(𝐒⁻³)     / length(𝐒⁻³)   > .1 ? collect(𝐒⁻³)     : 𝐒⁻³
+    𝐒³⁻ᵛ = collect_if_filled(𝐒³⁻ᵛ)
+    𝐒³⁻ᵉ = collect_if_filled(𝐒³⁻ᵉ)
+    𝐒³ᵉ = collect_if_filled(𝐒³ᵉ)
+    𝐒⁻³ = collect_if_filled(𝐒⁻³)
 
     stt = state[T.past_not_future_and_mixed_idx]
 

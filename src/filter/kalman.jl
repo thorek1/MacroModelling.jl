@@ -147,7 +147,7 @@ function get_initial_covariance(::Val{:theoretical},
                                     tol = opts.tol.first_order.lyapunov,
                                     verbose = opts.verbose) # timer = timer, 
 
-    return copy(P)
+    return P
 end
 
 

@@ -185,7 +185,7 @@ end
         @test MMschur.compressed_triple_selector(m) == C∇₃' * sparse(old, 1:N, 1)
         M = reshape(1:N,1,m,m,m)
         P = spzeros(N,N)
-        for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)); MMschur.add_sparse_entries!(P, PermutedDimsArray(M,pd)); end
+        for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)); for (j, i) in enumerate(PermutedDimsArray(M,pd)); P[i,j] += 1.0; end; end
         @test MMschur.sum_of_permutation_matrices(N, (vec(PermutedDimsArray(M,pd)) for pd in ((1,4,2,3),(1,2,4,3),(1,2,3,4)))...) == P
         perm = vec(permutedims(reshape(1:N,m,m,m),(3,1,2)))
         @test MMschur.row_permutation_matrix(perm) == sparse(spdiagm(ones(N))[perm,:])
@@ -532,5 +532,33 @@ end
         d = randn(length(p0)) .* abs.(p0) .* 1e-6
         fd = (f(p0 + d) - f(p0 - d)) / 2
         @test isapprox(fd, ℒ.dot(g, d), rtol = 1e-5)
+    end
+end
+
+# DispatchDoctor runs in error mode in this test set, so that the gradients also check that the
+# derivative rules of the filters are type stable.
+@testset "Likelihood pullbacks give the same gradient at each call" begin
+    Random.seed!(5)
+    observables = [:log_gp_obs, :log_gy_obs]
+    data = simulate(FS2000, periods = 20)(observables, :, :simulate)
+    p0 = copy(FS2000.parameter_values)
+
+    for (algorithm, filter) in ((:first_order, :kalman),
+                                (:first_order, :inversion),
+                                (:pruned_second_order, :inversion),
+                                (:second_order, :inversion),
+                                (:pruned_third_order, :inversion),
+                                (:third_order, :inversion),
+                                (:pruned_second_order, :quadratic_kalman),
+                                (:pruned_third_order, :cubic_kalman))
+        f(p) = get_loglikelihood(FS2000, data, p, algorithm = algorithm, filter = filter)
+        value, pullback = Zygote.pullback(f, p0)
+        @test isfinite(value)
+        first_gradient = copy(pullback(1.0)[1])
+        @test isapprox(pullback(1.0)[1], first_gradient, rtol = 1e-12)
+        @test isapprox(pullback(2.0)[1], 2 * first_gradient, rtol = 1e-12)
+
+        d = randn(length(p0)) .* abs.(p0) .* 1e-5
+        @test isapprox((f(p0 + d) - f(p0 - d)) / 2, ℒ.dot(first_gradient, d), rtol = 1e-5)
     end
 end

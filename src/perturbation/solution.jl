@@ -891,13 +891,6 @@ end
 
 
 
-function add_sparse_entries!(P, perm)
-    n = size(P, 1)
-    for i in 1:n
-        P[perm[i], i] += 1.0
-    end
-end
-
 # Sum of the permutation matrices with entries (perm[i], i), built in one pass
 # (inserting into a SparseMatrixCSC entry by entry is quadratic in nnz).
 function sum_of_permutation_matrices(N::Int, perms...)
@@ -1541,22 +1534,6 @@ end
     end
 
     return choose_matrix_format(X)
-    #     mul_dense!(vCĀBD, D', vCĀB)
-
-    #     for (i,v) in enumerate(vCĀBD)
-    #         if abs(v) > eps()
-    #             push!(rows, row)
-    #             push!(cols, i)
-    #             push!(vals, v)
-    #         end
-    #     end
-    # end
-
-    # if VERSION >= v"1.10"
-    #     return sparse!(rows, cols, vals, size(A,1), size(D,2))   
-    # else
-    #     return sparse(rows, cols, vals, size(A,1), size(D,2))   
-    # end
 end
 
 @unstable function mat_mult_kron(A::AbstractSparseMatrix{R},
@@ -1736,20 +1713,19 @@ end
     end
 
     return choose_matrix_format(X)
-    #     for (i,v) in enumerate(CĀB)
-    #         if abs(v) > eps()
-    #             push!(rows, row)
-    #             push!(cols, i)
-    #             push!(vals, v)
-    #         end
-    #     end
-    # end
+end
 
-    # if VERSION >= v"1.10"
-    #     return sparse!(rows,cols,vals,size(A,1),n_colB*n_colC)   
-    # else
-    #     return sparse(rows,cols,vals,size(A,1),n_colB*n_colC)   
-    # end
+# Compressed row of the product A[i, ⋅] * σ[(j, k), ⋅], where σ_row is the row of the pair (j, k):
+# the index of the sorted triple i₁ ≥ j₁ ≥ k₁ of (i, j, k)
+@inline function mixed_triple_row(i::Int, σ_row::Int, n::Int)::Int
+    j = (σ_row - 1) ÷ n + 1
+    k = σ_row - (j - 1) * n
+
+    if i < j i, j = j, i end
+    if j < k j, k = k, j end
+    if i < j i, j = j, i end
+
+    return (i - 1) * i * (i + 1) ÷ 6 + (j - 1) * j ÷ 2 + k
 end
 
 # Loop-based compressed permuted mixed Kronecker product.
@@ -1833,43 +1809,22 @@ function compressed_permuted_mixed_kron(A::AbstractMatrix{T}, σ::AbstractMatrix
                 rng_σαγ = ranges_σ[σ_col_αγ]
                 rng_σαβ = ranges_σ[σ_col_αβ]
 
-                has_t1 = !isempty(rng_Aα) && !isempty(rng_σβγ)
-                has_t2 = !isempty(rng_Aβ) && !isempty(rng_σαγ)
-                has_t3 = !isempty(rng_Aγ) && !isempty(rng_σαβ)
-
-                (has_t1 || has_t2 || has_t3) || continue
+                (!isempty(rng_Aα) && !isempty(rng_σβγ)) ||
+                (!isempty(rng_Aβ) && !isempty(rng_σαγ)) ||
+                (!isempty(rng_Aγ) && !isempty(rng_σαβ)) || continue
 
                 col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
 
-                # term 1: A[p, α] * σ[(q, r), (β, γ)]
-                if has_t1
-                    @inbounds for ia in rng_Aα
-                        p = rv_A[ia]
+                # The three terms A[p, α] * σ[(q, r), (β, γ)], A[q, β] * σ[(p, r), (α, γ)] and
+                # A[r, γ] * σ[(p, q), (α, β)] differ in the columns only
+                for (rng_A, rng_σ) in ((rng_Aα, rng_σβγ), (rng_Aβ, rng_σαγ), (rng_Aγ, rng_σαβ))
+                    @inbounds for ia in rng_A
+                        a_row = rv_A[ia]
                         a_val = nzv_A[ia]
 
-                        for is in rng_σβγ
-                            qr = rv_σ[is]
-                            q = (qr - 1) ÷ nr + 1
-                            r = qr - (q - 1) * nr
-
+                        for is in rng_σ
                             val = a_val * nzv_σ[is]
                             abs(val) > tol || continue
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
 
                             cnt += 1
                             if cnt > estimated_nnz
@@ -1880,99 +1835,7 @@ function compressed_permuted_mixed_kron(A::AbstractMatrix{T}, σ::AbstractMatrix
                                 resize!(VV, estimated_nnz)
                             end
 
-                            II[cnt] = row
-                            JJ[cnt] = col
-                            VV[cnt] = val
-                        end
-                    end
-                end
-
-                # term 2: A[q, β] * σ[(p, r), (α, γ)]
-                if has_t2
-                    @inbounds for ia in rng_Aβ
-                        q = rv_A[ia]
-                        a_val = nzv_A[ia]
-
-                        for is in rng_σαγ
-                            pr = rv_σ[is]
-                            p = (pr - 1) ÷ nr + 1
-                            r = pr - (p - 1) * nr
-
-                            val = a_val * nzv_σ[is]
-                            abs(val) > tol || continue
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-
-                            cnt += 1
-                            if cnt > estimated_nnz
-                                estimated_nnz += Int(ceil(max(1000, estimated_nnz * 0.1)))
-                                estimated_nnz = min(mr₃ * mc₃, estimated_nnz)
-                                resize!(II, estimated_nnz)
-                                resize!(JJ, estimated_nnz)
-                                resize!(VV, estimated_nnz)
-                            end
-
-                            II[cnt] = row
-                            JJ[cnt] = col
-                            VV[cnt] = val
-                        end
-                    end
-                end
-
-                # term 3: A[r, γ] * σ[(p, q), (α, β)]
-                if has_t3
-                    @inbounds for ia in rng_Aγ
-                        r = rv_A[ia]
-                        a_val = nzv_A[ia]
-
-                        for is in rng_σαβ
-                            pq = rv_σ[is]
-                            p = (pq - 1) ÷ nr + 1
-                            q = pq - (p - 1) * nr
-
-                            val = a_val * nzv_σ[is]
-                            abs(val) > tol || continue
-
-                            i1 = p
-                            j1 = q
-                            k1 = r
-
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-                            if j1 < k1
-                                j1, k1 = k1, j1
-                            end
-                            if i1 < j1
-                                i1, j1 = j1, i1
-                            end
-
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-
-                            cnt += 1
-                            if cnt > estimated_nnz
-                                estimated_nnz += Int(ceil(max(1000, estimated_nnz * 0.1)))
-                                estimated_nnz = min(mr₃ * mc₃, estimated_nnz)
-                                resize!(II, estimated_nnz)
-                                resize!(JJ, estimated_nnz)
-                                resize!(VV, estimated_nnz)
-                            end
-
-                            II[cnt] = row
+                            II[cnt] = mixed_triple_row(a_row, rv_σ[is], nr)
                             JJ[cnt] = col
                             VV[cnt] = val
                         end
@@ -2082,82 +1945,26 @@ function mul_compressed_permuted_mixed_kron(M::SparseMatrixCSC, A::AbstractMatri
                 rng_σαγ = ranges_σ[σ_col_αγ]
                 rng_σαβ = ranges_σ[σ_col_αβ]
 
-                has_t1 = !isempty(rng_Aα) && !isempty(rng_σβγ)
-                has_t2 = !isempty(rng_Aβ) && !isempty(rng_σαγ)
-                has_t3 = !isempty(rng_Aγ) && !isempty(rng_σαβ)
-
-                (has_t1 || has_t2 || has_t3) || continue
+                (!isempty(rng_Aα) && !isempty(rng_σβγ)) ||
+                (!isempty(rng_Aβ) && !isempty(rng_σαγ)) ||
+                (!isempty(rng_Aγ) && !isempty(rng_σαβ)) || continue
 
                 col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
 
                 fill!(result_col, zero(T))
 
-                # term 1: A[p, α] * σ[(q,r), (β,γ)] — scatter through M
-                if has_t1
-                    @inbounds for ia in rng_Aα
-                        p = rv_A[ia]
+                # The three terms A[p, α] * σ[(q, r), (β, γ)], A[q, β] * σ[(p, r), (α, γ)] and
+                # A[r, γ] * σ[(p, q), (α, β)] differ in the columns only — scatter through M
+                for (rng_A, rng_σ) in ((rng_Aα, rng_σβγ), (rng_Aβ, rng_σαγ), (rng_Aγ, rng_σαβ))
+                    @inbounds for ia in rng_A
+                        a_row = rv_A[ia]
                         a_val = nzv_A[ia]
-                        for is in rng_σβγ
-                            qr = rv_σ[is]
-                            q = (qr - 1) ÷ nr + 1
-                            r = qr - (q - 1) * nr
-                            val = a_val * nzv_σ[is]
-                            abs(val) > tol || continue
-                            i1 = p; j1 = q; k1 = r
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            if j1 < k1; j1, k1 = k1, j1; end
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            rng_M = SparseArrays.nzrange(M, row)
-                            for p_M in rng_M
-                                result_col[rv_M[p_M]] += nzv_M[p_M] * val
-                            end
-                        end
-                    end
-                end
 
-                # term 2: A[q, β] * σ[(p,r), (α,γ)] — scatter through M
-                if has_t2
-                    @inbounds for ia in rng_Aβ
-                        q = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σαγ
-                            pr = rv_σ[is]
-                            p = (pr - 1) ÷ nr + 1
-                            r = pr - (p - 1) * nr
+                        for is in rng_σ
                             val = a_val * nzv_σ[is]
                             abs(val) > tol || continue
-                            i1 = p; j1 = q; k1 = r
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            if j1 < k1; j1, k1 = k1, j1; end
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            rng_M = SparseArrays.nzrange(M, row)
-                            for p_M in rng_M
-                                result_col[rv_M[p_M]] += nzv_M[p_M] * val
-                            end
-                        end
-                    end
-                end
 
-                # term 3: A[r, γ] * σ[(p,q), (α,β)] — scatter through M
-                if has_t3
-                    @inbounds for ia in rng_Aγ
-                        r = rv_A[ia]
-                        a_val = nzv_A[ia]
-                        for is in rng_σαβ
-                            pq = rv_σ[is]
-                            p = (pq - 1) ÷ nr + 1
-                            q = pq - (p - 1) * nr
-                            val = a_val * nzv_σ[is]
-                            abs(val) > tol || continue
-                            i1 = p; j1 = q; k1 = r
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            if j1 < k1; j1, k1 = k1, j1; end
-                            if i1 < j1; i1, j1 = j1, i1; end
-                            row = (i1 - 1) * i1 * (i1 + 1) ÷ 6 + (j1 - 1) * j1 ÷ 2 + k1
-                            rng_M = SparseArrays.nzrange(M, row)
-                            for p_M in rng_M
+                            for p_M in SparseArrays.nzrange(M, mixed_triple_row(a_row, rv_σ[is], nr))
                                 result_col[rv_M[p_M]] += nzv_M[p_M] * val
                             end
                         end
