@@ -827,7 +827,14 @@ end
 
 
 # Aliases
+"""
+Alias of [`update_equations!`](@ref).
+"""
 const replace_equations! = update_equations!
+
+"""
+Alias of [`update_calibration_equations!`](@ref).
+"""
 const replace_calibration_equations! = update_calibration_equations!
 
 
@@ -1150,14 +1157,9 @@ collapse single-expression `begin ... end` blocks. Accepts `Expr` or
 """
 normalize_equation_input(eq::String) = normalize_equation_input(Meta.parse(eq))
 function normalize_equation_input(eq::Expr)
-    cleaned = rmlines(eq)
-    return postwalk(cleaned) do node
-        if @capture(node, begin arg_ end)
-            arg
-        else
-            node
-        end
-    end
+    # Julia wraps the right-hand side in a block if the left-hand side is a call,
+    # e.g. `c[0] + k[0] = q[0]`, as this has the form of a function definition
+    return postwalk(node -> node isa Expr && node.head === :block ? unblock(rmlines(node)) : node, eq)
 end
 
 

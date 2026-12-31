@@ -727,7 +727,7 @@ If occasionally binding constraints are present in the model, they are not taken
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
 - $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
-- `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the ommitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
+- `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the omitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
 - `forecast_periods` [Default: `$DEFAULT_FORECAST_PERIODS`, Type: `Int`]: number of periods of unconditional forecast to add after the last period of data. The forecast is shown as a dotted line to distinguish it from the model estimates.
 - $DATA_IN_LEVELS®
@@ -2365,7 +2365,7 @@ end
 
 """
 $(SIGNATURES)
-Plot impulse response functions (IRFs) of the model.
+Plot impulse response functions (IRFs) of the model. An IRF shows how the variables react over time to a one-time shock. `StatsPlots` must be loaded before use (`import StatsPlots`).
 
 The left axis shows the level, and the right axis the deviation from the relevant steady state. The non-stochastic steady state is relevant for first order solutions and the stochastic steady state for higher order solutions. The horizontal black line indicates the relevant steady state. Variable names are above the subplots and the title provides information about the model, shocks and number of pages per shock.
 
@@ -2973,7 +2973,7 @@ end
 
 """
 $(SIGNATURES)
-This function allows comparison or stacking of impulse repsonse functions for any combination of inputs.
+This function adds impulse response functions to the last plot created with [`plot_irf`](@ref) or `plot_irf!`. It allows comparison or stacking of impulse response functions for any combination of inputs.
 
 This function shares most of the signature and functionality of [`plot_irf`](@ref). Its main purpose is to append plots based on the inputs to previous calls of this function and the last call of [`plot_irf`](@ref). In the background it keeps a registry of the inputs and outputs and then plots the comparison or stacks the output.
 
@@ -3826,7 +3826,7 @@ plot_girf(args...; kwargs...) =  plot_irf(args...; kwargs..., generalised_irf = 
 
 """
 $(SIGNATURES)
-Plot conditional variance decomposition of the model.
+Plot conditional variance decomposition of the model. It shows which share of the forecast error variance of each variable is due to each shock, for different forecast horizons.
 
 The vertical axis shows the share of the shocks variance contribution, and horizontal axis the period of the variance decomposition. The stacked bars represent each shocks variance contribution at a specific time horizon.
 
@@ -4518,7 +4518,7 @@ end
 """
 
 $(SIGNATURES)
-Add another model variant to the previous plot of the solution. 
+Add another model variant (e.g. with other parameter values or another solution algorithm) to the last plot created with [`plot_solution`](@ref) or `plot_solution!`. 
 
 Each plot shows the relationship between the chosen state (defined in `state`) and one of the chosen variables (defined in `variables`).
 
@@ -5215,7 +5215,7 @@ end
 
 """
 $(SIGNATURES)
-This function allows comparison or stacking of conditional forecasts for any combination of inputs.
+This function adds a conditional forecast to the last plot created with [`plot_conditional_forecast`](@ref) or `plot_conditional_forecast!`. It allows comparison or stacking of conditional forecasts for any combination of inputs.
 
 This function shares most of the signature and functionality of [`plot_conditional_forecast`](@ref). Its main purpose is to append plots based on the inputs to previous calls of this function and the last call of [`plot_conditional_forecast`](@ref). In the background it keeps a registry of the inputs and outputs and then plots the comparison or stacks the output.
 

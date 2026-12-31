@@ -195,6 +195,21 @@ end
         model = nothing
     end
     
+    @testset "Match equations with an operator on the left hand side" begin
+        # Julia wraps the right hand side of such equations in a block
+        model = load_sw07()
+        
+        eq = :(y[0] - yflex[0] = y[0] - yflex[0])
+        add_equation!(model, :(y[0] - yflex[0] = gap[0]))
+        update_equations!(model, "y[0] - yflex[0] = gap[0]", :(gap[0] + 0 = y[0] - yflex[0]))
+        remove_equation!(model, :(gap[0] + 0 = y[0] - yflex[0]))
+        
+        @test !("gap" in get_variables(model))
+        @test_throws AssertionError update_equations!(model, eq, :(x[0] = 1))
+        
+        model = nothing
+    end
+    
     @testset "Error cases" begin
         model = load_sw07()
         
