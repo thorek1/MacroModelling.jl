@@ -209,6 +209,58 @@ end
         @test length(active_plots) == 2
     end
 
+    @testset "labelled inputs" begin
+        exo = T.exo
+        shocks = randn(T.nExo, n_periods)
+        labels = [exo, string.(exo), Symbol.(string.(exo) .* "₍ₓ₎")]
+
+        # rows are matched by name
+        for label in labels
+            permuted = KeyedArray(shocks[[2, 1], :]; Shock = label[[2, 1]], Time = 1:n_periods)
+            @test get_estimated_variables(𝓂, data, permuted) == get_estimated_variables(𝓂, data, shocks)
+            @test get_estimated_shocks(𝓂, data, permuted) == shocks
+        end
+
+        # other labels keep the order of the rows
+        @test get_estimated_shocks(𝓂, data, KeyedArray(shocks; Shock = [:a, :b], Time = 1:n_periods)) == shocks
+
+        for std in (KeyedArray([0.2, 0.1]; Variable = [:q, :c]), KeyedArray(data_std[[2, 1], :]; Variable = ["q", "c"], Time = 1:n_periods))
+            plot_model_estimates(𝓂, data, shocks, std, show_plots = false)
+            @test active_plots[end][:measurement_error_std] == (std isa AbstractMatrix ? data_std : repeat([0.1, 0.2], 1, n_periods))
+        end
+    end
+
+    panel(plots, title) = [sp for p in plots for sp in p.subplots if sp.attr[:title] == title]
+    lines(subplot) = [collect(series[:y]) for series in subplot.series_list]
+
+    @testset "panels" begin
+        shocks = randn(T.nExo, n_periods)
+
+        # data is shown if the estimates stay at the steady state
+        for shock_decomposition in [true, false]
+            plots = plot_model_estimates(𝓂, data, zeros(T.nExo, n_periods), 0.01; shock_decomposition, show_plots = false)
+            @test length.(panel.(Ref(plots), ["c", "k", "q"])) == [1, 0, 1]
+        end
+        plots = plot_model_estimates!(𝓂, data, zeros(T.nExo, n_periods), 0.02, show_plots = false)
+        @test length.(panel.(Ref(plots), ["c", "k", "q"])) == [1, 0, 1]
+
+        # a subset of the shocks shows the selected shock
+        plot_model_estimates(𝓂, data, shocks, shocks = :eps_z, show_plots = false)
+        plots = plot_model_estimates!(𝓂, data, 2 .* shocks, shocks = :eps_z, show_plots = false)
+        shock_lines = lines(only(panel(plots, "eps_z₍ₓ₎")))
+        shock_row = findfirst(==(:eps_z), T.exo)
+        @test shock_lines[1] ≈ shocks[shock_row, :]
+        @test shock_lines[2] ≈ 2 .* shocks[shock_row, :]
+
+        # shared data and bands are drawn once
+        plot_model_estimates(𝓂, data, shocks, 0.01, show_plots = false)
+        plots = plot_model_estimates!(𝓂, data, 2 .* shocks, 0.01, show_plots = false)
+        data_c = collect(data(:c, :))
+        c_lines = [line[1:n_periods] for line in lines(only(panel(plots, "c"))) if length(line) >= n_periods]
+        @test count(line -> isapprox(line, data_c), c_lines) == 2 # line and center of the band
+        @test count(line -> isapprox(line, data_c .+ 0.01), c_lines) == 1
+    end
+
     @testset "plot_shock_decomposition" begin
         shocks = randn(T.nExo, n_periods)
         for algorithm in [:first_order, :pruned_second_order, :pruned_third_order]

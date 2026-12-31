@@ -36,36 +36,60 @@ end
                                 warmup_iterations::Int)
     period_range = informative_period_range(missing_data_to_nan(data))
 
-    return (; structural_shocks = align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.nExo, size(data, 2), period_range, warmup_iterations), initial_state)
+    return (; structural_shocks = align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.exo, size(data, 2), period_range, warmup_iterations), initial_state)
+end
+
+row_labels(x::AbstractArray) = collect(axes(x, 1))
+row_labels(x::Union{KeyedArray,NamedDimsArray{<:Any,<:Any,<:Any,<:KeyedArray}}) = collect(axiskeys(x, 1))
+
+# Rows of a labelled input in the order of `names`. The labels are used if they
+# are the same names in any order. All other inputs are taken in the given order.
+function align_rows_by_name(input::AbstractMatrix{Float64}, labels::AbstractVector, names::AbstractVector)::Matrix{Float64}
+    normalize_name(name) = replace(string(name), "◖" => "{", "◗" => "}", "₍ₓ₎" => "")
+
+    input_names = normalize_name.(labels)
+    target_names = normalize_name.(names)
+
+    if input_names != target_names && allunique(input_names) && issetequal(input_names, target_names)
+        return input[[findfirst(==(name), input_names)::Int for name in target_names], :]
+    end
+
+    return Matrix{Float64}(input)
 end
 
 # Check the shock path against the full sample and align it with the retained
 # sample. The leading warmup columns are always kept.
 function align_filter_free_shocks(shocks::AbstractMatrix{<:Real},
-                                    nExo::Int,
+                                    exo::AbstractVector,
                                     n_periods::Int,
                                     period_range::UnitRange{Int},
                                     warmup_iterations::Int)::Matrix{Float64}
     @assert warmup_iterations >= 0 "`warmup_iterations` must be non-negative."
     n_warm = max(warmup_iterations - 1, 0)
+    nExo = length(exo)
 
     @assert size(shocks, 1) == nExo "`filter_free_shocks` must have one row per exogenous shock (got $(size(shocks, 1)), expected $nExo)."
     @assert size(shocks, 2) == n_periods + n_warm "`filter_free_shocks` must have $(n_periods + n_warm) columns: $n_periods data periods plus $n_warm warmup periods (got $(size(shocks, 2)))."
     @assert all(isfinite, shocks) "`filter_free_shocks` must contain only finite entries."
 
-    return Matrix{Float64}(collect(shocks)[:, vcat(1:n_warm, n_warm .+ period_range)])
+    return align_rows_by_name(Matrix{Float64}(collect(shocks)), row_labels(shocks), exo)[:, vcat(1:n_warm, n_warm .+ period_range)]
 end
 
 # Expand a scalar, per-observable, or per-observable-and-period standard
 # deviation to one entry per observable and retained period.
 function expand_measurement_error_std(measurement_error_std::Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}},
-                                        n_obs::Int,
+                                        observables::AbstractVector,
                                         n_periods::Int,
                                         period_range::UnitRange{Int})::Matrix{Float64}
+    n_obs = length(observables)
     std_matrix = measurement_error_std isa Real ? fill(Float64(measurement_error_std), 1, 1) : Float64.(reshape(collect(measurement_error_std), size(measurement_error_std, 1), :))
 
     @assert size(std_matrix, 1) ∈ (1, n_obs) && size(std_matrix, 2) ∈ (1, n_periods) "`measurement_error_std` must be a scalar, a vector with one entry per observable ($n_obs), or a matrix with dimensions (n_observables, n_periods) = ($n_obs, $n_periods); got size $(size(measurement_error_std)). A singleton dimension is broadcast."
     @assert all(x -> isfinite(x) && x > 0, std_matrix) "`measurement_error_std` entries must be finite and positive."
+
+    if !(measurement_error_std isa Real)
+        std_matrix = align_rows_by_name(std_matrix, row_labels(measurement_error_std), observables)
+    end
 
     return (std_matrix .* ones(n_obs, n_periods))[:, period_range]
 end

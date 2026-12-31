@@ -367,6 +367,17 @@ end
 
 # Transparent ± standard deviation band around the data, with dashed lines at its
 # edges. Plot it after all other series, so that it lies on top of them.
+has_non_zero_entries(x::AbstractVector)::Bool = any(v -> !isnan(v) && !isapprox(v, 0, atol = eps(Float32)), x)
+
+# Names of the observables of a plotted run as they appear in the panel titles.
+function observable_display_names(k::Dict)
+    obs_axis = collect(axiskeys(k[:data], 1))
+
+    obs_symbols = obs_axis isa String_input ? obs_axis .|> Meta.parse .|> replace_indices : obs_axis
+
+    return [replace_indices_in_symbol(apply_custom_name(v, Dict(k[:rename_dictionary]))) for v in obs_symbols]
+end
+
 function plot_data_std_band!(p, xvals, data::AbstractVector, data_std::AbstractVector, color)
     StatsPlots.plot!(p,
                     xvals,
@@ -707,7 +718,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 - $(MacroModelling.FILTER_FREE_SHOCKS®)
-- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The rows of a `KeyedArray` which is labelled with the names of the observables are matched by name. The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
@@ -936,11 +947,11 @@ function plot_model_estimates(𝓂::ℳ,
     data_in_deviations, _, _, informative_periods = trim_informative_sample(data_in_deviations;
                                                                             require_informative_periods = true)
     if filter_free
-        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.nExo, size(data, 2), informative_periods, warmup_iterations)
+        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.exo, size(data, 2), informative_periods, warmup_iterations)
     end
 
     if !isnothing(measurement_error_std)
-        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, size(data, 1), size(data, 2), informative_periods)
+        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, obs_symbols, size(data, 2), informative_periods)
     end
 
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
@@ -1066,7 +1077,7 @@ function plot_model_estimates(𝓂::ℳ,
                            :decomposition => decomposition,
                            :variables_to_plot => variables_to_plot[var_idx, :],
                            :data_in_deviations => data_in_deviations,
-                           :shocks_to_plot => shocks_to_plot,
+                           :shocks_to_plot => shocks_to_plot[shock_idx, :],
                            :reference_steady_state => reference_steady_state[var_idx],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
@@ -1086,11 +1097,14 @@ function plot_model_estimates(𝓂::ℳ,
     pane = 1
     plot_count = 1
 
-    for v in var_idx
-        if all(isapprox.(variables_to_plot[v, periods], 0, atol = eps(Float32)))
-            n_subplots -= 1
-        end
+    # Panels of variables which stay at the steady state are not shown, unless there
+    # is data to compare them with (e.g. for a shock path of zeros).
+    non_zero_var_idx = Base.filter(var_idx) do v
+        has_non_zero_entries(variables_to_plot[v, periods]) ||
+            (v ∈ obs_idx && has_non_zero_entries(data_in_deviations[findfirst(==(v), obs_idx), periods]))
     end
+
+    n_subplots -= length(var_idx) - length(non_zero_var_idx)
 
     non_zero_shock_names = String[]
     non_zero_shock_idx = Int[]
@@ -1119,7 +1133,7 @@ function plot_model_estimates(𝓂::ℳ,
                 continue
             end
         else
-            if !(all(isapprox.(variables_to_plot[var_idx[i],periods], 0, atol = eps(Float32))))
+            if var_idx[i] ∈ non_zero_var_idx
                 SS = reference_steady_state[var_idx[i]]
                 data_std_band = nothing
 
@@ -1459,7 +1473,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $MODEL®
 - $DATA®
 - $(MacroModelling.FILTER_FREE_SHOCKS®)
-- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The rows of a `KeyedArray` which is labelled with the names of the observables are matched by name. The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
@@ -1682,11 +1696,11 @@ function plot_model_estimates!(𝓂::ℳ,
     data_in_deviations, _, _, informative_periods = trim_informative_sample(data_in_deviations;
                                                                             require_informative_periods = true)
     if filter_free
-        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.nExo, size(data, 2), informative_periods, warmup_iterations)
+        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.exo, size(data, 2), informative_periods, warmup_iterations)
     end
 
     if !isnothing(measurement_error_std)
-        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, size(data, 1), size(data, 2), informative_periods)
+        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, obs_symbols, size(data, 2), informative_periods)
     end
 
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
@@ -1804,7 +1818,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            :decomposition => decomposition,
                            :variables_to_plot => variables_to_plot[var_idx, :],
                            :data_in_deviations => data_in_deviations,
-                           :shocks_to_plot => shocks_to_plot,
+                           :shocks_to_plot => shocks_to_plot[shock_idx, :],
                            :reference_steady_state => reference_steady_state[var_idx],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
@@ -2022,7 +2036,10 @@ function plot_model_estimates!(𝓂::ℳ,
                 # we skip this iteration.
                 continue
             else
-                if any(.!isapprox.(k[:variables_to_plot][var_idx, periods], 0, atol = eps(Float32)))
+                obs_row = findfirst(==(k[:variable_names][var_idx]), observable_display_names(k))
+
+                if has_non_zero_entries(k[:variables_to_plot][var_idx, periods]) ||
+                    (!isnothing(obs_row) && has_non_zero_entries(k[:data_in_deviations][obs_row, periods]))
                     not_zero_anywhere = not_zero_anywhere || true
                     # break # If any irf data is not approximately zero, we set the flag to true.
                 end
@@ -2167,6 +2184,7 @@ function plot_model_estimates!(𝓂::ℳ,
                                     has_data = has_data
                                     )
 
+        data_lines = []
         data_std_bands = []
 
         if haskey(diffdict, :data) || haskey(diffdict, :presample_periods)
@@ -2230,15 +2248,24 @@ function plot_model_estimates!(𝓂::ℳ,
                     if !isnothing(k[:measurement_error_std])
                         data_std = fill(NaN, length(extended_combined_x_axis))
                         data_std[1:length(combined_x_axis)] = k[:measurement_error_std][indexin([var], string.(obs_symbols_display)), periods]
-                        push!(data_std_bands, (extended_combined_x_axis, data_in_deviations_padded .+ k[:reference_steady_state][var_indx], data_std, data_color))
+                        data_std_band = (extended_combined_x_axis, data_in_deviations_padded .+ k[:reference_steady_state][var_indx], data_std, data_color)
+                        any(isequal(data_std_band), data_std_bands) || push!(data_std_bands, data_std_band)
                     end
 
-                    StatsPlots.plot!(p,
-                        extended_combined_x_axis,
-                        data_in_deviations_padded .+ k[:reference_steady_state][var_indx],
-                        label = "",
-                        color = data_color
-                    )
+                    # All runs share the data. Draw each line once so that it does not
+                    # get thicker with every run and hide the estimates.
+                    data_line = data_in_deviations_padded .+ k[:reference_steady_state][var_indx]
+
+                    if !any(line -> all(isapprox.(line, data_line, nans = true)), data_lines)
+                        push!(data_lines, data_line)
+
+                        StatsPlots.plot!(p,
+                            extended_combined_x_axis,
+                            data_line,
+                            label = "",
+                            color = data_color
+                        )
+                    end
                 end
             end
         end
