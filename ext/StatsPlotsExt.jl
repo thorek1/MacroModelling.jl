@@ -365,17 +365,20 @@ function build_extended_palette(attributes_redux::Dict; total_pal_len::Int = 100
     mapreduce(x -> StatsPlots.coloralpha.(orig_pal, alpha_reduction_factor ^ x), vcat, 0:(total_pal_len ÷ length(orig_pal)) - 1) |> StatsPlots.palette
 end
 
-# Break points as text for the comparison of inputs, e.g. "α = 0.4 (t = 5), 0.3 (t = 30)". `data_periods` are the labels of the periods in the data.
+# Break points as text for the comparison of inputs, e.g. "α = 0.4 (t = 5)". `data_periods` are the labels of the periods in the data.
 function break_point_label(break_points::BreakPointType; data_periods = Int[])
-    values_by_name = Dict{String, Vector{String}}()
+    lines_by_name = Dict{String, Vector{String}}()
 
     for (period, values) in parse_break_points(break_points, data_periods = data_periods), (name, value) in values
         label = period ∈ eachindex(data_periods) ? data_periods[period] : period
 
-        push!(get!(values_by_name, replace_indices_in_symbol(name), String[]), string(value) * " (t = " * string(label) * ")")
+        name = replace_indices_in_symbol(name)
+
+        push!(get!(lines_by_name, name, String[]), name * " = " * string(value) * " (t = " * string(label) * ")")
     end
 
-    return join([name * " = " * join(values_by_name[name], ", ") for name in sort!(collect(keys(values_by_name)))], "; ")
+    # one line per parameter and period, so that the text fits in a cell of the comparison table
+    return join(reduce(vcat, [lines_by_name[name] for name in sort!(collect(keys(lines_by_name)))]), "\n")
 end
 
 # Transparent ± standard deviation band around the data, with dashed lines at its
@@ -2963,7 +2966,7 @@ function standard_subplot(::Val{:compare},
             StatsPlots.plot!(xvals[1:length(path)],
                             (same_ss || has_data) ? path : path .- steady_state[i],
                             seriestype = :steppost,
-                            linestyle = :dash,
+                            linestyle = :dot, # dashed lines are forecasts
                             color = pal[mod1(i, length(pal))],
                             label = "")
         end
@@ -3949,11 +3952,16 @@ function plot_df(plot_vector::Vector{Pair{String,Any}}; fontsize::Real = DEFAULT
     # Determine dimensions from plot_vector
     ncols = length(plot_vector)
     nrows = length(plot_vector[1].second)
-        
-    bg_matrix = ones(nrows + 1, ncols)
+
+    # a cell with several lines (e.g. break points) makes its row higher
+    cells = [split(string(plot_vector[j].second[i]), '\n') for i in 1:nrows, j in 1:ncols]
+    row_heights = [maximum(length, cells[i, :]) for i in 1:nrows]
+    first_lines = 2 .+ cumsum(row_heights) .- row_heights
+
+    bg_matrix = ones(sum(row_heights) + 1, ncols)
     bg_matrix[1, :] .= 0.35 # Header row
-    for i in 3:2:nrows+1
-        bg_matrix[i, :] .= 0.85
+    for i in 2:2:nrows
+        bg_matrix[first_lines[i]:first_lines[i] + row_heights[i] - 1, :] .= 0.85
     end
  
     # draw the "cells"
@@ -3971,7 +3979,12 @@ function plot_df(plot_vector::Vector{Pair{String,Any}}; fontsize::Real = DEFAULT
     for j in 1:ncols
         StatsPlots.annotate!(df_plot, j, 1, StatsPlots.text(plot_vector[j].first, :center, fontsize)) # Header
         for i in 1:nrows
-            StatsPlots.annotate!(df_plot, j, i + 1, StatsPlots.text(string(plot_vector[j].second[i]), :center, fontsize))
+            # lines are centred in the row
+            top = first_lines[i] + (row_heights[i] - length(cells[i, j])) / 2
+
+            for (k, line) in enumerate(cells[i, j])
+                StatsPlots.annotate!(df_plot, j, top + k - 1, StatsPlots.text(line, :center, fontsize))
+            end
         end
     end
 
