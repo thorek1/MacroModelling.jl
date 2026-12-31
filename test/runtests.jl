@@ -51,6 +51,7 @@ elseif test_set == "plots_4"
     include("test_plots_4.jl")
 elseif test_set == "plots_5"
     include("test_plots_5.jl")
+    include("test_filter_free_plots.jl")
 elseif test_set == "higher_order_1"
     include("test_higher_order_1.jl")
 elseif test_set == "higher_order_2"

@@ -2,7 +2,7 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_filtering_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_estimation_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType
 import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
@@ -312,14 +312,14 @@ function compare_args_and_kwargs(dicts::Vector{S}) where S <: Dict
 
         elseif all(v -> v isa KeyedArray, vals)
             base = vals[1]
-            identical = all(v -> length(v) == length(base) && all(collect(v) .== collect(base)), vals[2:end])
+            identical = all(v -> isequal(collect(v), collect(base)), vals[2:end])
             if !identical
                 diffs[k] = vals
             end
 
         elseif all(v -> v isa AbstractArray, vals)
             base = vals[1]
-            identical = all(v -> length(v) == length(base) && all(v .== base), vals[2:end])
+            identical = all(v -> size(v) == size(base) && all(v .== base), vals[2:end])
             if !identical
                 diffs[k] = vals
             end
@@ -363,6 +363,64 @@ end
 function build_extended_palette(attributes_redux::Dict; total_pal_len::Int = 100, alpha_reduction_factor::Float64 = 0.7)
     orig_pal = StatsPlots.palette(attributes_redux[:palette])
     mapreduce(x -> StatsPlots.coloralpha.(orig_pal, alpha_reduction_factor ^ x), vcat, 0:(total_pal_len ÷ length(orig_pal)) - 1) |> StatsPlots.palette
+end
+
+# Transparent ± standard deviation band around the data, with dashed lines at its
+# edges. Plot it after all other series, so that it lies on top of them.
+has_non_zero_entries(x::AbstractVector)::Bool = any(v -> !isnan(v) && !isapprox(v, 0, atol = eps(Float32)), x)
+
+# Names of the observables of a plotted run as they appear in the panel titles.
+function observable_display_names(k::Dict)
+    obs_axis = collect(axiskeys(k[:data], 1))
+
+    obs_symbols = obs_axis isa String_input ? obs_axis .|> Meta.parse .|> replace_indices : obs_axis
+
+    return [replace_indices_in_symbol(apply_custom_name(v, Dict(k[:rename_dictionary]))) for v in obs_symbols]
+end
+
+function plot_data_std_band!(p, xvals, data::AbstractVector, data_std::AbstractVector, color)
+    StatsPlots.plot!(p,
+                    xvals,
+                    data,
+                    ribbon = data_std,
+                    fillalpha = 0.18,
+                    linealpha = 0,
+                    label = "",
+                    color = color)
+
+    for edge in (data .- data_std, data .+ data_std)
+        StatsPlots.plot!(p,
+                        xvals,
+                        edge,
+                        linestyle = :dash,
+                        linewidth = 0.5,
+                        label = "",
+                        color = color)
+    end
+end
+
+function add_data_std_band_legend!(pl, color)
+    StatsPlots.plot!(pl,
+                    [NaN], [NaN],
+                    label = "Data [+σ,-σ]",
+                    linestyle = :dash,
+                    linewidth = 0.5,
+                    markershape = :rect,
+                    markersize = 6,
+                    markeralpha = 0.18,
+                    markercolor = color,
+                    markerstrokewidth = 0,
+                    color = color)
+end
+
+# Series added after `standard_subplot` can widen the left axis. Bring the right
+# axis (% deviation from the steady state) back in line with it. `offset` is the
+# steady state if the left axis is in deviations and 0 if it is in levels.
+function align_right_axis!(p, steady_state::Real, offset::Real)
+    if length(p.subplots) == 2
+        lo, hi = StatsPlots.ylims(p[1])
+        StatsPlots.ylims!(p[2], 100 * ((lo + offset) / steady_state - 1), 100 * ((hi + offset) / steady_state - 1))
+    end
 end
 
 function process_rename_dictionary(rename_dictionary::AbstractDict, 𝓂::ℳ)
@@ -437,6 +495,14 @@ function annotate_rename_dict_diff!(annotate_diff_input, diffdict)
     end
 end
 
+# Number the distinct arrays given for one input ("-" where there was no input).
+function annotate_indexed_diff!(annotate_diff_input, diffdict, key::Symbol)
+    if haskey(diffdict, key)
+        unique_vals = unique(Base.filter(!isnothing, diffdict[key]))
+        push!(annotate_diff_input, DEFAULT_ARGS_AND_KWARGS_NAMES[key] => [isnothing(v) ? "-" : "#$(findfirst(==(v), unique_vals))" for v in diffdict[key]])
+    end
+end
+
 function annotate_tol_diff!(annotate_diff_input, container)
     if length(container) > 1
         flat_tols = [flatten_tol_dict(d[:tol]) for d in container]
@@ -460,7 +526,7 @@ function push_if_no_duplicate!(container, args_and_kwargs, specific_keys; collec
             all(get(dict, k, nothing) == args_and_kwargs[k] for k in specific_keys),
             all(
                 k in collect_compare_keys ?
-                    collect(get(dict, k, nothing)) == collect(get(args_and_kwargs, k, nothing)) :
+                    isequal(collect(get(dict, k, nothing)), collect(get(args_and_kwargs, k, nothing))) :
                     get(dict, k, nothing) == get(args_and_kwargs, k, nothing)
                 for k in setdiff(keys(DEFAULT_ARGS_AND_KWARGS_NAMES), [:label])
             )
@@ -621,6 +687,22 @@ plotlyjs_backend(args...; kwargs...) = StatsPlots.plotlyjs(args...; kwargs...)
 
 
 
+plot_algorithm_label(algorithm::Symbol) = algorithm === :first_order ? "FO" :
+    algorithm === :second_order ? "SO" :
+    algorithm === :third_order ? "TO" :
+    algorithm === :pruned_second_order ? "PS2" :
+    algorithm === :pruned_third_order ? "PS3" : string(algorithm)
+
+plot_filter_label(filter::Symbol) = filter === :inversion ? "inv" :
+    filter === :quadratic_kalman ? "QKF" :
+    filter === :cubic_kalman ? "CKF" :
+    filter === :ivashchenko_kalman ? "Iva" :
+    filter === :bootstrap_particle ? "boot" :
+    filter === :auxiliary_particle ? "aux" :
+    filter === :tempered_particle ? "temp" :
+    filter === :guided_particle ? "guide" :
+    filter === :filter_free ? "FF" : string(filter)
+
 """
 $(SIGNATURES)
 Plot model estimates of the variables given the data. The default plot shows the estimated variables, shocks, the data underlying the estimates, and an unconditional forecast extending beyond the last data period. The estimates are based on the Kalman smoother or filter (depending on the `smooth` keyword argument) or inversion filter using the provided data and solution of the model. The unconditional forecast (shown as a dashed line) displays the model's expected path absent any exongeos shocks starting from the final filtered state.
@@ -635,12 +717,15 @@ If occasionally binding constraints are present in the model, they are not taken
 # Arguments
 - $MODEL®
 - $DATA®
+- $(MacroModelling.FILTER_FREE_SHOCKS®)
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The rows of a `KeyedArray` which is labelled with the names of the observables are matched by name. The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
+- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the ommitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -700,25 +785,18 @@ end
 simulation = simulate(RBC_CME)
 
 plot_model_estimates(RBC_CME, simulation([:k],:,:simulate))
+
+# Estimates implied by a given path of structural shocks and ± 0.01 band around the data
+data = simulation([:k],:,:simulate)
+
+plot_model_estimates(RBC_CME, data, get_estimated_shocks(RBC_CME, data), 0.01)
 ```
 """
-plot_algorithm_label(algorithm::Symbol) = algorithm === :first_order ? "FO" :
-    algorithm === :second_order ? "SO" :
-    algorithm === :third_order ? "TO" :
-    algorithm === :pruned_second_order ? "PS2" :
-    algorithm === :pruned_third_order ? "PS3" : string(algorithm)
-
-plot_filter_label(filter::Symbol) = filter === :inversion ? "inv" :
-    filter === :quadratic_kalman ? "QKF" :
-    filter === :cubic_kalman ? "CKF" :
-    filter === :ivashchenko_kalman ? "Iva" :
-    filter === :bootstrap_particle ? "boot" :
-    filter === :auxiliary_particle ? "aux" :
-    filter === :tempered_particle ? "temp" :
-    filter === :guided_particle ? "guide" : string(filter)
-
 function plot_model_estimates(𝓂::ℳ,
                                 data::KeyedArray;
+                                filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                                measurement_error_std::Union{Nothing,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing,
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                 parameters::ParameterType = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM, 
@@ -773,14 +851,18 @@ function plot_model_estimates(𝓂::ℳ,
                                     sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
                                     sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
-    warn_irrelevant_tol(tol, algorithm; needs_covariance = filter == :kalman)
+    warn_irrelevant_tol(tol, algorithm; needs_covariance = isnothing(filter_free_shocks) && filter == :kalman)
 
     gr_back, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
 
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations)
+    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations, filter_free_shocks, initial_state)
+
+    filter_free = filter == :filter_free
+
+    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
 
     if marginal_contribution && shock_decomposition && !pruning
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
@@ -795,7 +877,7 @@ function plot_model_estimates(𝓂::ℳ,
     attribution_label = mc ? "AS" : "seq"
     plot_method_label = string(plot_algorithm_label(algorithm), " · ",
                                plot_filter_label(filter), " · ",
-                               smooth_label, " · ", attribution_label)
+                               filter_free ? "" : smooth_label * " · ", attribution_label)
 
     solve!(𝓂, 
             parameters = parameters, 
@@ -844,7 +926,7 @@ function plot_model_estimates(𝓂::ℳ,
 
     legend_columns = 1
 
-    legend_items = length(shock_idx) + 3 + pruning + (forecast_periods > 0 ? 1 : 0) + (mc ? 1 : 0)
+    legend_items = length(shock_idx) + 3 + pruning + (forecast_periods > 0 ? 1 : 0) + (mc ? 1 : 0) + (isnothing(measurement_error_std) ? 0 : 1)
 
     max_columns = min(legend_items, max_elements_per_legend_row)
     
@@ -864,6 +946,14 @@ function plot_model_estimates(𝓂::ℳ,
 
     data_in_deviations, _, _, informative_periods = trim_informative_sample(data_in_deviations;
                                                                             require_informative_periods = true)
+    if filter_free
+        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.exo, size(data, 2), informative_periods, warmup_iterations)
+    end
+
+    if !isnothing(measurement_error_std)
+        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, obs_symbols, size(data, 2), informative_periods)
+    end
+
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
     x_axis = axiskeys(data,2)[informative_periods]
@@ -896,6 +986,10 @@ function plot_model_estimates(𝓂::ℳ,
         extra_kw = merge(extra_kw, (; initial_covariance))
     end
 
+    if filter_free
+        extra_kw = merge(extra_kw, (; structural_shocks = filter_free_shocks, initial_state))
+    end
+
     variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; extra_kw...)
 
     if is_pruned
@@ -904,8 +998,8 @@ function plot_model_estimates(𝓂::ℳ,
         else
             decomposition[:,1:(end - 2 - pruning),:]    .+= SSS_delta
             decomposition[:,end - 2,:]                  .-= SSS_delta * (size(decomposition,2) - 4)
-            decomposition[:,end,:]                      .+= SSS_delta
         end
+        decomposition[:,end,:]                          .+= SSS_delta
     end
     
     variables_to_plot                           .+= SSS_delta
@@ -963,6 +1057,9 @@ function plot_model_estimates(𝓂::ℳ,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
                            :algorithm => algorithm,
                            :filter => filter,
+                           :filter_free_shocks => filter_free_shocks,
+                           :measurement_error_std => measurement_error_std,
+                           :initial_state => copy(initial_state),
                            :warmup_iterations => warmup_iterations,
                            :variables => variables,
                            :shocks => shocks,
@@ -980,7 +1077,7 @@ function plot_model_estimates(𝓂::ℳ,
                            :decomposition => decomposition,
                            :variables_to_plot => variables_to_plot[var_idx, :],
                            :data_in_deviations => data_in_deviations,
-                           :shocks_to_plot => shocks_to_plot,
+                           :shocks_to_plot => shocks_to_plot[shock_idx, :],
                            :reference_steady_state => reference_steady_state[var_idx],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
@@ -1000,11 +1097,14 @@ function plot_model_estimates(𝓂::ℳ,
     pane = 1
     plot_count = 1
 
-    for v in var_idx
-        if all(isapprox.(variables_to_plot[v, periods], 0, atol = eps(Float32)))
-            n_subplots -= 1
-        end
+    # Panels of variables which stay at the steady state are not shown, unless there
+    # is data to compare them with (e.g. for a shock path of zeros).
+    non_zero_var_idx = Base.filter(var_idx) do v
+        has_non_zero_entries(variables_to_plot[v, periods]) ||
+            (v ∈ obs_idx && has_non_zero_entries(data_in_deviations[findfirst(==(v), obs_idx), periods]))
     end
+
+    n_subplots -= length(var_idx) - length(non_zero_var_idx)
 
     non_zero_shock_names = String[]
     non_zero_shock_idx = Int[]
@@ -1033,8 +1133,9 @@ function plot_model_estimates(𝓂::ℳ,
                 continue
             end
         else
-            if !(all(isapprox.(variables_to_plot[var_idx[i],periods], 0, atol = eps(Float32))))
+            if var_idx[i] ∈ non_zero_var_idx
                 SS = reference_steady_state[var_idx[i]]
+                data_std_band = nothing
 
                 if shock_decomposition
                     if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - pruning) # not showing all shocks
@@ -1081,6 +1182,10 @@ function plot_model_estimates(𝓂::ℳ,
                         else
                             vec(data_in_deviations[indexin([var_idx[i]],obs_idx),periods])
                         end
+                        if !isnothing(measurement_error_std)
+                            std_padded = vcat(vec(measurement_error_std[indexin([var_idx[i]],obs_idx),periods]), fill(NaN, forecast_periods))
+                            data_std_band = (1:length(data_padded), data_padded, std_padded, shock_decomposition ? data_color : pal[2])
+                        end
                         StatsPlots.plot!(p,
                             # extended_x_axis,
                             shock_decomposition ? data_padded : data_padded .+ SS,
@@ -1125,6 +1230,10 @@ function plot_model_estimates(𝓂::ℳ,
                         else
                             vec(data_in_deviations[indexin([var_idx[i]],obs_idx),periods])
                         end
+                        if !isnothing(measurement_error_std)
+                            std_padded = vcat(vec(measurement_error_std[indexin([var_idx[i]],obs_idx),periods]), fill(NaN, forecast_periods))
+                            data_std_band = (extended_x_axis, data_padded .+ SS, std_padded, shock_decomposition ? data_color : pal[2])
+                        end
                         StatsPlots.plot!(p,
                             extended_x_axis,
                             shock_decomposition ? data_padded : data_padded .+ SS,
@@ -1150,6 +1259,12 @@ function plot_model_estimates(𝓂::ℳ,
                     end
                 end
                         
+                if !isnothing(data_std_band)
+                    plot_data_std_band!(p, data_std_band...)
+                end
+
+                align_right_axis!(p, SS, shock_decomposition ? SS : 0.0)
+
                 push!(pp, p)
             else
                 continue
@@ -1191,6 +1306,10 @@ function plot_model_estimates(𝓂::ℳ,
                             [NaN], 
                             label = "Data", 
                             color = shock_decomposition ? data_color : pal[2])
+
+            if !isnothing(measurement_error_std)
+                add_data_std_band_legend!(pl, shock_decomposition ? data_color : pal[2])
+            end
 
             if shock_decomposition
                 additional_labels_prefix = ["Initial value"]
@@ -1270,6 +1389,10 @@ function plot_model_estimates(𝓂::ℳ,
                         label = "Data", 
                         color = shock_decomposition ? data_color : pal[2])
 
+        if !isnothing(measurement_error_std)
+            add_data_std_band_legend!(pl, shock_decomposition ? data_color : pal[2])
+        end
+
 
         if shock_decomposition
             additional_labels_prefix = ["Initial value"]
@@ -1319,6 +1442,14 @@ function plot_model_estimates(𝓂::ℳ,
     return return_plots
 end
 
+function plot_model_estimates(𝓂::ℳ,
+                                data::KeyedArray,
+                                filter_free_shocks::AbstractMatrix{<:Real},
+                                measurement_error_std::Union{Nothing,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing;
+                                kwargs...)
+    return plot_model_estimates(𝓂, data; filter_free_shocks = filter_free_shocks, measurement_error_std = measurement_error_std, kwargs...)
+end
+
 
 
 
@@ -1341,12 +1472,15 @@ This function shares most of the signature and functionality of [`plot_model_est
 # Arguments
 - $MODEL®
 - $DATA®
+- $(MacroModelling.FILTER_FREE_SHOCKS®)
+- `measurement_error_std` [Optional, Type: `Union{Real,AbstractVector{<:Real},AbstractMatrix{<:Real}}`]: standard deviation(s) of the measurement error, shown as a transparent band of ± one standard deviation around the data, with dashed lines at its edges. Provide a scalar, a vector with one entry per observable, or a matrix with dimensions `(n_observables, n_periods)`. The observables are in alphabetical order, as for [`get_loglikelihood`](@ref). The rows of a `KeyedArray` which is labelled with the names of the observables are matched by name. The band does not affect the estimates. The input can also be given as keyword argument, in which case it works with any filter.
 # Keyword Arguments
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
+- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -1427,6 +1561,9 @@ plot_model_estimates!(RBC_CME, simulation([:k],:,:simulate), parameters = :beta 
 """
 function plot_model_estimates!(𝓂::ℳ,
                                 data::KeyedArray;
+                                filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                                measurement_error_std::Union{Nothing,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing,
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                 parameters::ParameterType = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -1479,13 +1616,17 @@ function plot_model_estimates!(𝓂::ℳ,
                                     sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
 
-    warn_irrelevant_tol(tol, algorithm; needs_covariance = filter == :kalman)
+    warn_irrelevant_tol(tol, algorithm; needs_covariance = isnothing(filter_free_shocks) && filter == :kalman)
     gr_back, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
 
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+
+    filter_free = filter == :filter_free
+
+    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
 
     solve!(𝓂, 
             parameters = parameters, 
@@ -1554,6 +1695,14 @@ function plot_model_estimates!(𝓂::ℳ,
 
     data_in_deviations, _, _, informative_periods = trim_informative_sample(data_in_deviations;
                                                                             require_informative_periods = true)
+    if filter_free
+        filter_free_shocks = MacroModelling.align_filter_free_shocks(filter_free_shocks, 𝓂.constants.post_model_macro.exo, size(data, 2), informative_periods, warmup_iterations)
+    end
+
+    if !isnothing(measurement_error_std)
+        measurement_error_std = MacroModelling.expand_measurement_error_std(measurement_error_std, obs_symbols, size(data, 2), informative_periods)
+    end
+
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
 
     x_axis = axiskeys(data,2)[informative_periods]
@@ -1585,6 +1734,10 @@ function plot_model_estimates!(𝓂::ℳ,
     if filter == :kalman || filter == :ivashchenko_kalman || filter == :quadratic_kalman ||
        filter == :cubic_kalman || filter ∈ MacroModelling.PARTICLE_FILTERS
         particle_kw = merge(particle_kw, (; initial_covariance))
+    end
+
+    if filter_free
+        particle_kw = merge(particle_kw, (; structural_shocks = filter_free_shocks, initial_state))
     end
 
     variables_to_plot, shocks_to_plot, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), warmup_iterations = warmup_iterations, smooth = smooth, opts = opts; particle_kw...)
@@ -1645,6 +1798,9 @@ function plot_model_estimates!(𝓂::ℳ,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
                            :algorithm => algorithm,
                            :filter => filter,
+                           :filter_free_shocks => filter_free_shocks,
+                           :measurement_error_std => measurement_error_std,
+                           :initial_state => copy(initial_state),
                            :warmup_iterations => warmup_iterations,
                            :variables => variables,
                            :shocks => shocks,
@@ -1662,7 +1818,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            :decomposition => decomposition,
                            :variables_to_plot => variables_to_plot[var_idx, :],
                            :data_in_deviations => data_in_deviations,
-                           :shocks_to_plot => shocks_to_plot,
+                           :shocks_to_plot => shocks_to_plot[shock_idx, :],
                            :reference_steady_state => reference_steady_state[var_idx],
                            :variable_names => variable_names_display,
                            :shock_names => shock_names_display,
@@ -1674,7 +1830,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            )
 
     push_if_no_duplicate!(model_estimates_active_plot_container, args_and_kwargs,
-        [:parameters, :rename_dictionary, :tol];
+        [:parameters, :rename_dictionary, :initial_state, :tol];
         collect_compare_keys = [:data])
 
     diffdict = compute_diffdict(model_estimates_active_plot_container, keys(args_and_kwargs), include_label_in_reduced = false)
@@ -1700,7 +1856,7 @@ function plot_model_estimates!(𝓂::ℳ,
 
         for init in diffdict[:data]
             for (i,u) in enumerate(unique_data)
-                if u == init
+                if isequal(u, collect(init))
                     push!(data_idx,i)
                     continue
                 end
@@ -1708,6 +1864,15 @@ function plot_model_estimates!(𝓂::ℳ,
         end
 
         push!(annotate_diff_input, "Data" => ["#$i" for i in data_idx])
+    end
+
+    annotate_indexed_diff!(annotate_diff_input, diffdict, :filter_free_shocks)
+
+    annotate_indexed_diff!(annotate_diff_input, diffdict, :measurement_error_std)
+
+    if haskey(diffdict, :initial_state)
+        unique_states = unique(Base.filter(!=(DEFAULT_INITIAL_STATE), diffdict[:initial_state]))
+        push!(annotate_diff_input, "Initial state" => [v == DEFAULT_INITIAL_STATE ? "nothing" : "#$(findfirst(==(v), unique_states))" for v in diffdict[:initial_state]])
     end
 
     annotate_rename_dict_diff!(annotate_diff_input, diffdict)
@@ -1775,6 +1940,7 @@ function plot_model_estimates!(𝓂::ℳ,
          :tol, :label,
          :shocks, :shock_names,
          :variables, :variable_names,
+         :filter_free_shocks, :measurement_error_std, :initial_state,
          :rename_dictionary, :forecast_periods, :forecast_data, :extended_x_axis])
 
     annotate_tol_diff!(annotate_diff_input, model_estimates_active_plot_container)
@@ -1839,6 +2005,10 @@ function plot_model_estimates!(𝓂::ℳ,
                                 color = data_color)
     end
 
+    if any(k -> !isnothing(k[:measurement_error_std]), model_estimates_active_plot_container)
+        add_data_std_band_legend!(legend_plot, haskey(diffdict, :data) || haskey(diffdict, :presample_periods) ? :gray : data_color)
+    end
+
     sort!(joint_shocks, by = normalize_superscript)
     sort!(joint_variables, by = normalize_superscript)
 
@@ -1859,14 +2029,17 @@ function plot_model_estimates!(𝓂::ℳ,
 
         for k in model_estimates_active_plot_container
             var_idx = findfirst(==(var), apply_custom_name.(k[:variable_names], Ref(Dict(k[:rename_dictionary]))))
-            periods = k[:presample_periods] + 1:size(k[:data], 2)
+            periods = k[:presample_periods] + 1:size(k[:data_in_deviations], 2)
 
             if isnothing(var_idx) || not_zero_anywhere
                 # If the variable or shock is not present in the current plot_container,
                 # we skip this iteration.
                 continue
             else
-                if any(.!isapprox.(k[:variables_to_plot][var_idx, periods], 0, atol = eps(Float32)))
+                obs_row = findfirst(==(k[:variable_names][var_idx]), observable_display_names(k))
+
+                if has_non_zero_entries(k[:variables_to_plot][var_idx, periods]) ||
+                    (!isnothing(obs_row) && has_non_zero_entries(k[:data_in_deviations][obs_row, periods]))
                     not_zero_anywhere = not_zero_anywhere || true
                     # break # If any irf data is not approximately zero, we set the flag to true.
                 end
@@ -1886,7 +2059,7 @@ function plot_model_estimates!(𝓂::ℳ,
 
         for k in model_estimates_active_plot_container
             shock_idx = findfirst(==(shock), k[:shock_names])
-            periods = k[:presample_periods] + 1:size(k[:data], 2)
+            periods = k[:presample_periods] + 1:size(k[:data_in_deviations], 2)
 
             if isnothing(shock_idx) || not_zero_anywhere
                 # If the variable or shock is not present in the current plot_container,
@@ -2011,6 +2184,9 @@ function plot_model_estimates!(𝓂::ℳ,
                                     has_data = has_data
                                     )
 
+        data_lines = []
+        data_std_bands = []
+
         if haskey(diffdict, :data) || haskey(diffdict, :presample_periods)
             for (i,k) in enumerate(model_estimates_active_plot_container)
                 # periods = min_presample_periods + 1:length(combined_x_axis)
@@ -2036,6 +2212,12 @@ function plot_model_estimates!(𝓂::ℳ,
                     data_in_deviations[idx] = k[:data_in_deviations][indexin([var], string.(obs_symbols_display)), periods]
                     # data_in_deviations[idx][1:k[:presample_periods]] .= NaN
 
+                    if !isnothing(k[:measurement_error_std])
+                        data_std = fill(NaN, length(extended_combined_x_axis))
+                        data_std[idx] = k[:measurement_error_std][indexin([var], string.(obs_symbols_display)), periods]
+                        push!(data_std_bands, (extended_combined_x_axis, data_in_deviations .+ k[:reference_steady_state][var_indx], data_std, pal[length(model_estimates_active_plot_container) + i]))
+                    end
+
                     StatsPlots.plot!(p,
                         extended_combined_x_axis,
                         data_in_deviations .+ k[:reference_steady_state][var_indx],
@@ -2046,7 +2228,7 @@ function plot_model_estimates!(𝓂::ℳ,
             end
         else
             for k in model_estimates_active_plot_container
-                periods = min_presample_periods + 1:size(k[:data], 2)
+                periods = min_presample_periods + 1:size(k[:data_in_deviations], 2)
 
                 obs_axis = collect(axiskeys(k[:data],1))
 
@@ -2062,13 +2244,28 @@ function plot_model_estimates!(𝓂::ℳ,
                     data_vals = k[:data_in_deviations][indexin([var], string.(obs_symbols_display)),:]
                     data_vals[1:k[:presample_periods]] .= NaN
                     data_in_deviations_padded[1:length(combined_x_axis)] = data_vals[periods]
-                    
-                    StatsPlots.plot!(p,
-                        extended_combined_x_axis,
-                        data_in_deviations_padded .+ k[:reference_steady_state][var_indx],
-                        label = "",
-                        color = data_color
-                    )
+
+                    if !isnothing(k[:measurement_error_std])
+                        data_std = fill(NaN, length(extended_combined_x_axis))
+                        data_std[1:length(combined_x_axis)] = k[:measurement_error_std][indexin([var], string.(obs_symbols_display)), periods]
+                        data_std_band = (extended_combined_x_axis, data_in_deviations_padded .+ k[:reference_steady_state][var_indx], data_std, data_color)
+                        any(isequal(data_std_band), data_std_bands) || push!(data_std_bands, data_std_band)
+                    end
+
+                    # All runs share the data. Draw each line once so that it does not
+                    # get thicker with every run and hide the estimates.
+                    data_line = data_in_deviations_padded .+ k[:reference_steady_state][var_indx]
+
+                    if !any(line -> all(isapprox.(line, data_line, nans = true)), data_lines)
+                        push!(data_lines, data_line)
+
+                        StatsPlots.plot!(p,
+                            extended_combined_x_axis,
+                            data_line,
+                            label = "",
+                            color = data_color
+                        )
+                    end
                 end
             end
         end
@@ -2106,6 +2303,13 @@ function plot_model_estimates!(𝓂::ℳ,
                 end
             end
         end
+
+        for data_std_band in data_std_bands
+            plot_data_std_band!(p, data_std_band...)
+        end
+
+        # The right axis exists only if the runs share the steady state
+        align_right_axis!(p, SSs[findfirst(!isnan, SSs)], 0.0)
 
         push!(pp, p)
         
@@ -2146,6 +2350,14 @@ function plot_model_estimates!(𝓂::ℳ,
     if !use_workspaces 𝓂.workspaces = orig_ws end
 
     return return_plots
+end
+
+function plot_model_estimates!(𝓂::ℳ,
+                                data::KeyedArray,
+                                filter_free_shocks::AbstractMatrix{<:Real},
+                                measurement_error_std::Union{Nothing,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing;
+                                kwargs...)
+    return plot_model_estimates!(𝓂, data; filter_free_shocks = filter_free_shocks, measurement_error_std = measurement_error_std, kwargs...)
 end
 
 
