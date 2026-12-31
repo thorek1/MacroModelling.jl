@@ -1467,7 +1467,7 @@ initial state and of the warmup shocks are part of the initial values.
     standard_deviations = zeros(0, 0)
     warmup_shocks = zeros(T.nExo, filter ∈ (:inversion, :filter_free) ? max(warmup_iterations - 1, 0) : 0)
 
-    if filter_free
+    if filter_free_shocks !== nothing
         given_shocks = align_filter_free_shocks(filter_free_shocks, T.exo, size(data, 2), period_range, warmup_iterations)
         n_warm = size(warmup_shocks, 2)
         warmup_shocks .= given_shocks[:, 1:n_warm]
