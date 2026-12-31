@@ -246,7 +246,8 @@ end
 
 
 @testset verbose = true "Higher order IRFs and GIRFs" begin
-    first_order_state_update = function(state::Vector{Float64}, shock::Vector{Float64}) first_order_solution * [state[T.past_not_future_and_mixed_idx]; shock] end
+    # The state updates return the new state and whether it is a solution.
+    first_order_state_update = function(state::Vector{Float64}, shock::Vector{Float64}) first_order_solution * [state[T.past_not_future_and_mixed_idx]; shock], true end
 
     Tz = [first_order_solution[:,1:T.nPast_not_future_and_mixed] zeros(T.nVars) first_order_solution[:,T.nPast_not_future_and_mixed+1:end]]
 
@@ -254,14 +255,14 @@ end
         aug_state = [state[T.past_not_future_and_mixed_idx]
                     1
                     shock]
-        return Tz * aug_state + second_order_solution * kron(aug_state, aug_state) / 2
+        return Tz * aug_state + second_order_solution * kron(aug_state, aug_state) / 2, true
     end
 
     pruned_second_order_state_update = function(pruned_states::Vector{Vector{Float64}}, shock::Vector{Float64})
         aug_state₁ = [pruned_states[1][RBC_CME.constants.post_model_macro.past_not_future_and_mixed_idx]; 1; shock]
         aug_state₂ = [pruned_states[2][RBC_CME.constants.post_model_macro.past_not_future_and_mixed_idx]; 0; zero(shock)]
         
-        return [Tz * aug_state₁, Tz * aug_state₂ + second_order_solution * ℒ.kron(aug_state₁, aug_state₁) / 2]
+        return [Tz * aug_state₁, Tz * aug_state₂ + second_order_solution * ℒ.kron(aug_state₁, aug_state₁) / 2], true
     end
 
     third_order_state_update = function(state::Vector{Float64}, shock::Vector{Float64})
@@ -269,7 +270,7 @@ end
                         1
                         shock]
 
-        return Tz * aug_state + second_order_solution * kron(aug_state, aug_state) / 2 + third_order_solution * kron(kron(aug_state,aug_state),aug_state) / 6
+        return Tz * aug_state + second_order_solution * kron(aug_state, aug_state) / 2 + third_order_solution * kron(kron(aug_state,aug_state),aug_state) / 6, true
     end
 
     pruned_third_order_state_update = function(pruned_states::Vector{Vector{Float64}}, shock::Vector{Float64})
@@ -280,7 +281,7 @@ end
         
         kron_aug_state₁ = ℒ.kron(aug_state₁, aug_state₁)
 
-        return [Tz * aug_state₁, Tz * aug_state₂ + second_order_solution * kron_aug_state₁ / 2, Tz * aug_state₃ + second_order_solution * ℒ.kron(aug_state₁̂, aug_state₂) + third_order_solution * ℒ.kron(kron_aug_state₁,aug_state₁) / 6]
+        return [Tz * aug_state₁, Tz * aug_state₂ + second_order_solution * kron_aug_state₁ / 2, Tz * aug_state₃ + second_order_solution * ℒ.kron(aug_state₁̂, aug_state₂) + third_order_solution * ℒ.kron(kron_aug_state₁,aug_state₁) / 6], true
     end
 
 
