@@ -175,4 +175,40 @@ sample_pigeons = mean(samps).nt.mean
     @test isapprox(sample_pigeons[1:9], [0.40248024934137033, 0.9905235783816697, 0.004618184988033483, 1.014268215459915, 0.8459140293740781, 0.6851143053372912, 0.0025570276255960107, 0.01373547787288702, 0.003343985776134218], rtol = 1e-2)
 end
 
+# ---------------------------------------------------------------------------
+# Estimate the standard deviations of the shocks before and after a break point.
+# ---------------------------------------------------------------------------
+changing_parameters = indexin(["z_e_a", "z_e_m"], get_parameters(FS2000))
+
+Turing.@model function FS2000_break_point_function(data, m, break_points, changing_parameters, on_failure_loglikelihood)
+    all_params ~ Turing.product_distribution(dists)
+    params_after_break ~ Turing.product_distribution(dists[changing_parameters])
+
+    all_params_after_break = copy(all_params)
+    all_params_after_break[changing_parameters] = params_after_break
+
+    Turing.@addlogprob! get_loglikelihood(m,
+                                          data,
+                                          hcat(all_params, all_params_after_break),
+                                          break_points = break_points,
+                                          on_failure_loglikelihood = on_failure_loglikelihood)
+end
+
+FS2000_lp_break_point = Pigeons.TuringLogPotential(FS2000_break_point_function(data, FS2000, [100], changing_parameters, -floatmax(Float64)+1e10))
+
+pt_break_point = @time Pigeons.pigeons(target = FS2000_lp_break_point,
+            record = [Pigeons.traces; Pigeons.round_trip; Pigeons.record_default()],
+            n_chains = 1,
+            n_rounds = 7,
+            seed = PIGEONS_SEED,
+            multithreaded = false)
+
+sample_pigeons_break_point = mean(MCMCChains.Chains(pt_break_point)).nt.mean
+println("Mean variable values (Pigeons, break point): $(sample_pigeons_break_point)")
+
+@testset "Pigeons Estimation results (break point)" begin
+    @test length(sample_pigeons_break_point) >= 11
+    @test all(isfinite, sample_pigeons_break_point[1:11])
+end
+
 plot_model_estimates(FS2000, data, parameters = sample_pigeons)

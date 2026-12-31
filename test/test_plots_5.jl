@@ -76,6 +76,16 @@ Random.seed!(1)
 
     plot_model_estimates!(Smets_Wouters_2007, data_rekey, parameters = [:csadjcost => 5, :calfa => 0.24])
 
+
+    # weaker response of monetary policy to inflation until 1979Q3
+    monetary_policy_break = KeyedArray([1.5 2.0], Parameters = [:crpi], Periods = [Date(1960, 1, 1), Date(1979, 10, 1)])
+
+    plot_model_estimates(Smets_Wouters_2007, data_rekey, parameters = monetary_policy_break)
+
+    plot_model_estimates!(Smets_Wouters_2007, data_rekey, parameters = Dict(Date(1979, 10, 1) => :crpi => 2.0))
+
+    plot_shock_decomposition(Smets_Wouters_2007, data_rekey, parameters = monetary_policy_break)
+
     # FS2000 model and data  
     include("../models/FS2000.jl")
 
