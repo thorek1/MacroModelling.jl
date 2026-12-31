@@ -1414,6 +1414,9 @@ nonlinearities (only with pruning and without `marginal_contribution`), the brea
 difference between the paths with and without this shock, both with break points. The contribution of the break points is the path
 without shocks which starts in the steady state. With `marginal_contribution` the contributions of the shocks are their Aumann-Shapley
 values, which include their share of the nonlinearities. The sum of all is then the path which the estimated shocks imply.
+
+With `filter = :filter_free` the shocks are given by `filter_free_shocks` and the model starts in `initial_state`. The effects of the
+initial state and of the warmup shocks are part of the initial values.
 """
 @unstable function filter_data_with_break_points(𝓂::ℳ,
                                 data::KeyedArray,
@@ -1429,8 +1432,12 @@ values, which include their share of the nonlinearities. The sum of all is then 
                                 shock_decomposition::Bool,
                                 marginal_contribution::Bool,
                                 particle_options::NamedTuple,
+                                filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = default_initial_state(),
                                 opts::CalculationOptions)
     warn_unused_measurement_error(filter, measurement_error)
+
+    filter_free = filter == :filter_free
 
     T = 𝓂.constants.post_model_macro
 
@@ -1458,6 +1465,14 @@ values, which include their share of the nonlinearities. The sum of all is then 
     variables = zeros(T.nVars, n_periods)
     shocks = zeros(T.nExo, n_periods)
     standard_deviations = zeros(0, 0)
+    warmup_shocks = zeros(T.nExo, filter ∈ (:inversion, :filter_free) ? max(warmup_iterations - 1, 0) : 0)
+
+    if filter_free
+        given_shocks = align_filter_free_shocks(filter_free_shocks, T.exo, size(data, 2), period_range, warmup_iterations)
+        n_warm = size(warmup_shocks, 2)
+        warmup_shocks .= given_shocks[:, 1:n_warm]
+        shocks .= given_shocks[:, n_warm + 1:end]
+    end
 
     NSSS_by_regime = Vector{Float64}[]
     reference_steady_states = Vector{Float64}[]
@@ -1465,7 +1480,6 @@ values, which include their share of the nonlinearities. The sum of all is then 
     𝐁ᵉ = Matrix{Float64}[]
     P₁ = zeros(T.nVars, T.nVars)
     final_states = Any[]
-    warmup_shocks = zeros(T.nExo, filter == :inversion ? max(warmup_iterations - 1, 0) : 0)
 
     # solution matrices of all regimes, for the filters and decompositions which need them at the same time
     solutions = RegimeSolution{Float64, algorithm == :first_order ? Matrix{Float64} : Vector{AbstractMatrix{Float64}}}[]
@@ -1480,7 +1494,7 @@ values, which include their share of the nonlinearities. The sum of all is then 
             data_in_deviations[:, regime_periods[k]] .-= NSSS[obs_idx]
         end
 
-        if filter ∉ (:kalman, :inversion) || marginal_contribution
+        if filter ∉ (:kalman, :inversion, :filter_free) || marginal_contribution
             solution, solved = solve_regime(algorithm, copy(𝓂.parameter_values), 𝓂, opts)
 
             @assert solved "Could not solve the model for the parameters which apply from period $(regimes[k][1]) onwards."
@@ -1499,18 +1513,20 @@ values, which include their share of the nonlinearities. The sum of all is then 
                     initial_covariance == :diagonal ? 10.0 * ℒ.I(T.nVars) :
                     calculate_covariance(𝓂.parameter_values, 𝓂, opts = opts)[1]
             end
-        elseif filter == :inversion
-            state = k == 1 ?
-                adjust_initial_state(default_initial_state(), algorithm, 𝓂, SSS_delta, reference_steady_state) :
-                shift_state(final_states[k - 1], NSSS_by_regime[k - 1] - NSSS)
+        elseif filter == :inversion || filter_free
+            state = k > 1 ? shift_state(final_states[k - 1], NSSS_by_regime[k - 1] - NSSS) :
+                filter_free ? filter_free_start(𝓂, Val(algorithm), initial_state, opts)[1] :
+                adjust_initial_state(default_initial_state(), algorithm, 𝓂, SSS_delta, reference_steady_state)
 
-            _, regime_shocks, _, _ = filter_data_with_model(𝓂, data_in_deviations[:, regime_periods[k]], Val(algorithm), Val(:inversion);
-                                                            starting_state = state,
-                                                            warmup_iterations = k == 1 ? warmup_iterations : 0,
-                                                            warmup_shocks_buffer = k == 1 ? warmup_shocks : zeros(0, 0),
-                                                            opts = opts)
+            if !filter_free
+                _, regime_shocks, _, _ = filter_data_with_model(𝓂, data_in_deviations[:, regime_periods[k]], Val(algorithm), Val(:inversion);
+                                                                starting_state = state,
+                                                                warmup_iterations = k == 1 ? warmup_iterations : 0,
+                                                                warmup_shocks_buffer = k == 1 ? warmup_shocks : zeros(0, 0),
+                                                                opts = opts)
 
-            shocks[:, regime_periods[k]] = regime_shocks
+                shocks[:, regime_periods[k]] = regime_shocks
+            end
 
             state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
 
@@ -1542,7 +1558,7 @@ values, which include their share of the nonlinearities. The sum of all is then 
         variables, standard_deviations, shocks = smooth ?
             kalman_smoother_with_break_points(𝐀, 𝐁ᵉ, regime_per_period, filtered) :
             kalman_filtered_estimates(𝐁ᵉ, regime_per_period, filtered)
-    elseif filter != :inversion
+    elseif filter ∉ (:inversion, :filter_free)
         H = resolve_measurement_error(filter, measurement_error, collect(trimmed_data))
 
         assert_filter_supports_data(filter, H, build_obs_index(observations)[1], length(observables))
@@ -1557,7 +1573,8 @@ values, which include their share of the nonlinearities. The sum of all is then 
 
     decomposition = shock_decomposition ?
         break_point_shock_decomposition(𝓂, regimes, regime_periods, variables + steady_states .- reference_steady_states[1], shocks, NSSS_by_regime, reference_steady_states[1];
-                                        algorithm = algorithm, warmup_shocks = warmup_shocks, solutions = marginal_contribution ? solutions : nothing, opts = opts) :
+                                        algorithm = algorithm, warmup_shocks = filter_free ? zeros(T.nExo, 0) : warmup_shocks,
+                                        solutions = marginal_contribution ? solutions : nothing, keep_variables = filter_free, opts = opts) :
         zeros(0, 0, 0)
 
     return (; variables, shocks, standard_deviations, decomposition, data_in_deviations, steady_states,
@@ -1577,6 +1594,7 @@ end
                                 algorithm::Symbol,
                                 warmup_shocks::Matrix{Float64},
                                 solutions::Union{Nothing, Vector{<:RegimeSolution}},
+                                keep_variables::Bool,
                                 opts::CalculationOptions)
     T = 𝓂.constants.post_model_macro
     pruning = is_pruned(algorithm)
@@ -1620,9 +1638,12 @@ end
     contributions = paths[:, 1:T.nExo, :] .- break_point_path
 
     if !isnothing(solutions)
-        # The estimates of most filters are not on a path of the model. The decomposition is of the path which the shocks imply.
-        variables = paths[:, end, :]
-        contributions = marginal_shock_contributions(algorithm, solutions, regime_periods, shocks, warmup_shocks, variables, NSSS_by_regime, initial_steady_state, T, opts)
+        implied_path = paths[:, end, :]
+        contributions = marginal_shock_contributions(algorithm, solutions, regime_periods, shocks, warmup_shocks, implied_path, NSSS_by_regime, initial_steady_state, T, opts)
+
+        # The estimates of most filters are not on a path of the model. The decomposition is then of the path which the shocks imply.
+        # For given shocks the estimates are kept and the difference belongs to the initial values.
+        if !keep_variables variables = implied_path end
     elseif pruning
         nonlinearities = paths[:, end:end, :] - break_point_path - sum(contributions, dims = 2)
         contributions = cat(contributions, nonlinearities, dims = 2)

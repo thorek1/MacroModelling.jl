@@ -235,9 +235,11 @@ If occasionally binding constraints are present in the model, they are not taken
 # Arguments
 - $MODEL®
 - $DATA®
+- $FILTER_FREE_SHOCKS®
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $FILTER_FREE_INITIAL_STATE®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
 - $ALGORITHM®
@@ -308,6 +310,8 @@ And data, 4×2×40 Array{Float64, 3}:
 """
 @unstable function get_shock_decomposition(𝓂::ℳ,
                                 data::KeyedArray{D};
+                                filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                 parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -346,7 +350,9 @@ And data, 4×2×40 Array{Float64, 3}:
                                     sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+
+    @assert filter != :filter_free || algorithm ∉ (:second_order, :third_order) "The shock decomposition is not available for `algorithm = :$(algorithm)`. Choose `:first_order`, `:pruned_second_order`, or `:pruned_third_order`."
 
     if marginal_contribution && !pruning
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
@@ -357,6 +363,8 @@ And data, 4×2×40 Array{Float64, 3}:
         estimates = filter_data_with_break_points(𝓂, data, parameters;
                                                     algorithm = algorithm,
                                                     filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
                                                     steady_state_function = steady_state_function,
                                                     data_in_levels = data_in_levels,
                                                     warmup_iterations = warmup_iterations,
@@ -409,6 +417,9 @@ And data, 4×2×40 Array{Float64, 3}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         extra_kw = merge(extra_kw, (; initial_covariance))
     end
+    if !isnothing(filter_free_shocks)
+        extra_kw = merge(extra_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
+    end
     ensure_name_display_constants!(𝓂)
     axis1 = 𝓂.constants.post_complete_parameters.var_axis
     exo_axis = 𝓂.constants.post_complete_parameters.exo_axis_with_subscript
@@ -457,9 +468,11 @@ If occasionally binding constraints are present in the model, they are not taken
 # Arguments
 - $MODEL®
 - $DATA®
+- $FILTER_FREE_SHOCKS®
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $FILTER_FREE_INITIAL_STATE®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -509,6 +522,8 @@ And data, 1×40 Matrix{Float64}:
 """
 @unstable function get_estimated_shocks(𝓂::ℳ,
                             data::KeyedArray{D};
+                            filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                            initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                             parameters::Union{ParameterType, BreakPointType} = nothing,
                             steady_state_function::SteadyStateFunctionType = missing,
                             algorithm::Symbol = DEFAULT_ALGORITHM, 
@@ -546,12 +561,14 @@ And data, 1×40 Matrix{Float64}:
                             sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
 
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
                                                     algorithm = algorithm,
                                                     filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
                                                     steady_state_function = steady_state_function,
                                                     data_in_levels = data_in_levels,
                                                     warmup_iterations = warmup_iterations,
@@ -611,6 +628,9 @@ And data, 1×40 Matrix{Float64}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         particle_kw = merge(particle_kw, (; initial_covariance))
     end
+    if !isnothing(filter_free_shocks)
+        particle_kw = merge(particle_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
+    end
 
     variables, shocks, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), 
                                                                                     warmup_iterations = warmup_iterations, 
@@ -637,9 +657,11 @@ If occasionally binding constraints are present in the model, they are not taken
 # Arguments
 - $MODEL®
 - $DATA®
+- $FILTER_FREE_SHOCKS®
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $FILTER_FREE_INITIAL_STATE®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -693,6 +715,8 @@ And data, 4×40 Matrix{Float64}:
 """
 @unstable function get_estimated_variables(𝓂::ℳ,
                                 data::KeyedArray{D};
+                                filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                 parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM, 
@@ -731,12 +755,14 @@ And data, 4×40 Matrix{Float64}:
                                 sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                 lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_filtering_options(filter, smooth, algorithm, false, warmup_iterations)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
 
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
                                                     algorithm = algorithm,
                                                     filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
                                                     steady_state_function = steady_state_function,
                                                     data_in_levels = data_in_levels,
                                                     warmup_iterations = warmup_iterations,
@@ -796,6 +822,9 @@ And data, 4×40 Matrix{Float64}:
        filter == :cubic_kalman || filter ∈ PARTICLE_FILTERS
         particle_kw = merge(particle_kw, (; initial_covariance))
     end
+    if !isnothing(filter_free_shocks)
+        particle_kw = merge(particle_kw, filter_free_keywords(𝓂, data, filter_free_shocks, initial_state, warmup_iterations))
+    end
 
     variables, shocks, standard_deviations, decomposition = filter_data_with_model(𝓂, data_in_deviations, Val(algorithm), Val(filter), 
                                                                                     warmup_iterations = warmup_iterations, 
@@ -823,10 +852,12 @@ docstrings of `get_estimated_variables` and `get_estimated_shocks` for details.
 # Arguments
 - $MODEL®
 - $DATA®
+- $FILTER_FREE_SHOCKS®
 
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $FILTER_FREE_INITIAL_STATE®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -881,6 +912,8 @@ And data, 5×40 Matrix{Float64}:
 """
 @unstable function get_model_estimates(𝓂::ℳ,
                              data::KeyedArray{D};
+                             filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
+                             initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                              parameters::Union{ParameterType, BreakPointType} = nothing,
                              steady_state_function::SteadyStateFunctionType = missing,
                              algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -909,6 +942,8 @@ And data, 5×40 Matrix{Float64}:
                              use_workspaces::Bool = DEFAULT_USE_WORKSPACES)::KeyedArray where {D <: Union{Missing,Nothing,Real}}
 
     vars = get_estimated_variables(𝓂, data;
+                                   filter_free_shocks = filter_free_shocks,
+                                   initial_state = initial_state,
                                    parameters = parameters,
                                    steady_state_function = steady_state_function,
                                    algorithm = algorithm,
@@ -926,6 +961,8 @@ And data, 5×40 Matrix{Float64}:
                                    use_workspaces = use_workspaces)
 
     shks = get_estimated_shocks(𝓂, data;
+                                filter_free_shocks = filter_free_shocks,
+                                initial_state = initial_state,
                                 parameters = parameters,
                                 steady_state_function = steady_state_function,
                                 algorithm = algorithm,
@@ -5206,7 +5243,7 @@ The filter-free primal path and its analytical reverse-mode `rrule` are implemen
 - If fully unobserved leading or trailing periods are discarded, any separately supplied shock path and any matrix-valued `measurement_error_std` input are aligned to the retained sample automatically.
 - `parameter_values` [Type: `Vector`]: Parameter values.
 - `shocks` [Type: `AbstractMatrix`]: Matrix of latent structural shocks with shape `nExo × (T + max(warmup_iterations - 1, 0))`, where `T` matches the number of observations in `data`. When `warmup_iterations > 1`, the leading `warmup_iterations - 1` shock columns are used only to warm the latent state before the first scored observation.
-- `measurement_error_std` [Type: `Real`, `AbstractVector`, or `AbstractMatrix`]: Standard deviation(s) of the Gaussian measurement error added to each observable. Pass a scalar to use the same measurement-error std-dev on every observable, a vector of length equal to the number of observables for observable-specific std-devs, or a matrix of shape `(n_observables, n_periods)` for period-specific measurement error. If fully unobserved leading or trailing periods are discarded, matrix-valued inputs are trimmed to the same retained sample automatically.
+- `measurement_error_std` [Type: `Real`, `AbstractVector`, or `AbstractMatrix`]: Standard deviation(s) of the Gaussian measurement error added to each observable. Pass a scalar to use the same measurement-error std-dev on every observable, a vector of length equal to the number of observables for observable-specific std-devs, or a matrix of shape `(n_observables, n_periods)` for period-specific measurement error. The entries follow the alphabetical order of the observables, also if the rows of the data are in a different order. If fully unobserved leading or trailing periods are discarded, matrix-valued inputs are trimmed to the same retained sample automatically.
 
 # Keyword Arguments
 - $STEADY_STATE_FUNCTION®

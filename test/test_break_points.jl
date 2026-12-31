@@ -326,6 +326,63 @@ end
         @test 𝓂.parameter_values == original_parameters
     end
 
+    @testset "Estimates for given shocks: $algorithm" for algorithm in algorithms
+        simulation, data = simulated_data(algorithm)
+        variable_names = 𝓂.constants.post_model_macro.var
+        NSSS = collect(get_steady_state(𝓂, stochastic = false, derivatives = false)(variable_names))
+
+        # the shocks of the simulation give the simulated path
+        @test maximum_gap(get_estimated_variables(𝓂, data, shocks; parameters = break_points, algorithm = algorithm), simulation) < 1e-8
+        @test maximum_gap(get_estimated_shocks(𝓂, data, shocks; parameters = break_points, algorithm = algorithm), shocks) == 0
+        @test size(get_model_estimates(𝓂, data, shocks; parameters = break_points, algorithm = algorithm)) == (length(variable_names) + 2, 35)
+
+        # two warmup periods before the data
+        given_shocks = 0.9 * hcat(shocks[:, 1:2], shocks)
+
+        deviation_states = algorithm == :pruned_second_order ? [0.02 .* NSSS, zero(NSSS)] :
+                           algorithm == :pruned_third_order ? [0.02 .* NSSS, zero(NSSS), zero(NSSS)] :
+                           [0.02 .* NSSS]
+
+        for initial_state in ([0.0], 1.02 .* NSSS, deviation_states)
+            options = (algorithm = algorithm, warmup_iterations = 3, initial_state = initial_state)
+
+            for estimate in (get_estimated_variables, get_estimated_shocks)
+                @test maximum_gap(estimate(𝓂, data, given_shocks; parameters = no_change, options...), estimate(𝓂, data, given_shocks; options...)) < 1e-8
+            end
+
+            variables = get_estimated_variables(𝓂, data, given_shocks; parameters = break_points, options...)
+
+            # the likelihood for given shocks is based on this path (it starts in the steady state)
+            if initial_state == [0.0]
+                σ = 0.02
+                residuals = collect(data) .- collect(variables([:c, :q], :))
+
+                @test isapprox(get_loglikelihood(𝓂, data, parameters_by_regime, given_shocks, σ, break_points = [12, 25], algorithm = algorithm, warmup_iterations = 3),
+                                sum(@. -log(2π) / 2 - log(σ) - abs2(residuals / σ) / 2), rtol = 1e-8)
+            end
+
+            algorithm ∈ [:second_order, :third_order] && continue
+
+            initial_steady_state = collect(get_irf(𝓂, shocks = :none, algorithm = algorithm, levels = true)[:, 1, 1])
+
+            for marginal_contribution in (algorithm == :first_order ? [false] : [false, true])
+                standard = get_shock_decomposition(𝓂, data, given_shocks; marginal_contribution = marginal_contribution, options...)
+                unchanged = get_shock_decomposition(𝓂, data, given_shocks; parameters = no_change, marginal_contribution = marginal_contribution, options...)
+
+                @test maximum_gap(standard, unchanged(:, [name for name in axiskeys(unchanged, 2) if name != :Break_points], :)) < 1e-8
+                @test maximum(abs, unchanged(:, :Break_points, :)) < 1e-10
+
+                decomposition = get_shock_decomposition(𝓂, data, given_shocks; parameters = break_points, marginal_contribution = marginal_contribution, options...)
+
+                @test maximum_gap(sum(decomposition, dims = 2)[:, 1, :], collect(variables) .- initial_steady_state) < 1e-8
+            end
+        end
+
+        @test_throws AssertionError get_estimated_variables(𝓂, data, shocks[:, 1:5]; parameters = break_points, algorithm = algorithm)
+        @test_throws AssertionError get_estimated_variables(𝓂, data, shocks[1:1, :]; parameters = break_points, algorithm = algorithm)
+        @test 𝓂.parameter_values == original_parameters
+    end
+
     @testset "Estimates: filtered instead of smoothed" begin
         _, data = simulated_data(:first_order)
 
@@ -477,6 +534,12 @@ end
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shocks = :eps_z, shock_decomposition = true, options...))
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = false, presample_periods = 3, options...))
         @test !isempty(plot_model_estimates!(𝓂, data; forecast_periods = 5, options...))
+
+        # given shocks instead of a filter, and the band of the measurement error around the data
+        @test !isempty(plot_model_estimates(𝓂, data, shocks, 0.01; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...))
+        @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, options...))
+        @test !isempty(plot_model_estimates!(𝓂, data, shocks; parameters = break_points, options...))
+        @test !isempty(plot_shock_decomposition(𝓂, data; filter_free_shocks = shocks, parameters = break_points, options...))
 
         @test !isempty(plot_conditional_forecast(𝓂, conditions; parameters = break_points, conditions_in_levels = false, options...))
         @test !isempty(plot_conditional_forecast!(𝓂, conditions; conditions_in_levels = false, options...))

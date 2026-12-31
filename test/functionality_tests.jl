@@ -143,6 +143,18 @@ function check_break_points(m; algorithm = :first_order, filters = [:inversion],
             filter == :kalman && get_estimated_variable_standard_deviations(m, data; parameters = parameters)
         end
 
+        # given shocks instead of a filter
+        shock_path = get_estimated_shocks(m, data; options...)
+
+        for estimate in (get_estimated_variables, get_estimated_shocks)
+            @test check_isapprox(estimate(m, data, shock_path; algorithm = algorithm), estimate(m, data, shock_path; algorithm = algorithm, parameters = no_change), rtol = 1e-6)
+        end
+
+        for parameters in break_points
+            get_model_estimates(m, data, shock_path; algorithm = algorithm, parameters = parameters)
+            algorithm in [:second_order, :third_order] || get_shock_decomposition(m, data, shock_path; algorithm = algorithm, parameters = parameters)
+        end
+
         standard(x) = get_loglikelihood(m, data, x; options...)
         unchanged(x) = get_loglikelihood(m, data, hcat(x, x); break_points = [10], options...)
 
@@ -170,6 +182,11 @@ function check_break_points(m; algorithm = :first_order, filters = [:inversion],
                     plot_model_estimates(m, data, algorithm = algorithm, filter = filter, parameters = parameters)
                     plot_model_estimates!(m, data, algorithm = algorithm, filter = filter)
                 end
+
+                shock_path = get_estimated_shocks(m, data, algorithm = algorithm)
+
+                plot_model_estimates(m, data, shock_path, 0.01, algorithm = algorithm, parameters = parameters)
+                plot_model_estimates!(m, data, shock_path, algorithm = algorithm)
             end
 
             @test m.parameter_values == old_params
@@ -630,6 +647,29 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
                                             data_in_levels = false,
                                             shock_decomposition = true,
                                             forecast_periods = forecast_periods)
+                end
+            end
+
+            # Test filter-free shock paths and measurement error bands
+            nExo = length(m.constants.post_model_macro.exo)
+            
+            for shock_path in [zeros(nExo, size(data, 2)), get_estimated_shocks(m, data, algorithm = algorithm, data_in_levels = false)]
+                clear_solution_caches!(m, algorithm)
+
+                plot_model_estimates(m, data, shock_path,
+                                        algorithm = algorithm, 
+                                        data_in_levels = false)
+
+                for measurement_error_std in [0.01, fill(0.01, size(data, 1)), fill(0.01, size(data))]
+                    plot_model_estimates(m, data, shock_path, measurement_error_std,
+                                            algorithm = algorithm, 
+                                            data_in_levels = false,
+                                            presample_periods = 3)
+
+                    plot_model_estimates!(m, data_in_levels, shock_path, 2 * measurement_error_std,
+                                            algorithm = algorithm, 
+                                            data_in_levels = true,
+                                            forecast_periods = 6)
                 end
             end
         end

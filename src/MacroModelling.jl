@@ -188,6 +188,7 @@ include("./filter/particle.jl")
 include("./filter/quadratic_kalman.jl")
 include("./filter/cubic_kalman.jl")
 include("./filter/ivashchenko_kalman.jl")
+include("./filter/filter_free.jl")
 include("./filter/break_points.jl")
 
 
