@@ -7,6 +7,7 @@ import Random
 import FiniteDifferences
 import ForwardDiff
 import Zygote
+using DelimitedFiles: readdlm
 
 @testset verbose = true "Break points" begin
     @model RBC_break_points begin
@@ -240,6 +241,18 @@ end
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12])
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [25, 12])
         @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime[2:end, :], break_points = [12, 25])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, permutedims(parameters_by_regime), break_points = [12, 25])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12, 12])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [1, 25])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12, 36])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [12.5, 25])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, break_points = [Dates.Date(2000, 1, 1), 25])
+        @test_throws AssertionError get_loglikelihood(𝓂, data, parameters_by_regime, zeros(1, 5), 0.01, break_points = [12, 25])
+
+        out_of_bounds = copy(parameters_by_regime)
+        out_of_bounds[get_parameters(𝓂) .== "α", 2] .= 0.95
+        @test get_loglikelihood(𝓂, data, out_of_bounds, break_points = [12, 25]) == -Inf
+        @test 𝓂.parameter_values == original_parameters
     end
 
     @testset "Estimates: $algorithm, $filter" for (algorithm, filter) in [(:first_order, :kalman), (:first_order, :inversion), (:pruned_second_order, :inversion), (:second_order, :inversion), (:pruned_third_order, :inversion), (:third_order, :inversion)]
@@ -502,4 +515,33 @@ end
 
     unconstrained = get_irf(𝓂, shocks = shocks, periods = 5, levels = true, ignore_obc = true, parameters = Dict(6 => :R̄ => 0.99))
     @test minimum(unconstrained(:R, :, :)) < 0.99
+end
+
+
+# The Kalman filter has to stay stable over a long sample in a large model
+@testset verbose = true "Break points with Smets and Wouters (2007)" begin
+    include("../models/Smets_Wouters_2007.jl")
+
+    𝓂 = Smets_Wouters_2007
+    original_parameters = copy(𝓂.parameter_values)
+
+    raw_data, header = readdlm("data/usmodel.csv", ',', header = true)
+    columns = indexin(["dy", "dc", "dinve", "labobs", "pinfobs", "dw", "robs"], strip.(vec(header)))
+    data = KeyedArray(Float64.(raw_data[47:230, columns])', Variables = [:dy, :dc, :dinve, :labobs, :pinfobs, :dwobs, :robs], Periods = 1:184) # 1960Q1-2004Q4
+
+    standard(x) = get_loglikelihood(𝓂, data, x)
+    unchanged(x) = get_loglikelihood(𝓂, data, hcat(x, x), break_points = [80])
+
+    @test isapprox(unchanged(original_parameters), standard(original_parameters), rtol = 1e-8)
+    @test isapprox(Zygote.gradient(unchanged, original_parameters)[1], Zygote.gradient(standard, original_parameters)[1], rtol = 1e-6)
+
+    no_change = Dict(80 => :crpi => original_parameters[get_parameters(𝓂) .== "crpi"][1])
+
+    for f in (get_estimated_variables, get_estimated_shocks)
+        @test isapprox(collect(f(𝓂, data, parameters = no_change)), collect(f(𝓂, data)), rtol = 1e-6)
+    end
+
+    # stronger response of monetary policy to inflation after 1979Q3
+    @test all(isfinite, get_estimated_shocks(𝓂, data, parameters = Dict(80 => :crpi => 2.0)))
+    @test 𝓂.parameter_values == original_parameters
 end

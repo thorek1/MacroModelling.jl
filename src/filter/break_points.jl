@@ -99,7 +99,11 @@ function kalman_filter_with_break_points(𝐀::Vector{Matrix{R}},
             n_obs_total += length(idx)
         end
 
-        push!(filtered, KalmanPeriod{R}(rows, u, P, K, iF, w, P - K * CP))
+        # rounding errors which are not symmetric grow over time in models with (near) unit roots
+        P⁺ = P - K * CP
+        P⁺ = (P⁺ + P⁺') / 2
+
+        push!(filtered, KalmanPeriod{R}(rows, u, P, K, iF, w, P⁺))
     end
 
     return -(loglik + n_obs_total * log(2π)) / 2, true, filtered
