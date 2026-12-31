@@ -246,7 +246,7 @@ function plot_model_estimates!   end
 function plot_solution!  end
 
 for f in (:plot_irf, :plot_solution, :plot_conditional_forecast, :plot_conditional_variance_decomposition, :plot_model_estimates)
-    text = "`$f` is available once `StatsPlots` is loaded. Run `import StatsPlots` (install it once with `using Pkg; Pkg.add(\"StatsPlots\")`) and then `?$f` for the full documentation."
+    text = "`$f` requires the package `StatsPlots`: run `import StatsPlots` before the first plot (install it once with `using Pkg; Pkg.add(\"StatsPlots\")`). `?$f` shows all options once `StatsPlots` is loaded."
     @eval @doc $text $f
 end
 
