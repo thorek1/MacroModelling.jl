@@ -224,6 +224,29 @@ Random.seed!(1)
     plot_solution!(Smets_Wouters_2007, :y, algorithm = :second_order, variables = [:y, :k, :c])
 
 
+    # The largest error and one plot per selected equation
+    @test length(plot_solution_error(FS2000, :k, plots_per_page = 1, equations = "P[1]")) == 1 + count(eq -> occursin("P[1]", string(eq)), get_dynamic_equations(FS2000))
+
+    plot_solution_error(FS2000, :k)
+
+    plot_solution_error!(FS2000, :k, algorithm = :second_order)
+
+    plot_solution_error!(FS2000, :k, algorithm = :pruned_third_order, parameters = :alp => 0.36, label = "alp = 0.36", caching = false, use_workspaces = false)
+
+    # One equation: no plot of the largest error
+    @test length(plot_solution_error(FS2000, "k", equations = 1, quadrature_nodes = 3, rename_dictionary = Dict(:k => "Capital", :c => "Consumption"))) == 1
+
+    @test length(plot_solution_error!(FS2000, :y, equations = 1:2, σ = 1)) == 2
+
+    @test_throws AssertionError plot_solution_error(FS2000, :c)
+    @test_throws AssertionError plot_solution_error(FS2000, :k, equations = 1000)
+    @test_throws AssertionError plot_solution_error(FS2000, :k, equations = :not_a_variable)
+
+    plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
+
+    plot_solution_error!(FS2000, :y, equations = :y)
+
+
     # tol-only and tol-varying tests (struct and NamedTuple formulations)
     plot_model_estimates(Smets_Wouters_2007, data,
         tol = Tolerances(nsss = NsssTolerances(acceptance_tol = 1e-10)))

@@ -168,6 +168,7 @@ include("pruned_third_order_moments.jl")
 include("./steady_state/stochastic_steady_state.jl")
 include("piecewise_perturbation.jl")
 include("impulse_response_function.jl")
+include("solution_errors.jl")
 
 include("./algorithms/preconditioner.jl")
 include("./algorithms/sylvester.jl")
@@ -187,10 +188,10 @@ include("./filter/ivashchenko_kalman.jl")
 
 export @model, @parameters, solve!
 
-export plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_solution, plot_simulation, plot_girf #, plot
+export plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_solution, plot_solution_error, plot_simulation, plot_girf #, plot
 export plot_conditional_forecast, plot_conditional_variance_decomposition, plot_forecast_error_variance_decomposition, plot_fevd, plot_model_estimates, plot_shock_decomposition
 export plotlyjs_backend, gr_backend
-export plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!
+export plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!, plot_solution_error!
 
 export Normal, Beta, Cauchy, Gamma, InverseGamma
 
@@ -228,6 +229,7 @@ function plot_conditional_forecast  end
 function plot_model_estimates   end
 function plot_shock_decomposition   end
 function plot_solution  end
+function plot_solution_error  end
 function plot_conditional_variance_decomposition    end
 function plot_forecast_error_variance_decomposition end
 function plot_fevd  end
@@ -243,6 +245,7 @@ function plot_simulation!    end
 function plot_conditional_forecast!  end
 function plot_model_estimates!   end
 function plot_solution!  end
+function plot_solution_error!  end
 
 # TuringExt
 
