@@ -2,8 +2,8 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_estimation_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType, solution_errors, dynamic_equation_variables, parse_filter_term, expr_contains, invalidate_cache_validity!, fresh_workspaces
-import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_EQUATION_SELECTION, DEFAULT_QUADRATURE_NODES, DEFAULT_DIMENSIONLESS_FLAG, DEFAULT_ERROR_TYPE, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_estimation_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType, solution_errors, dynamic_equation_variables, solution_error_equations, summarise_errors, parse_filter_term, expr_contains, invalidate_cache_validity!, fresh_workspaces
+import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_EQUATION_SELECTION, DEFAULT_QUADRATURE_NODES, DEFAULT_DIMENSIONLESS_FLAG, DEFAULT_ERROR_TYPE, DEFAULT_EULER_ERRORS_FLAG, EXACT_SOLUTION_ERROR, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
 import LaTeXStrings
@@ -4797,8 +4797,6 @@ function plot_solution!(𝓂::ℳ,
 end
 
 
-# Errors below this value at all states are rounding errors: the solution is exact.
-const EXACT_SOLUTION_ERROR = 1e-12
 
 # Equations in the plot titles have at most two lines of this length.
 const EQUATION_TITLE_LINE = 34
@@ -4836,29 +4834,13 @@ function equation_text(equation::Expr, rename_dictionary::AbstractDict)::String
 end
 
 # Positions of the selected equations in `get_dynamic_equations(𝓂)`.
-function parse_equations_input(equations::Union{Symbol,String,Int,AbstractVector{Int}}, 𝓂::ℳ)::Vector{Int}
-    dynamic = get_dynamic_equations(𝓂)
-
-    equations == :all && return collect(eachindex(dynamic))
-
-    if equations isa Union{Symbol,String}
-        name, pattern = parse_filter_term(equations)
-        selected = findall(equation -> expr_contains(equation, name, pattern), dynamic)
-        @assert !isempty(selected) "No equation contains $equations. Use `get_dynamic_equations` to list the equations."
-        return selected
-    end
-
-    selected = unique(vcat(equations))
-    @assert !isempty(selected) && all(in(eachindex(dynamic)), selected) "Invalid equations. Choose from 1 to $(length(dynamic)). Use `get_dynamic_equations` to list the equations."
-    return selected
-end
-
-
 """
 $(SIGNATURES)
 Plot the approximation error of the solution of the model around the relevant steady state (see [`plot_solution`](@ref) for the solution itself).
 
 A perturbation solution solves the equations of the model exactly only close to the non-stochastic steady state. Each plot shows for one equation how far the solution is from solving it, against the past value of the chosen state (defined in `state`). All other (non-chosen) states remain in the relevant steady state and there are no shocks in the present period. The first three plots show the largest, the mean and the median error over the equations which have a plot of their own (if there are several equations).
+
+By default (`euler_errors = true`) the plots show Euler errors: the errors of the equations with expectations. The solution gives as many variables as there are such equations, as a policy function, and all other variables of the present and the next period follow exactly from the equations without expectations (for example capital from the resource constraint). With `euler_errors = false` all variables come from the solution, which then solves the equations without expectations only approximately as well, and these are shown too.
 
 The present variables and those of the next period follow from the solution. The residual of an equation is what is left of it (written as an expression that is equal to 0), with the expectation over the shocks of the next period taken by numerical integration (see `quadrature_nodes`).
 
@@ -4876,10 +4858,11 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - $MODEL®
 - `state` [Type: `Union{Symbol,String}`]: state variable to be shown on x-axis.
 # Keyword Arguments
-- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
+- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, these are the equations with expectations (all equations with `euler_errors = false`), and equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
 - $ALGORITHM®
 - `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
 - `error_type` [Default: `:total`, Type: `Symbol`]: part of the error to show. `:total`, `:approximation` (the error without risk), or `:risk` (the rest of the total error). See [`plot_solution_error`](@ref).
+- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations, and show only those equations.
 - `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
 - `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
 - $PARAMETERS®
@@ -4956,10 +4939,11 @@ Errors of the same equation are shown in the same plot, also if the equation is 
 - $MODEL®
 - `state` [Type: `Union{Symbol,String}`]: state variable to be shown on x-axis.
 # Keyword Arguments
-- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
+- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, these are the equations with expectations (all equations with `euler_errors = false`), and equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
 - $ALGORITHM®
 - `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
 - `error_type` [Default: `:total`, Type: `Symbol`]: part of the error to show. `:total`, `:approximation` (the error without risk), or `:risk` (the rest of the total error). See [`plot_solution_error`](@ref).
+- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations, and show only those equations.
 - `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
 - `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
 - $PARAMETERS®
@@ -5022,6 +5006,7 @@ function plot_solution_error!(𝓂::ℳ,
                         quadrature_nodes::Union{Symbol,Int} = DEFAULT_QUADRATURE_NODES,
                         dimensionless::Bool = DEFAULT_DIMENSIONLESS_FLAG,
                         error_type::Symbol = DEFAULT_ERROR_TYPE,
+                        euler_errors::Bool = DEFAULT_EULER_ERRORS_FLAG,
                         parameters::ParameterType = nothing,
                         steady_state_function::SteadyStateFunctionType = missing,
                         ignore_obc::Bool = DEFAULT_IGNORE_OBC,
@@ -5063,7 +5048,7 @@ function plot_solution_error!(𝓂::ℳ,
 
     @assert error_type ∈ [:total, :approximation, :risk] "Invalid error type. Choose one of: :total, :approximation, :risk"
 
-    equation_numbers = parse_equations_input(equations, 𝓂)
+    equation_numbers = solution_error_equations(equations, euler_errors, 𝓂)
 
     ignore_obc, _ = process_ignore_obc_flag(ignore_obc, 𝓂)
 
@@ -5098,7 +5083,7 @@ function plot_solution_error!(𝓂::ℳ,
         end
     end
 
-    errors_of(risk) = solution_errors(𝓂, algorithm, past_states, dimensionless = dimensionless, risk = risk, ignore_obc = ignore_obc, quadrature_nodes = quadrature_nodes, opts = opts)[equation_numbers, :]
+    errors_of(risk) = solution_errors(𝓂, algorithm, past_states, euler_errors = euler_errors, dimensionless = dimensionless, risk = risk, ignore_obc = ignore_obc, quadrature_nodes = quadrature_nodes, opts = opts)[equation_numbers, :]
 
     errors = error_type == :total ? errors_of(true) :
                 error_type == :approximation ? errors_of(false) :
@@ -5148,6 +5133,7 @@ function plot_solution_error!(𝓂::ℳ,
                  :shown => shown,
                  :errors => errors,
                  :error_type => error_type,
+                 :euler_errors => euler_errors,
                  :algorithm_label => SOLUTION_LABELS[algorithm][1],
                  :ss_label => SOLUTION_LABELS[algorithm][2],
                  :rename_dictionary => processed_rename_dictionary))
@@ -5165,20 +5151,6 @@ function plot_solution_error!(𝓂::ℳ,
 end
 
 
-# Largest (`:largest`), mean or median absolute error over the equations (rows) for each state.
-function summarise_errors(errors::AbstractMatrix{Float64}, statistic::Symbol)::Vector{Float64}
-    statistic == :largest && return vec(maximum(abs, errors, dims = 1))
-    statistic == :mean && return vec(sum(abs, errors, dims = 1)) ./ size(errors, 1)
-
-    return map(eachcol(errors)) do column
-        any(isnan, column) && return NaN
-        sorted = sort(abs.(column))
-        n = length(sorted)
-        (sorted[(n + 1) ÷ 2] + sorted[n ÷ 2 + 1]) / 2
-    end
-end
-
-
 # Generate the plots from the container of `plot_solution_error`
 function plot_solution_error_from_container(;
                                         show_plots::Bool,
@@ -5193,9 +5165,9 @@ function plot_solution_error_from_container(;
     pal = build_extended_palette(attributes_redux)
 
     diffdict, annotate_diff_input, legend_plot, show_diff_table = compare_solution_runs(solution_error_active_plot_container, pal,
-        duplicate_keys = [:parameters, :model_name, :algorithm, :ignore_obc, :tol, :state, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type],
-        compared_keys = [:run_id, :state, :parameters, :rename_dictionary, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type],
-        further_inputs = [:σ => "State range (σ)", :equations => "Equations", :quadrature_nodes => "Quadrature nodes", :dimensionless => "Dimensionless", :error_type => "Error type"])
+        duplicate_keys = [:parameters, :model_name, :algorithm, :ignore_obc, :tol, :state, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type, :euler_errors],
+        compared_keys = [:run_id, :state, :parameters, :rename_dictionary, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type, :euler_errors],
+        further_inputs = [:σ => "State range (σ)", :equations => "Equations", :quadrature_nodes => "Quadrature nodes", :dimensionless => "Dimensionless", :error_type => "Error type", :euler_errors => "Euler errors"])
 
     return_plots = []
 
