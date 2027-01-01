@@ -140,6 +140,20 @@ function prepare_stochastic_steady_state_base_terms(parameters::Vector{M},
             C)
 end
 
+# The cache of the stochastic steady state is returned together with the derivatives and
+# solution matrices. These are shared by all algorithms and may meanwhile belong to other
+# parameters, e.g. after a pruned solution was computed for a different parameter vector.
+function cached_solution_matches(caches, parameters; order::Int)
+    valid_for = caches.valid_for
+
+    return cache_valid_for_parameters(valid_for.non_stochastic_steady_state, parameters) &&
+           cache_valid_for_parameters(valid_for.jacobian, parameters) &&
+           cache_valid_for_parameters(valid_for.hessian, parameters) &&
+           cache_valid_for_parameters(valid_for.first_order_solution, parameters) &&
+           cache_valid_for_parameters(valid_for.second_order_solution, parameters) &&
+           (order < 3 || cache_valid_for_parameters(valid_for.third_order_solution, parameters))
+end
+
 function calculate_stochastic_steady_state(::Val{:second_order},
                                            parameters::Vector{M},
                                            𝓂::ℳ;
@@ -148,7 +162,8 @@ function calculate_stochastic_steady_state(::Val{:second_order},
                                            caching::Bool = true)::Tuple{Vector{M}, Bool, Vector{M}, M, Matrix{M}, SparseMatrixCSC{M, Int}, Matrix{M}, SparseMatrixCSC{M, Int}} where M
     # Cache hit: return cached SSS if valid for current parameters
     if caching && M === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.second_order_stochastic_steady_state, parameters)
+       cache_valid_for_parameters(𝓂.caches.valid_for.second_order_stochastic_steady_state, parameters) &&
+       cached_solution_matches(𝓂.caches, parameters, order = 2)
         cached_sss = 𝓂.caches.second_order_stochastic_steady_state::Vector{M}
         if !isempty(cached_sss)
             T = 𝓂.constants.post_model_macro
@@ -210,7 +225,8 @@ function calculate_stochastic_steady_state(::Val{:pruned_second_order},
                                            caching::Bool = true)::Tuple{Vector{M}, Bool, Vector{M}, M, Matrix{M}, SparseMatrixCSC{M, Int}, Matrix{M}, SparseMatrixCSC{M, Int}} where M
     # Cache hit: return cached pruned SSS if valid for current parameters
     if caching && M === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.pruned_second_order_stochastic_steady_state, parameters)
+       cache_valid_for_parameters(𝓂.caches.valid_for.pruned_second_order_stochastic_steady_state, parameters) &&
+       cached_solution_matches(𝓂.caches, parameters, order = 2)
         cached_sss = 𝓂.caches.pruned_second_order_stochastic_steady_state::Vector{M}
         if !isempty(cached_sss)
             T = 𝓂.constants.post_model_macro
@@ -339,7 +355,8 @@ function calculate_stochastic_steady_state(::Val{:third_order},
                                            caching::Bool = true)::Tuple{Vector{M}, Bool, Vector{M}, M, Matrix{M}, SparseMatrixCSC{M, Int}, SparseMatrixCSC{M, Int}, Matrix{M}, SparseMatrixCSC{M, Int}, SparseMatrixCSC{M, Int}} where M <: Real
     # Cache hit: return cached SSS if valid for current parameters
     if caching && M === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.third_order_stochastic_steady_state, parameters)
+       cache_valid_for_parameters(𝓂.caches.valid_for.third_order_stochastic_steady_state, parameters) &&
+       cached_solution_matches(𝓂.caches, parameters, order = 3)
         cached_sss = 𝓂.caches.third_order_stochastic_steady_state::Vector{M}
         if !isempty(cached_sss)
             T = 𝓂.constants.post_model_macro
@@ -429,7 +446,8 @@ function calculate_stochastic_steady_state(::Val{:pruned_third_order},
                                            caching::Bool = true)::Tuple{Vector{M}, Bool, Vector{M}, M, Matrix{M}, SparseMatrixCSC{M, Int}, SparseMatrixCSC{M, Int}, Matrix{M}, SparseMatrixCSC{M, Int}, SparseMatrixCSC{M, Int}} where M <: Real
     # Cache hit: return cached pruned SSS if valid for current parameters
     if caching && M === Float64 && !isempty(parameters) &&
-       cache_valid_for_parameters(𝓂.caches.valid_for.pruned_third_order_stochastic_steady_state, parameters)
+       cache_valid_for_parameters(𝓂.caches.valid_for.pruned_third_order_stochastic_steady_state, parameters) &&
+       cached_solution_matches(𝓂.caches, parameters, order = 3)
         cached_sss = 𝓂.caches.pruned_third_order_stochastic_steady_state::Vector{M}
         if !isempty(cached_sss)
             T = 𝓂.constants.post_model_macro
