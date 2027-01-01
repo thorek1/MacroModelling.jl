@@ -489,3 +489,8 @@ end
         tol = Tolerances(first_order = (lyapunov = (acceptance_tol = 1e-14,),),
                          third_order = (sylvester = (acceptance_tol = 1e-14,),)))
 end
+
+# Kaleido, which PlotlyJS uses to save figures, can hang on Windows
+if !Sys.iswindows()
+    include("test_plots_plotlyjs.jl")
+end
