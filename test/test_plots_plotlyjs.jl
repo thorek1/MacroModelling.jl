@@ -1,5 +1,5 @@
 # The plot functions with the PlotlyJS backend: the figures are built, the Plotly layout
-# has the right axis on top of the left one and the legend at the legend panel, bars are
+# has the right axis on top of the left one and a legend at the legend panel, bars are
 # filled along their outline, and the figures can be saved.
 import PlotlyJS
 
@@ -22,7 +22,9 @@ import PlotlyJS
 
             layout = layout_of(p)
 
-            @test haskey(layout, :legend) && get(layout[:legend], :orientation, "") == "h" || !legend
+            # the legend is drawn from shapes and texts, the Plotly legend is not used
+            @test !layout[:showlegend]
+            @test !isempty(get(layout, :shapes, [])) == legend
 
             for twin in p.inset_subplots
                 axis = layout[Symbol(:yaxis, twin[:subplot_index])]
@@ -35,10 +37,6 @@ import PlotlyJS
             if bars
                 fills = [t[:fill] for t in traces_of(p) if haskey(t, :fill)]
                 @test !isempty(fills) && all(==("toself"), fills)
-            end
-
-            if legend
-                @test any(t -> get(t, :showlegend, false), traces_of(p))
             end
         end
     end
@@ -71,6 +69,15 @@ import PlotlyJS
             files = filter(f -> endswith(f, ".$format"), readdir(path, join = true))
             @test !isempty(files) && all(f -> filesize(f) > 0, files)
         end
+
+        # the HTML names its encoding, so that subscripts are shown correctly
+        html = filter(f -> endswith(f, ".html"), readdir(path, join = true))
+        @test all(f -> startswith(read(f, String), "<meta charset=\"utf-8\">"), html)
+
+        # the drawn legend has one text per label and one for the title
+        figure = plot_irf!(FS2000, shocks = :e_a, parameters = :alp => 0.4, show_plots = false)[1]
+        texts = [annotation[:text] for annotation in layout_of(figure)[:annotations]]
+        @test "alp" in texts && "0.4" in texts
     finally
         gr_backend()
     end
