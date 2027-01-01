@@ -351,9 +351,269 @@ function flatten_tol_diff(diff::Dict;
     return result
 end
 
+is_plotly_backend() = StatsPlots.backend_name() in (:plotly, :plotlyjs)
+
+# Plots.jl reserves too little room around the panels for Plotly: titles, tick labels
+# and the right axis label would overlap with the neighbouring panels.
+const PLOTLY_PLOT_ATTRIBUTES = Dict(:framestyle => :box,
+                                    :top_margin => 3 * StatsPlots.Plots.mm,
+                                    :bottom_margin => 3 * StatsPlots.Plots.mm,
+                                    :right_margin => 7 * StatsPlots.Plots.mm)
+
+# Plotly has no LaTeX engine without MathJax, so it gets the plain characters.
+percent_deviation_label() = is_plotly_backend() ? "% Δ" : LaTeXStrings.L"\% \Delta"
+absolute_deviation_label() = is_plotly_backend() ? "abs. Δ" : "abs. " * LaTeXStrings.L"\Delta"
+
+# An axis without data is not drawn by Plotly. The right axis therefore gets a single
+# point, which does not show up in a line plot. The two axes share the x-axis, so the
+# point has to lie inside the range of the left one (dates are large numbers).
+function add_right_axis!(; ylims, kwargs...)
+    if is_plotly_backend()
+        x_middle = sum(StatsPlots.xlims()) / 2
+
+        StatsPlots.plot!(StatsPlots.twinx(), [x_middle], [sum(ylims) / 2]; label = "", ylims = ylims, kwargs...)
+    else
+        StatsPlots.plot!(StatsPlots.twinx(); ylims = ylims, kwargs...)
+    end
+end
+
+# Plots.jl saves the HTML of PlotlyJS figures without naming the character encoding, so
+# that browsers can show subscripts and other symbols wrongly.
+function save_figure(p, filename::AbstractString)
+    StatsPlots.savefig(p, filename)
+
+    if is_plotly_backend() && endswith(filename, ".html")
+        write(filename, "<meta charset=\"utf-8\">\n" * read(filename, String))
+    end
+
+    return filename
+end
+
+plotly_color(color, alpha) = StatsPlots.Plots.rgba_string(StatsPlots.Plots.plot_color(color, alpha))
+
+const LEGEND_GAP = 10 # pixels kept free above and below the legend box
+
+# bars come with a second, invisible series which has the same label
+legend_entries(sp) = [series for series in sp.series_list if StatsPlots.Plots.should_add_to_legend(series)]
+
+legend_panel_of(sp) = sp[:framestyle] == :none && !isempty(legend_entries(sp))
+
+# Size of the legend box in pixels, as GR draws it
+function legend_dimensions(sp, figure_width)
+    labels = [string(series[:label]) for series in legend_entries(sp)]
+    title = sp[:legend_title] === nothing ? "" : string(sp[:legend_title])
+
+    # Plotly font sizes are in pixels, as in `plotly_font` of Plots.jl
+    legend_font = StatsPlots.Plots.legendfont(sp)
+    font = Dict{Symbol,Any}(:family => legend_font.family, :size => round(Int, 1.4 * legend_font.pointsize),
+                            :color => StatsPlots.Plots.rgba_string(legend_font.color))
+
+    symbol_width, padding, row_height = 30, 12, 1.4 * font[:size]
+    text_width(text) = 0.58 * font[:size] * length(text)
+
+    n_columns = sp[:legend_column] isa Integer && sp[:legend_column] >= 0 ? max(sp[:legend_column], 1) : length(labels)
+    n_columns = min(n_columns, length(labels))
+
+    column_widths(n) = [maximum(symbol_width + padding + text_width(l) for l in labels[c:n:end]) for c in 1:n]
+
+    while n_columns > 1 && sum(column_widths(n_columns)) > 0.98 * figure_width
+        n_columns -= 1
+    end
+
+    widths = column_widths(n_columns)
+    n_rows = cld(length(labels), n_columns) + !isempty(title)
+
+    box_width = max(sum(widths), text_width(title) + 2 * padding) + padding
+    box_height = n_rows * row_height + 6
+
+    return (; labels, title, font, symbol_width, row_height, n_columns, widths, box_width, box_height)
+end
+
+# the subplots of a panel of the figure, which can be a grid itself
+panel_subplots(panel::StatsPlots.Plots.Subplot) = [panel]
+panel_subplots(panel::StatsPlots.Plots.GridLayout) = reduce(vcat, [panel_subplots(inner) for inner in vec(panel.grid)])
+panel_subplots(panel) = StatsPlots.Plots.Subplot[]
+
+# Plots.jl reserves less room for the x-axis labels than Plotly needs
+function legend_offset(p)
+    is_plotly_backend() || return 0
+
+    return any(sp -> !legend_panel_of(sp) && sp[:xaxis][:guide] != "", p.subplots) ? PLOTLY_XGUIDE_OVERSHOOT : 0
+end
+
+const PLOTLY_XGUIDE_OVERSHOOT = 16
+
+# The height of the legend panel follows the number of rows of the legend, so that the
+# distance between the legend box and the plots is the same for all figures. The other
+# panels share the remaining height in the same proportions as before.
+function fit_legend_panel!(p)
+    # the figure title is a panel of its own, above the grid of the other panels
+    grid = p[:plot_title] == "" ? p.layout : p.layout.grid[2, 1]
+
+    grid isa StatsPlots.Plots.GridLayout || return p
+
+    index = findfirst(panel -> any(legend_panel_of, panel_subplots(panel)), vec(grid.grid))
+
+    index === nothing && return p
+
+    figure_width, figure_height = p[:size]
+
+    grid_height = figure_height * (p[:plot_title] == "" ? 1 : 1 - p[:plot_titlevspan])
+
+    legend_subplot = first(filter(legend_panel_of, panel_subplots(grid.grid[index])))
+
+    panel_height = legend_dimensions(legend_subplot, figure_width).box_height + 2 * LEGEND_GAP + legend_offset(p)
+
+    heights = [height.value for height in grid.heights]
+    others = sum(heights) - heights[index]
+
+    new_height = panel_height / grid_height
+
+    heights .*= (1 - new_height) / others
+    heights[index] = new_height
+
+    for (i, height) in enumerate(heights)
+        grid.heights[i] = typeof(grid.heights[i])(height)
+    end
+
+    return p
+end
+
+# Plotly arranges the entries of its own legend by their width. It cannot be given a
+# number of columns or a centred title, so the legend is drawn from shapes and texts
+# in the legend panel, laid out like the one of GR. Rows are filled first.
+function plotly_legend!(annotations, shapes, sp, figure_size, offset)
+    entries = legend_entries(sp)
+
+    figure_width, figure_height = figure_size
+    paper_height = figure_height - 40 # Plots.jl adds a top and bottom margin of 20px each
+
+    (; labels, title, font, symbol_width, row_height, n_columns, widths, box_width, box_height) = legend_dimensions(sp, figure_width)
+
+    x_left, y_bottom, width, height = StatsPlots.Plots.bbox_to_pcts(StatsPlots.Plots.bbox(sp), figure_width * StatsPlots.Plots.px, figure_height * StatsPlots.Plots.px)
+    # moved down by the room which the x-axis labels above take
+    x_center, y_center = x_left + width / 2, y_bottom + height / 2 - offset / 2 / paper_height
+
+    # positions in pixels relative to the top left corner of the box
+    x_paper(x) = x_center + (x - box_width / 2) / figure_width
+    y_paper(y) = y_center + (box_height / 2 - y) / paper_height
+
+    add_text(x, y, text, anchor) = push!(annotations, Dict{Symbol,Any}(:text => text, :font => font, :showarrow => false,
+                                                                        :xref => "paper", :yref => "paper", :x => x_paper(x), :y => y_paper(y),
+                                                                        :xanchor => anchor, :yanchor => "middle"))
+
+    add_shape(type, x0, y0, x1, y1; kwargs...) = push!(shapes, Dict{Symbol,Any}(:type => type, :xref => "paper", :yref => "paper",
+                                                                                :x0 => x_paper(x0), :y0 => y_paper(y0),
+                                                                                :x1 => x_paper(x1), :y1 => y_paper(y1), kwargs...))
+
+    add_shape("rect", 0, 0, box_width, box_height; line = Dict(:color => "black", :width => 1))
+
+    if !isempty(title)
+        add_text(box_width / 2, 3 + row_height / 2, title, "center")
+    end
+
+    x_start = (box_width - sum(widths)) / 2
+
+    for (i, series) in enumerate(entries)
+        row, column = fldmod1(i, n_columns)
+
+        x = x_start + sum(widths[1:column-1]; init = 0.0)
+        y = 3 + (row - 1 + !isempty(title)) * row_height + row_height / 2
+
+        marker = series[:markershape]
+
+        if series[:seriestype] == :shape
+            add_shape("rect", x + 4, y - 5, x + symbol_width, y + 5;
+                      line = Dict(:width => 0), fillcolor = plotly_color(StatsPlots.Plots.get_fillcolor(series), StatsPlots.Plots.get_fillalpha(series)))
+        else
+            if series[:seriestype] != :scatter
+                add_shape("line", x + 4, y, x + symbol_width, y;
+                          line = Dict(:color => plotly_color(StatsPlots.Plots.get_linecolor(series), StatsPlots.Plots.get_linealpha(series)),
+                                      :width => max(StatsPlots.Plots.get_linewidth(series), 1),
+                                      :dash => string(StatsPlots.Plots.get_linestyle(series))))
+            end
+
+            if marker != :none
+                x_mid, radius = x + 4 + (symbol_width - 4) / 2, 5
+                fill = plotly_color(StatsPlots.Plots.get_markercolor(series), StatsPlots.Plots.get_markeralpha(series))
+                outline = Dict(:width => series[:markerstrokewidth] > 0 ? 1 : 0, :color => "black")
+
+                if marker == :circle
+                    add_shape("circle", x_mid - radius, y - radius, x_mid + radius, y + radius; fillcolor = fill, line = outline)
+                else
+                    corners = marker == :rect ? [(cosd(angle), sind(angle)) for angle in 45:90:315] : [(sind(angle), -cosd(angle)) for angle in 0:72:288]
+
+                    path = "M " * join(("$(x_paper(x_mid + radius * u)),$(y_paper(y + radius * v))" for (u, v) in corners), " L ") * " Z"
+
+                    push!(shapes, Dict{Symbol,Any}(:type => "path", :xref => "paper", :yref => "paper", :path => path, :fillcolor => fill, :line => outline))
+                end
+            end
+        end
+
+        add_text(x + symbol_width + 4, y, labels[i], "left")
+    end
+end
+
+# Plots.jl passes only part of the figure layout on to Plotly. The following completes
+# it for an assembled figure, just before it is shown or saved:
+# - the right axis (% deviation from the steady state) is put on top of the left one,
+# - the legend is drawn in the place of the legend panel.
+function finalize_figure!(p)
+    fit_legend_panel!(p)
+
+    if !is_plotly_backend() return p end
+
+    StatsPlots.Plots.prepare_output(p)
+
+    layout = Dict{Symbol,Any}()
+
+    for sp in p.inset_subplots
+        primary = sp.parent[:subplot_index]
+        twin = sp[:subplot_index]
+
+        layout[Symbol(:xaxis, twin)] = Dict{Symbol,Any}(:overlaying => "x$primary", :visible => false)
+        layout[Symbol(:yaxis, twin)] = Dict{Symbol,Any}(:overlaying => "y$primary", :side => "right", :showgrid => false, :zeroline => false)
+    end
+
+    # Bars are shapes, which Plots.jl fills towards zero instead of along their outline.
+    # Without an outline, bars narrower than a pixel do not show up at all.
+    for series in p.series_list
+        if series[:seriestype] == :shape
+            color = StatsPlots.Plots.rgba_string(StatsPlots.Plots.plot_color(StatsPlots.Plots.get_fillcolor(series), StatsPlots.Plots.get_fillalpha(series)))
+
+            series[:extra_kwargs] = merge(Dict{Symbol,Any}(series[:extra_kwargs]),
+                                          Dict{Symbol,Any}(:fill => "toself", :line => Dict{Symbol,Any}(:color => color, :width => 0.5)))
+        end
+    end
+
+    legend_panels = filter(legend_panel_of, p.subplots)
+
+    if !isempty(legend_panels)
+        # the layout replaces the texts of the figure, so the panel titles are kept
+        annotations = Any[StatsPlots.Plots.plotly_layout(p)[:annotations]...]
+        shapes = Any[]
+
+        for sp in legend_panels
+            plotly_legend!(annotations, shapes, sp, p[:size], legend_offset(p))
+        end
+
+        layout[:annotations] = annotations
+        layout[:shapes] = shapes
+    end
+
+    # without any series label, so that the legend of Plotly stays empty
+    layout[:showlegend] = false
+
+    p.attr[:extra_plot_kwargs] = layout
+
+    return p
+end
+
 function setup_plot_attributes(plot_attributes::Dict)
     gr_back = StatsPlots.backend() == StatsPlots.Plots.GRBackend()
-    attrbts = !gr_back ? merge(DEFAULT_PLOT_ATTRIBUTES, Dict(:framestyle => :box)) : merge(DEFAULT_PLOT_ATTRIBUTES, Dict())
+    backend_defaults = gr_back ? Dict() :
+        is_plotly_backend() ? PLOTLY_PLOT_ATTRIBUTES : Dict(:framestyle => :box)
+    attrbts = merge(DEFAULT_PLOT_ATTRIBUTES, backend_defaults)
     attributes = merge(attrbts, plot_attributes)
     attributes_redux = copy(attributes)
     delete!(attributes_redux, :framestyle)
@@ -652,6 +912,7 @@ function assemble_and_emit_page!(
                         plot_title = plot_title;
                         attributes_redux...)
 
+    finalize_figure!(p)
     push!(return_plots, p)
 
     if show_plots
@@ -665,7 +926,7 @@ function assemble_and_emit_page!(
             fn *= "__" * string(filename_extra)
         end
         fn *= "__" * string(pane) * "." * string(save_plots_format)
-        StatsPlots.savefig(p, fn)
+        save_figure(p, fn)
     end
 
     if !is_tail
@@ -683,7 +944,7 @@ end
 
 """
     gr_backend()
-Renaming and reexport of StatsPlots function `gr()` to define GR.jl as backend.
+Renaming and reexport of StatsPlots function `gr()` to define GR.jl as backend. This is the default backend.
 
 # Returns
 - `StatsPlots.GRBackend`: backend instance.
@@ -694,10 +955,46 @@ gr_backend(args...; kwargs...) = StatsPlots.gr(args...; kwargs...)
 
 """
     plotlyjs_backend()
-Renaming and reexport of StatsPlots function `plotlyjs()` to define PlotlyJS.jl as backend.
+Renaming and reexport of StatsPlots function `plotlyjs()` to define PlotlyJS.jl as backend. The plots are interactive (hover over a line to see its values, drag to zoom) and all plotting functions work with it. The backend is selected for all following plots. Switch back with [`gr_backend`](@ref).
+
+PlotlyJS.jl is not installed together with StatsPlots.jl and has to be added separately: `import Pkg; Pkg.add("PlotlyJS")`.
+
+Differences to the GR backend:
+- The legend is part of the figure: clicking on it does not hide lines.
+- Plots can be saved as `:pdf`, `:png`, `:svg`, `:eps`, `:html` (interactive), and `:json`, but not as `:ps`.
 
 # Returns
 - `StatsPlots.PlotlyJSBackend`: backend instance.
+
+# Examples
+```julia
+using MacroModelling
+import StatsPlots
+
+@model RBC begin
+    1 / c[0] = (β / c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
+    c[0] + k[0] = (1 - δ) * k[-1] + q[0]
+    q[0] = exp(z[0]) * k[-1]^α
+    z[0] = ρ * z[-1] + std_z * eps_z[x]
+end
+
+@parameters RBC begin
+    std_z = 0.01
+    ρ = 0.2
+    δ = 0.02
+    α = 0.5
+    β = 0.95
+end
+
+plotlyjs_backend()
+
+plot_irf(RBC)
+
+# interactive plots which can be opened in a browser
+plot_irf(RBC, show_plots = false, save_plots = true, save_plots_format = :html)
+
+gr_backend()
+```
 """
 plotlyjs_backend(args...; kwargs...) = StatsPlots.plotlyjs(args...; kwargs...)
 
@@ -1422,7 +1719,8 @@ function plot_model_estimates(𝓂::ℳ,
                                     plot_title = "Model: "*𝓂.model_name*" ["*plot_method_label*"]  ("*string(pane)*"/"*string(Int(ceil(n_subplots/plots_per_page)))*")";
                                     attributes_redux...)
 
-            push!(return_plots,p)
+            finalize_figure!(p)
+            push!(return_plots, p)
 
             if show_plots
                 display(p)
@@ -1431,7 +1729,7 @@ function plot_model_estimates(𝓂::ℳ,
             if save_plots
                 if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-                StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+                save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
             end
 
             pane += 1
@@ -1507,7 +1805,8 @@ function plot_model_estimates(𝓂::ℳ,
                                 attributes_redux...)
 
 
-        push!(return_plots,p)
+        finalize_figure!(p)
+        push!(return_plots, p)
 
         if show_plots
             display(p)
@@ -1516,7 +1815,7 @@ function plot_model_estimates(𝓂::ℳ,
         if save_plots
             if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-            StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+            save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
         end
     end
 
@@ -2787,7 +3086,8 @@ function plot_irf(𝓂::ℳ;
 
                     p = StatsPlots.plot(pp..., plot_title = "Model: "*𝓂.model_name*"        " * shock_dir *  shock_string *"  ("*string(pane)*"/"*string(Int(ceil(n_subplots/plots_per_page)))*")"; attributes_redux...)
 
-                    push!(return_plots,p)
+                    finalize_figure!(p)
+                    push!(return_plots, p)
 
                     if show_plots
                         display(p)
@@ -2796,7 +3096,7 @@ function plot_irf(𝓂::ℳ;
                     if save_plots
                         if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-                        StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * shock_name * "__" * string(pane) * "." * string(save_plots_format))
+                        save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * shock_name * "__" * string(pane) * "." * string(save_plots_format))
                     end
 
                     pane += 1
@@ -2823,7 +3123,8 @@ function plot_irf(𝓂::ℳ;
 
             p = StatsPlots.plot(pp..., plot_title = "Model: "*𝓂.model_name*"        " * shock_dir *  shock_string * "  (" * string(pane) * "/" * string(Int(ceil(n_subplots/plots_per_page)))*")"; attributes_redux...)
 
-            push!(return_plots,p)
+            finalize_figure!(p)
+            push!(return_plots, p)
 
             if show_plots
                 display(p)
@@ -2832,7 +3133,7 @@ function plot_irf(𝓂::ℳ;
             if save_plots
                 if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-                StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * shock_name * "__" * string(pane) * "." * string(save_plots_format))
+                save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * shock_name * "__" * string(pane) * "." * string(save_plots_format))
             end
         end
     end
@@ -2851,7 +3152,7 @@ function standard_subplot(irf_data::AbstractVector{S},
                             steady_state_path::Union{Nothing, AbstractVector{S}} = nothing,
                             xvals = 1:length(irf_data)) where {S <: AbstractFloat, R <: Union{String, Symbol}}
     finite_vals = filter(isfinite, irf_data)
-    can_dual_axis = gr_back && !isempty(finite_vals) && all((finite_vals .+ steady_state) .> eps(Float32)) && (steady_state > eps(Float32))
+    can_dual_axis = (gr_back || is_plotly_backend()) && !isempty(finite_vals) && all((finite_vals .+ steady_state) .> eps(Float32)) && (steady_state > eps(Float32))
 
     xrotation = length(string(xvals[1])) > 5 ? 30 : 0
 
@@ -2892,10 +3193,9 @@ function standard_subplot(irf_data::AbstractVector{S},
     # end
 
     if can_dual_axis
-        StatsPlots.plot!(StatsPlots.twinx(), 
-                         ylims = (100 * (lo / steady_state - 1), 100 * (hi / steady_state - 1)),
-                         xrotation = xrotation,
-                         ylabel = LaTeXStrings.L"\% \Delta")                            
+        add_right_axis!(ylims = (100 * (lo / steady_state - 1), 100 * (hi / steady_state - 1)),
+                        xrotation = xrotation,
+                        ylabel = percent_deviation_label())
     end
 
     return p
@@ -2921,7 +3221,7 @@ function standard_subplot(::Val{:compare},
 
     xrotation = length(string(xvals[1])) > 5 ? 30 : 0
 
-    can_dual_axis = gr_back
+    can_dual_axis = gr_back || is_plotly_backend()
     
     for (y, ss) in zip(irf_data, steady_state)
         can_dual_axis = can_dual_axis && all((filter(!isnan, y) .+ ss) .> eps(Float32)) && ((ss > eps(Float32)) || isnan(ss))
@@ -2948,7 +3248,7 @@ function standard_subplot(::Val{:compare},
     p = StatsPlots.plot(xvals,
                         plot_dat,
                         title = variable_name,
-                        ylabel = (same_ss || has_data) ? "Level" : "abs. " * LaTeXStrings.L"\Delta",
+                        ylabel = (same_ss || has_data) ? "Level" : absolute_deviation_label(),
                         color = pal[mod1.(pal_val, length(pal))]',
                         xrotation = xrotation,
                         label = "")
@@ -2993,9 +3293,8 @@ function standard_subplot(::Val{:compare},
     # end
 
     if can_dual_axis && same_ss
-        StatsPlots.plot!(StatsPlots.twinx(), 
-                         ylims = (100 * (lo / plot_ss - 1), 100 * (hi / plot_ss - 1)),
-                         ylabel = LaTeXStrings.L"\% \Delta")
+        add_right_axis!(ylims = (100 * (lo / plot_ss - 1), 100 * (hi / plot_ss - 1)),
+                        ylabel = percent_deviation_label())
     end
                       
     return p
@@ -3022,7 +3321,7 @@ function standard_subplot(::Val{:stack},
 
     xrotation = length(string(xvals[1])) > 5 ? 30 : 0
 
-    can_dual_axis = gr_back
+    can_dual_axis = gr_back || is_plotly_backend()
     
     for (y, ss) in zip(irf_data, steady_state)
         if !isnan(ss)
@@ -3072,7 +3371,7 @@ function standard_subplot(::Val{:stack},
                         linecolor = pal[mod1.(pal_val, length(pal))]',
                         color = pal[mod1.(pal_val, length(pal))]',
                         alpha = transparency,
-                        ylabel = same_ss ? "Level" : "abs. " * LaTeXStrings.L"\Delta",
+                        ylabel = same_ss ? "Level" : absolute_deviation_label(),
                         label = "",
                         xrotation = xrotation
                         )
@@ -3131,11 +3430,8 @@ function standard_subplot(::Val{:stack},
     # end
 
     if can_dual_axis && same_ss
-        StatsPlots.plot!(
-            StatsPlots.twinx(),
-            ylims = (100 * ((lo + plot_ss) / plot_ss - 1), 100 * ((hi + plot_ss) / plot_ss - 1)),
-            ylabel = LaTeXStrings.L"\% \Delta"
-        )
+        add_right_axis!(ylims = (100 * ((lo + plot_ss) / plot_ss - 1), 100 * ((hi + plot_ss) / plot_ss - 1)),
+                        ylabel = percent_deviation_label())
     end
                     
     return p
@@ -3972,7 +4268,8 @@ function plot_df(plot_vector::Vector{Pair{String,Any}}; fontsize::Real = DEFAULT
     df_plot = StatsPlots.heatmap(bg_matrix;
                 c = StatsPlots.cgrad([:lightgrey, :white]),      # Color gradient for background
                 yflip = true,  
-                tick = :none,
+                ticks = false,
+                tick_direction = :none,
                 legend = false,
                 framestyle = :none,
                 cbar = false)
@@ -3992,9 +4289,9 @@ function plot_df(plot_vector::Vector{Pair{String,Any}}; fontsize::Real = DEFAULT
         end
     end
 
-    StatsPlots.vline!(df_plot, [1.5], color=:black, lw=0.5)
+    StatsPlots.vline!(df_plot, [1.5], color=:black, lw=0.5, label = "")
 
-    StatsPlots.hline!(df_plot, [1.5], color=:black, lw=0.5)
+    StatsPlots.hline!(df_plot, [1.5], color=:black, lw=0.5, label = "")
 
     return df_plot
 end
@@ -4187,21 +4484,13 @@ function plot_conditional_variance_decomposition(𝓂::ℳ;
     return_plots = []
 
     for k in vars_to_plot
-        if gr_back
-            push!(pp,StatsPlots.groupedbar(fevds(k,:,:)', 
-            title = replace_indices_in_symbol(apply_custom_name(k, rename_dictionary)), 
-            bar_position = :stack,
-            color = pal[mod1.(1:length(shocks_to_plot), length(pal))]',
-            linecolor = :transparent,
-            legend = :none))
-        else
-            push!(pp,StatsPlots.groupedbar(fevds(k,:,:)', 
-            title = replace_indices_in_symbol(apply_custom_name(k, rename_dictionary)), 
-            bar_position = :stack, 
-            color = pal[mod1.(1:length(shocks_to_plot), length(pal))]',
-            linecolor = :transparent,
-            label = reshape(string.([replace_indices_in_symbol(apply_custom_name(s, rename_dictionary)) for s in shocks_to_plot]),1,length(shocks_to_plot))))
-        end
+        push!(pp,StatsPlots.groupedbar(fevds(k,:,:)', 
+        title = replace_indices_in_symbol(apply_custom_name(k, rename_dictionary)), 
+        bar_position = :stack,
+        color = pal[mod1.(1:length(shocks_to_plot), length(pal))]',
+        linecolor = :transparent,
+        label = "",
+        legend = :none))
 
         if !(plot_count % plots_per_page == 0)
             plot_count += 1
@@ -4223,7 +4512,8 @@ function plot_conditional_variance_decomposition(𝓂::ℳ;
                                 layout = StatsPlots.grid(2, 1, heights = [1 - legend_columns * 0.01 - extra_legend_space, legend_columns * 0.01 + extra_legend_space]),
                                 plot_title = "Model: "*𝓂.model_name*"  ("*string(pane)*"/"*string(Int(ceil(n_subplots/plots_per_page)))*")"; attributes_redux...)
 
-            push!(return_plots,gr_back ? p : ppp)
+            finalize_figure!(p)
+            push!(return_plots, p)
 
             if show_plots
                 display(p)
@@ -4232,7 +4522,7 @@ function plot_conditional_variance_decomposition(𝓂::ℳ;
             if save_plots
                 if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-                StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+                save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
             end
 
             pane += 1
@@ -4257,7 +4547,8 @@ function plot_conditional_variance_decomposition(𝓂::ℳ;
                             plot_title = "Model: "*𝓂.model_name*"  ("*string(pane)*"/"*string(Int(ceil(n_subplots/plots_per_page)))*")"; 
                             attributes_redux...)
 
-        push!(return_plots,gr_back ? p : ppp)
+        finalize_figure!(p)
+        push!(return_plots, p)
 
         if show_plots
             display(p)
@@ -4266,7 +4557,7 @@ function plot_conditional_variance_decomposition(𝓂::ℳ;
         if save_plots
             if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-            StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+            save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
         end
     end
 
@@ -5392,7 +5683,8 @@ function plot_conditional_forecast(𝓂::ℳ,
                                         plot_title = "Model: "*𝓂.model_name*"        " * shock_string * "  ("*string(pane) * "/" * string(Int(ceil(n_subplots/plots_per_page)))*")"; 
                                         attributes_redux...)
                 
-                push!(return_plots,p)
+                finalize_figure!(p)
+                push!(return_plots, p)
 
                 if show_plots# & (length(pp) > 0)
                     display(p)
@@ -5401,7 +5693,7 @@ function plot_conditional_forecast(𝓂::ℳ,
                 if save_plots# & (length(pp) > 0)
                     if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-                    StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+                    save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
                 end
 
                 pane += 1
@@ -5428,7 +5720,8 @@ function plot_conditional_forecast(𝓂::ℳ,
                                 plot_title = "Model: "*𝓂.model_name*"        " * shock_string * "  (" * string(pane) * "/" * string(Int(ceil(n_subplots/plots_per_page)))*")"; 
                                 attributes_redux...)
         
-        push!(return_plots,p)
+        finalize_figure!(p)
+        push!(return_plots, p)
 
         if show_plots
             display(p)
@@ -5437,7 +5730,7 @@ function plot_conditional_forecast(𝓂::ℳ,
         if save_plots
             if !isdir(save_plots_path) mkpath(save_plots_path) end
 
-            StatsPlots.savefig(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
+            save_figure(p, save_plots_path * "/" * string(save_plots_name) * "__" * 𝓂.model_name * "__" * string(pane) * "." * string(save_plots_format))
         end
     end
 
