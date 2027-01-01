@@ -49,6 +49,30 @@ include("functionality_tests.jl")
     end
     GC.gc()
 
+    # the derivatives and solution matrices are shared by all algorithms, so a cached
+    # stochastic steady state must not be combined with those of other parameters
+    @testset "Solution caches after solving other parameters" begin
+        include("../models/FS2000.jl")
+
+        solution(alp, algorithm) = collect(get_solution(FS2000, parameters = :alp => alp, algorithm = algorithm))
+
+        algorithms = (:second_order, :pruned_second_order, :third_order, :pruned_third_order)
+
+        for algorithm in algorithms
+            reference = solution(0.4, algorithm)
+
+            for other_algorithm in algorithms
+                solution(0.3, other_algorithm)
+                @test solution(0.4, algorithm) ≈ reference
+
+                # only the first order solution is computed for the other parameters
+                get_solution(FS2000, parameters = :alp => 0.3)
+                @test solution(0.4, algorithm) ≈ reference
+            end
+        end
+    end
+    GC.gc()
+
     @testset "Custom steady state assignment" begin
         @model RBC_switch begin
             1 / c[0] = (beta / c[1]) * (alpha * exp(z[1]) * k[0]^(alpha - 1) + (1 - delta))
