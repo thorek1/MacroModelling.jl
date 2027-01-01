@@ -254,6 +254,10 @@ build_quadratic_kalman_system(𝓂::ℳ, 𝐒₁, 𝐒₂, oi::Vector{Int}; keep
     build_quadratic_kalman_system_from_constants(𝓂.constants, 𝐒₁, 𝐒₂, oi;
                                                  keep_all_rows = keep_all_rows)
 
+# Function barrier: the solution matrices are stored with an abstract type (dense or sparse).
+# The declared return type keeps all code that uses the rows type stable.
+dense_rows(𝐒::AbstractMatrix{R}, rows::Vector{Int}) where R <: Real = Matrix{R}(𝐒[rows, :])::Matrix{R}
+
 function build_quadratic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, observables_index::Vector{Int};
                                                       keep_all_rows::Bool = false)
     T = cons.post_model_macro
@@ -262,7 +266,6 @@ function build_quadratic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, ob
 
     na = nPast + 1 + nExo                  # length of aug₁
     nq = nPast * (nPast + 1) ÷ 2           # compressed Kronecker block (vech, not vec)
-    nz = 0                                 # set below, once nr is known
     # Keep the element type of the solution matrices so ForwardDiff duals flow
     # through: the selection matrices below stay Float64 and promote on contact.
     # Only the past states (needed by the transition) and the observables (needed
@@ -274,8 +277,8 @@ function build_quadratic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, ob
     pos = Dict(v => i for (i, v) in enumerate(oas))
 
     nz  = 2nr + nq                         # augmented state dimension
-    S1 = Matrix(𝐒₁)[oas, :]
-    S2 = Matrix(𝐒₂)[oas, :]
+    S1 = dense_rows(𝐒₁, oas)
+    S2 = dense_rows(𝐒₂, oas)
     Tv = promote_type(eltype(S1), eltype(S2))
 
     # past-state selection (within the retained rows), shock selection, and ā = Ea·[x₁ₚ; 1]
@@ -345,7 +348,7 @@ function build_quadratic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, ob
               pair_reorder,
               pair_lift, raw_lift, pair_transition, pair_noise, compressed_shock_noise,
               shock_pair_solution, shock_pair_covariance,
-              past_positions = [findfirst(!iszero, view(P, i, :)) for i in 1:nPast])
+              past_positions = Int[findfirst(!iszero, view(P, i, :)) for i in 1:nPast])
 end
 
 # State-dependent loading of the linear-in-ε part of the innovation, at state z.
@@ -499,7 +502,7 @@ function quadratic_kalman_recursion(𝒜, c, QH, g0, Λ, Hm, Y, 𝒞, Pz, z0, Σ
     PzPc = Matrix{Tv}(undef, size(Pz, 1), nz)
     Pa = Matrix{Tv}(undef, size(Pz, 1), size(Pz, 1))
     LPaAll = Matrix{Tv}(undef, nz * nExo, size(Pz, 1))
-    past_positions = [findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
+    past_positions = Int[findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
     CP = Matrix{Tv}(undef, n_obs, nz)
     F  = Matrix{Tv}(undef, n_obs, n_obs)
     Kg = Matrix{Tv}(undef, nz, n_obs)
@@ -609,7 +612,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     x1p = zeros(size(Pz, 1)); PzPc = zeros(size(Pz, 1), nz)
     Pa = zeros(size(Pz, 1), size(Pz, 1))
     LPaAll = zeros(nz * nExo, size(Pz, 1))
-    past_positions = [findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
+    past_positions = Int[findfirst(!iszero, view(Pz, i, :)) for i in axes(Pz, 1)]
     CP = zeros(n_obs, nz); F = zeros(n_obs, n_obs); Fv = zeros(n_obs)
     identity_obs = Matrix{Float64}(ℒ.I(n_obs))
     linear_cache = lu_cache(F, Fv)::dense_lu_cache
@@ -661,8 +664,8 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
     end
 
     if failed || !isfinite(ll)
-        nt = ntuple(_ -> NoTangent(), 15)
-        return Float64(on_failure_loglikelihood), _ -> nt
+        nt = ntuple(_ -> NoTangent(), Val(15))
+        return Float64(on_failure_loglikelihood), (cotangents...) -> nt
     end
 
     function quadratic_kalman_recursion_pullback(∂ll_bar)
@@ -676,7 +679,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         # pullback's allocation profile even though the algebra itself is closed.
         P̄p = zeros(nz, nz); K̄ = zeros(nz, n_obs); C̄P = zeros(n_obs, nz)
         z̄p = zeros(nz); v̄ = zeros(n_obs); F̄ = zeros(n_obs, n_obs)
-        Fv = zeros(n_obs); Ḡ = zeros(nz, nExo)
+        local Fv = zeros(n_obs); Ḡ = zeros(nz, nExo)
         P̄a = zeros(size(Pz, 1), size(Pz, 1)); L̄ = zeros(nz, size(Pz, 1))
         Pz_z = zeros(size(Pz, 1)); tmp_nz = zeros(nz); tmp_past = zeros(size(Pz, 1))
         tmp_nzn = zeros(nz, nz); tmp_nzn₂ = zeros(nz, nz)
@@ -714,7 +717,7 @@ function rrule(::typeof(quadratic_kalman_recursion), 𝒜, c, QH, g0, Λ, Hm, Y,
         end
 
         for t in nT:-1:1
-            z_, P_, G, v, CP, Fi, K = zs[t], Ps[t], Gs[t], vs[t], CPs[t], Fis[t], Ks[t]
+            local z_, P_, G, v, CP, Fi, K = zs[t], Ps[t], Gs[t], vs[t], CPs[t], Fis[t], Ks[t]
             copyto!(P̄p, P̄)
             mul_dense!(K̄, P̄, CP')
             K̄ .*= -1
@@ -1227,7 +1230,10 @@ function qkf_lyapunov(A, Q;
                                                verbose = false)
         # The solver may hand back one of its own buffers, so symmetrising into a
         # fresh matrix here doubles as taking ownership of the result.
-        converged && return (X + X') / 2
+        if converged
+            dense_X = dense_solution(X)
+            return (dense_X + dense_X') / 2
+        end
     end
 
     X = copy(Q); Ak = copy(A)

@@ -5,12 +5,39 @@
 # Doubling power-cache helpers
 # ============================================================================
 # These are shared by the Lyapunov and Sylvester `:doubling` solvers and their
-# adjoint helpers. Capture is gated by `workspace.pow_capture`; the rrule
-# wrapper is responsible for setting/clearing the flag and bumping the stamp.
+# adjoint helpers. Capture is gated by `workspace.pow_capture`; the rrule and
+# ForwardDiff wrappers use the three functions below to capture and replay powers.
 # Slot type is AbstractMatrix so the same vector can hold dense or sparse
 # A^(2^k) / B^(2^k) entries (sparse-aware).
 
 
+const doubling_workspace = Union{sylvester_workspace, lyapunov_workspace}
+
+# Let the next solve write its powers into the workspace. The powers of an earlier capture become invalid.
+function open_power_capture!(ws::doubling_workspace; transposed::Bool)::Nothing
+    ws.pow_iters = 0
+    ws.pow_capture = true
+    ws.pow_transposed = transposed
+    ws.pow_stamp += 1
+    return nothing
+end
+
+# Stop the capture. The returned (number of powers, stamp) is the ticket for `replay_powers!`.
+function close_power_capture!(ws::doubling_workspace)::Tuple{Int, Int}
+    captured_powers = (ws.pow_iters, ws.pow_stamp)
+    ws.pow_capture = false
+    ws.pow_iters = 0
+    return captured_powers
+end
+
+# Let the next solve read the captured powers, unless a later capture has replaced them
+# (then the solve computes its own powers). Set `ws.pow_iters = 0` after that solve.
+function replay_powers!(ws::doubling_workspace, captured_powers::Tuple{Int, Int})::Nothing
+    iters, stamp = captured_powers
+    ws.pow_capture = false
+    ws.pow_iters = stamp == ws.pow_stamp ? iters : 0
+    return nothing
+end
 
 """
     cache_set!(vec, k, M)
@@ -293,12 +320,12 @@ function Sylvester_workspace(::Type{ST} = Float64, ::Type{TT} = Float64) where {
         zeros(ST,0,0),           # 𝐂¹ (doubling)
         zeros(ST,0,0),           # 𝐂B (doubling)
         Krylov_workspace(ST),
-        zeros(ST,0,0),           # P (stable primal cache)
         # Doubling power cache
         Vector{AbstractMatrix{ST}}(),    # 𝐀_pow
         Vector{AbstractMatrix{ST}}(),    # 𝐁_pow
         0,                      # pow_iters
         false,                  # pow_capture
+        0,                      # pow_stamp
         false,                  # pow_transposed
         zeros(TT,0,0),           # P̃
         zeros(TT,0,0),           # Ã_fd
@@ -658,7 +685,6 @@ function Lyapunov_workspace(n::Int, ::Type{TT} = Float64) where {TT <: Real}
         Krylov.BicgstabWorkspace(0, 0, Vector{TT}),  # bicgstab_vech
         Krylov.GmresWorkspace(0, 0, Vector{TT}; memory = 20),  # gmres_vech
         Krylov.DqgmresWorkspace(0, 0, Vector{TT}),  # dqgmres_vech
-        zeros(TT, 0, 0),         # P (stable primal cache)
         # ForwardDiff partials buffers
         zeros(TT, 0, 0),         # P̃
         zeros(TT, 0, 0),         # Ã_fd
@@ -667,6 +693,7 @@ function Lyapunov_workspace(n::Int, ::Type{TT} = Float64) where {TT <: Real}
         Vector{AbstractMatrix{TT}}(),  # 𝐀_pow
         0,                      # pow_iters
         false,                  # pow_capture
+        0,                      # pow_stamp
         false,                  # pow_transposed
         FastLapackInterface.SchurWs(zeros(TT, 1, 1))  # schur_ws (lazily resized by gees!)
     )

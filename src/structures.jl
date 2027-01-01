@@ -1,63 +1,3 @@
-# struct FWrap#{F}
-#     f#::F
-# end
-# (F::FWrap)(x...) = F.f(x...)
-
-# struct MyFunction{T, S}
-#     f
-# end
-
-# # Define a method for the custom type that takes in an input of type T
-# # and returns an output of type S
-# function (mf::MyFunction{T, S})(x::T) where {T, S}
-#     return mf.f(x)::S
-# end
-
-# # Example function to be wrapped
-# function square(x)
-#     return x^2
-# end
-
-# # Wrap the square function in the custom type with input and output type specialization
-# my_square = MyFunction{Int, Int}(square)
-
-# # Test the wrapped function
-# println(my_square(2.0))  # Output: 4
-
-
-# struct FWrap{T, S}
-#     f#::Function
-# end
-
-# # Define a method for the custom type that takes in an input of type T
-# # and returns an output of type S
-# function (mf::FWrap{T, S})(x::T) where {T, S}
-#     return mf.f(x...)::S
-# end
-
-# # Example function to be wrapped
-# function square(x::Int)
-#     return x^2
-# end
-
-# # Wrap the square function in the custom type with input and output type specialization
-# my_square = MyFunction{Int, Int}(square)
-
-# # Test the wrapped function
-# println(my_square(2))  # Output: 4
-# using SparseArrays
-
-# function model_jacobian(x,y,z) sparse(rand(2,2)) end
-
-
-# my_jac = FWrap{Tuple{Vector{Float64}, Vector{Number}, Vector{Float64}}, SparseMatrixCSC{Float64,Int64}}(model_jacobian)
-
-# my_jac(([1.0], Number[1.0], [.9]))
-
-# typeof(my_jac)
-
-# using ForwardDiff
-
 # =============================================================================
 # STRUCTURES OVERVIEW
 # =============================================================================
@@ -531,9 +471,6 @@ mutable struct sylvester_workspace{G <: AbstractFloat, H <: Real}
     
     # Krylov solver state (lazily allocated)
     krylov::krylov_workspace{G}
-
-    # Stable primal solution cache for AD/rrule pullbacks
-    P::Matrix{G}
     
     # Doubling power cache (for AD: reuse A^(2^k), B^(2^k) sequences across forward/pullback)
     # 𝐀_pow[k] = A^(2^(k-1)) ; 𝐁_pow[k] = B^(2^(k-1)). Only valid when pow_iters > 0.
@@ -543,6 +480,7 @@ mutable struct sylvester_workspace{G <: AbstractFloat, H <: Real}
     𝐁_pow::Vector{AbstractMatrix{G}}
     pow_iters::Int            # number of valid entries in 𝐀_pow / 𝐁_pow
     pow_capture::Bool         # true while solver should populate the cache
+    pow_stamp::Int            # number of captures so far; tells a pullback if the powers are still its own
     pow_transposed::Bool      # true when 𝐀_pow / 𝐁_pow store transposes as Adjoint views (for adjoint use)
 
     # ForwardDiff partials buffers (for forward-mode AD)
@@ -752,7 +690,6 @@ mutable struct lyapunov_workspace{T <: Real, R <: Real}
     dqgmres_vech::Krylov.DqgmresWorkspace{T, T, Vector{T}}
     
     # ForwardDiff partials buffers (for forward-mode AD)
-    P::Matrix{T}    # Stable primal solution cache for AD/rrule pullbacks
     P̃::Matrix{R}       # For lyapunov equation partials
     Ã_fd::Matrix{R}    # Temporary for ForwardDiff partials of A
     C̃_fd::Matrix{R}    # Temporary for ForwardDiff partials of C
@@ -764,6 +701,7 @@ mutable struct lyapunov_workspace{T <: Real, R <: Real}
     𝐀_pow::Vector{AbstractMatrix{T}}
     pow_iters::Int            # number of valid entries in 𝐀_pow
     pow_capture::Bool         # true while solver should populate the cache
+    pow_stamp::Int            # number of captures so far; tells a pullback if the powers are still its own
     pow_transposed::Bool      # true when 𝐀_pow stores transposes as Adjoint views (for adjoint use)
 
     # FastLapackInterface Schur workspace for unit-root deflation (lazily resized)

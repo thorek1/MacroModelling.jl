@@ -432,26 +432,6 @@ function contains_equation(expr)
     return found
 end
 
-# function remove_nothing(ex::Expr)
-#     postwalk(ex) do node
-#         # Only consider call-nodes with exactly two arguments
-#         if node isa Expr && node.head === :call && length(node.args) == 3
-#             fn, lhs, rhs = node.args
-#             lhs2 = unblock(lhs)
-#             rhs2 = unblock(rhs)
-
-#             if rhs2 === :(nothing)
-#                 # strip the call and recurse to clean deeper
-#                 return remove_nothing(lhs2)
-#             elseif lhs2 === :(nothing)
-#                 return remove_nothing(rhs2)
-#             # else
-#             #     return remove_nothing(node.args)
-#             end
-#         end
-#         return node
-#     end
-# end
 
 function remove_nothing(ex::Expr)
     postwalk(ex) do node
@@ -604,41 +584,6 @@ function write_out_for_loops(arg::Expr)::Expr
     arg) #|> unblock |> flatten
 end
 
-# function parse_for_loops(equations_block)
-#     eqs = Expr[]  # Initialize an empty array to collect expressions
-
-#     # Define a helper recursive function
-#     function recurse(arg)
-#             if arg isa Expr
-#                 if arg.head == :block
-#                     for b in arg.args
-#                         if b isa Expr
-#                             # If the result is an Expr, process and add to eqs
-#                             push!(eqs, unblock(replace_indices(b)))
-#                         elseif b isa Array
-#                             recurse(b)
-#                         end
-#                     end
-#                 end
-#             elseif arg isa Array
-#                 # If the result is an Array, iterate and recurse
-#                 for B in arg
-#                     println((B))
-#                     recurse(B)
-#                 end
-#             end
-#     end
-
-#     for arg in equations_block.args
-#         if isa(arg,Expr)
-#             parsed_eqs = write_out_for_loops(arg)
-#             recurse(parsed_eqs)
-#         end
-#     end
-
-#     # Return the collected expressions as a block
-#     return Expr(:block, eqs...)
-# end
 
 
 function parse_for_loops(equations_block)::Expr

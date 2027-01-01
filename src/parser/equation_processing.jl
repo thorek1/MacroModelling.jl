@@ -11,6 +11,12 @@
 # returns the pieces needed to update `post_parameters_macro`, the equations
 # struct's calibration fields, and `post_complete_parameters`.
 
+# Intersect the bounds of `name` with [lb, ub]
+function tighten_bounds!(bounds, name, lb, ub)
+    old_lb, old_ub = get(bounds, name, (lb, ub))
+    return bounds[name] = (max(old_lb, lb), min(old_ub, ub))
+end
+
 """
     process_model_equations(model_block::Expr)
 
@@ -38,6 +44,50 @@ function process_model_equations(model_block_in::Expr)
     unique_➕_eqs = Dict{Union{Expr,Symbol},Expr}()
 
     ss_equations_with_aux_variables = Int[]
+
+    # Domain of the argument of functions that are not defined, or overflow, elsewhere
+    bounded_arguments = Dict(:log        => (eps(), 1e12),
+                             :norminvcdf => (eps(), 1 - eps()),
+                             :norminv    => (eps(), 1 - eps()),
+                             :qnorm      => (eps(), 1 - eps()),
+                             :exp        => (-1e12, 600),
+                             :erfcinv    => (eps(), 2 - eps()))
+
+    # Keep `argument` within [lb, ub] in the steady state equations. Parameters and variables get
+    # bounds. An expression is replaced by an auxiliary variable with bounds and its own equation.
+    function bound_argument!(argument, lb, ub)
+        if argument isa Symbol
+            tighten_bounds!(bounds, argument, lb, ub)
+        elseif argument isa Expr && argument.head == :ref
+            argument.args[1] isa Symbol && tighten_bounds!(bounds, argument.args[1], lb, ub)
+        elseif argument isa Expr && argument.head == :call
+            simplified = simplify(argument)
+
+            if simplified isa Int return simplified end # the expression is a constant
+
+            if !haskey(unique_➕_eqs, argument)
+                ➕_var = Symbol("➕" * sub(string(length(➕_vars) + 1)))
+
+                push!(➕_vars, ➕_var)
+                push!(ss_and_aux_equations, Expr(:call, :-, Expr(:ref, ➕_var, 0), argument))
+                push!(ss_equations_with_aux_variables, length(ss_and_aux_equations))
+
+                unique_➕_eqs[argument] = Expr(:ref, ➕_var, 0)
+            end
+
+            auxiliary = unique_➕_eqs[argument]
+
+            # also if the auxiliary variable exists already: another function can have a smaller domain
+            tighten_bounds!(bounds, auxiliary.args[1], lb, ub)
+
+            return auxiliary
+        end
+
+        return argument
+    end
+
+    # The function call x with another first argument
+    replace_argument(x, argument) = argument === x.args[2] ? x : Expr(:call, x.args[1], argument, x.args[3:end]...)
     dyn_eq_aux_ind = Int[]
 
     model_ex = parse_for_loops(model_block_in)
@@ -248,211 +298,12 @@ function process_model_equations(model_block_in::Expr)
                                     x :
                                 Expr(:call, :*, x.args[3:end]..., x.args[2]) : # 2beta => beta * 2 
                             x :
-                        x.args[1] ∈ [:^] ?
-                            !(x.args[3] isa Int) ?
-                                x.args[2] isa Symbol ? # nonnegative parameters 
-                                        begin
-                                            bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1e12)) : (eps(), 1e12)
-                                            x
-                                        end :
-                                x.args[2].head == :ref ?
-                                    x.args[2].args[1] isa Symbol ? # nonnegative variables 
-                                        begin
-                                            bounds[x.args[2].args[1]] = haskey(bounds, x.args[2].args[1]) ? (max(bounds[x.args[2].args[1]][1], eps()), min(bounds[x.args[2].args[1]][2], 1e12)) : (eps(), 1e12)
-                                            x
-                                        end :
-                                    x :
-                                x.args[2].head == :call ? # nonnegative expressions
-                                    begin
-                                        replacement = simplify(x.args[2])
-
-                                        if !(replacement isa Int) # check if the nonnegative term is just a constant
-                                            if haskey(unique_➕_eqs, x.args[2])
-                                                replacement = unique_➕_eqs[x.args[2]]
-                                            else 
-                                                lb = eps()
-                                                ub = 1e12
-
-                                                # push!(ss_and_aux_equations, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(ub,max(lb,$(x.args[2])))))
-                                                push!(ss_and_aux_equations, Expr(:call,:-, :($(Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)+1))),0))), x.args[2]))
-
-                                                bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))] = haskey(bounds, Symbol("➕" * sub(string(length(➕_vars)+1)))) ? (max(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][1], lb), min(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][2], ub)) : (lb, ub)
-
-                                                push!(ss_equations_with_aux_variables,length(ss_and_aux_equations))
-
-                                                push!(➕_vars,Symbol("➕" * sub(string(length(➕_vars)+1))))
-                                                replacement = Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)))),0)
-
-                                                unique_➕_eqs[x.args[2]] = replacement
-                                            end
-                                        end
-
-                                        :($(replacement) ^ $(x.args[3]))
-                                    end :
+                        x.args[1] == :^ ?
+                            x.args[3] isa Int ?
                                 x :
-                            x :
-                        x.args[2] isa Float64 ?
-                            x :
-                        x.args[1] ∈ [:log] ?
-                            x.args[2] isa Symbol ? # nonnegative parameters 
-                                begin
-                                    bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1e12)) : (eps(), 1e12)
-                                    x
-                                end :
-                            x.args[2].head == :ref ?
-                                x.args[2].args[1] isa Symbol ? # nonnegative variables 
-                                    begin
-                                        bounds[x.args[2].args[1]] = haskey(bounds, x.args[2].args[1]) ? (max(bounds[x.args[2].args[1]][1], eps()), min(bounds[x.args[2].args[1]][2], 1e12)) : (eps(), 1e12)
-                                        x
-                                    end :
-                                x :
-                            x.args[2].head == :call ? # nonnegative expressions
-                                begin
-                                    replacement = simplify(x.args[2])
-
-                                    if !(replacement isa Int) # check if the nonnegative term is just a constant
-                                        if haskey(unique_➕_eqs, x.args[2])
-                                            replacement = unique_➕_eqs[x.args[2]]
-                                        else
-                                            lb = eps()
-                                            ub = 1e12
-
-                                            # push!(ss_and_aux_equations, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(ub,max(lb,$(x.args[2])))))
-                                            push!(ss_and_aux_equations, Expr(:call,:-, :($(Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)+1))),0))), x.args[2]))
-
-                                            bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))] = haskey(bounds, Symbol("➕" * sub(string(length(➕_vars)+1)))) ? (max(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][1], lb), min(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][2], ub)) : (lb, ub)
-
-                                            push!(ss_equations_with_aux_variables,length(ss_and_aux_equations))
-
-                                            push!(➕_vars,Symbol("➕" * sub(string(length(➕_vars)+1))))
-                                            replacement = Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)))),0)
-
-                                            unique_➕_eqs[x.args[2]] = replacement
-                                        end
-                                    end
-                                    :($(Expr(:call, x.args[1], replacement)))
-                                end :
-                            x :
-                        x.args[1] ∈ [:norminvcdf, :norminv, :qnorm] ?
-                            x.args[2] isa Symbol ? # nonnegative parameters 
-                                begin
-                                    bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 1-eps())) : (eps(), 1-eps())
-                                    x
-                                end :
-                            x.args[2].head == :ref ?
-                                x.args[2].args[1] isa Symbol ? # nonnegative variables 
-                                    begin
-                                        bounds[x.args[2].args[1]] = haskey(bounds, x.args[2].args[1]) ? (max(bounds[x.args[2].args[1]][1], eps()), min(bounds[x.args[2].args[1]][2], 1-eps())) : (eps(), 1-eps())
-                                        x
-                                    end :
-                                x :
-                            x.args[2].head == :call ? # nonnegative expressions
-                                begin
-                                    replacement = simplify(x.args[2])
-
-                                    if !(replacement isa Int) # check if the nonnegative term is just a constant
-                                        if haskey(unique_➕_eqs, x.args[2])
-                                            replacement = unique_➕_eqs[x.args[2]]
-                                        else
-                                            lb = eps()
-                                            ub = 1-eps()
-
-                                            # push!(ss_and_aux_equations, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(ub,max(lb,$(x.args[2])))))
-                                            push!(ss_and_aux_equations, Expr(:call,:-, :($(Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)+1))),0))), x.args[2]))
-
-                                            bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))] = haskey(bounds, Symbol("➕" * sub(string(length(➕_vars)+1)))) ? (max(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][1], lb), min(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][2], ub)) : (lb, ub)
-
-                                            push!(ss_equations_with_aux_variables,length(ss_and_aux_equations))
-
-                                            push!(➕_vars,Symbol("➕" * sub(string(length(➕_vars)+1))))
-                                            replacement = Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)))),0)
-
-                                            unique_➕_eqs[x.args[2]] = replacement
-                                        end
-                                    end
-                                    :($(Expr(:call, x.args[1], replacement)))
-                                end :
-                            x :
-                        x.args[1] ∈ [:exp] ?
-                            x.args[2] isa Symbol ? # have exp terms bound so they dont go to Inf
-                                begin
-                                    bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], -1e12), min(bounds[x.args[2]][2], 600)) : (-1e12, 600)
-                                    x
-                                end :
-                            x.args[2].head == :ref ?
-                                x.args[2].args[1] isa Symbol ? # have exp terms bound so they dont go to Inf
-                                    begin
-                                        bounds[x.args[2].args[1]] = haskey(bounds, x.args[2].args[1]) ? (max(bounds[x.args[2].args[1]][1], -1e12), min(bounds[x.args[2].args[1]][2], 600)) : (-1e12, 600)
-                                        x
-                                    end :
-                                x :
-                            x.args[2].head == :call ? # nonnegative expressions
-                                begin
-                                    replacement = simplify(x.args[2])
-
-                                    if !(replacement isa Int) # check if the nonnegative term is just a constant
-                                        if haskey(unique_➕_eqs, x.args[2])
-                                            replacement = unique_➕_eqs[x.args[2]]
-                                        else
-                                            lb = -1e12
-                                            ub = 600
-
-                                            # push!(ss_and_aux_equations, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(ub,max(lb,$(x.args[2])))))
-                                            push!(ss_and_aux_equations, Expr(:call,:-, :($(Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)+1))),0))), x.args[2]))
-
-                                            bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))] = haskey(bounds, Symbol("➕" * sub(string(length(➕_vars)+1)))) ? (max(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][1], lb), min(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][2], ub)) : (lb, ub)
-
-                                            push!(ss_equations_with_aux_variables,length(ss_and_aux_equations))
-
-                                            push!(➕_vars,Symbol("➕" * sub(string(length(➕_vars)+1))))
-                                            replacement = Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)))),0)
-
-                                            unique_➕_eqs[x.args[2]] = replacement
-                                        end
-                                    end
-                                    :($(Expr(:call, x.args[1], replacement)))
-                                end :
-                            x :
-                        x.args[1] ∈ [:erfcinv] ?
-                            x.args[2] isa Symbol ? # nonnegative parameters 
-                                begin
-                                    bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], eps()), min(bounds[x.args[2]][2], 2-eps())) : (eps(), 2-eps())
-                                    x
-                                end :
-                            x.args[2].head == :ref ?
-                                x.args[2].args[1] isa Symbol ? # nonnegative variables 
-                                    begin
-                                        bounds[x.args[2].args[1]] = haskey(bounds, x.args[2].args[1]) ? (max(bounds[x.args[2].args[1]][1], eps()), min(bounds[x.args[2].args[1]][2], 2-eps())) : (eps(), 2-eps())
-                                        x
-                                    end :
-                                x :
-                            x.args[2].head == :call ? # nonnegative expressions
-                                begin
-                                    replacement = simplify(x.args[2])
-
-                                    if !(replacement isa Int) # check if the nonnegative term is just a constant
-                                        if haskey(unique_➕_eqs, x.args[2])
-                                            replacement = unique_➕_eqs[x.args[2]]
-                                        else
-                                            lb = eps()
-                                            ub = 2-eps()
-
-                                            # push!(ss_and_aux_equations, :($(Symbol("➕" * sub(string(length(➕_vars)+1)))) = min(ub,max(lb,$(x.args[2])))))
-                                            push!(ss_and_aux_equations, Expr(:call,:-, :($(Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)+1))),0))), x.args[2]))
-
-                                            bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))] = haskey(bounds, Symbol("➕" * sub(string(length(➕_vars)+1)))) ? (max(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][1], lb), min(bounds[Symbol("➕" * sub(string(length(➕_vars)+1)))][2], ub)) : (lb, ub)
-
-                                            push!(ss_equations_with_aux_variables,length(ss_and_aux_equations))
-
-                                            push!(➕_vars,Symbol("➕" * sub(string(length(➕_vars)+1))))
-                                            replacement = Expr(:ref,Symbol("➕" * sub(string(length(➕_vars)))),0)
-
-                                            unique_➕_eqs[x.args[2]] = replacement
-                                        end
-                                    end
-                                    :($(Expr(:call, x.args[1], replacement)))
-                                end :
-                            x :
+                            replace_argument(x, bound_argument!(x.args[2], eps(), 1e12)) :
+                        haskey(bounded_arguments, x.args[1]) ?
+                            replace_argument(x, bound_argument!(x.args[2], bounded_arguments[x.args[1]]...)) :
                         x :
                     x :
                 x,
@@ -1067,42 +918,42 @@ function process_parameter_definitions(parameter_block_in::Expr, pmm::post_model
                 x.args[2] == :(<) ?
                     x.args[4] == :(<) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[1]+eps(Float32)), min(bounds[x.args[3]][2], x.args[5]-eps(Float32))) : (x.args[1]+eps(Float32), x.args[5]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[3], x.args[1]+eps(Float32), x.args[5]-eps(Float32))
                         end :
                     x.args[4] == :(<=) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[1]+eps(Float32)), min(bounds[x.args[3]][2], x.args[5])) : (x.args[1]+eps(Float32), x.args[5])
+                            tighten_bounds!(bounds, x.args[3], x.args[1]+eps(Float32), x.args[5])
                         end :
                     x :
                 x.args[2] == :(<=) ?
                     x.args[4] == :(<) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[1]), min(bounds[x.args[3]][2], x.args[5]-eps(Float32))) : (x.args[1], x.args[5]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[3], x.args[1], x.args[5]-eps(Float32))
                         end :
                     x.args[4] == :(<=) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[1]), min(bounds[x.args[3]][2], x.args[5])) : (x.args[1], x.args[5])
+                            tighten_bounds!(bounds, x.args[3], x.args[1], x.args[5])
                         end :
                     x :
 
                 x.args[2] == :(>) ?
                     x.args[4] == :(>) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[5]+eps(Float32)), min(bounds[x.args[3]][2], x.args[1]-eps(Float32))) : (x.args[5]+eps(Float32), x.args[1]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[3], x.args[5]+eps(Float32), x.args[1]-eps(Float32))
                         end :
                     x.args[4] == :(>=) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[5]+eps(Float32)), min(bounds[x.args[3]][2], x.args[1])) : (x.args[5]+eps(Float32), x.args[1])
+                            tighten_bounds!(bounds, x.args[3], x.args[5]+eps(Float32), x.args[1])
                         end :
                     x :
                 x.args[2] == :(>=) ?
                     x.args[4] == :(>) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[5]), min(bounds[x.args[3]][2], x.args[1]-eps(Float32))) : (x.args[5], x.args[1]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[3], x.args[5], x.args[1]-eps(Float32))
                         end :
                     x.args[4] == :(>=) ?
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[5]), min(bounds[x.args[3]][2], x.args[1])) : (x.args[5], x.args[1])
+                            tighten_bounds!(bounds, x.args[3], x.args[5], x.args[1])
                         end :
                     x :
                 x :
@@ -1111,41 +962,41 @@ function process_parameter_definitions(parameter_block_in::Expr, pmm::post_model
                 x.args[1] == :(<) ?
                     x.args[2] isa Symbol ? 
                         begin
-                            bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], -1e12+rand()), min(bounds[x.args[2]][2], x.args[3]-eps(Float32))) : (-1e12+rand(), x.args[3]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[2], -1e12+rand(), x.args[3]-eps(Float32))
                         end :
                     x.args[3] isa Symbol ? 
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[2]+eps(Float32)), min(bounds[x.args[3]][2], 1e12+rand())) : (x.args[2]+eps(Float32), 1e12+rand())
+                            tighten_bounds!(bounds, x.args[3], x.args[2]+eps(Float32), 1e12+rand())
                         end :
                     x :
                 x.args[1] == :(>) ?
                     x.args[2] isa Symbol ? 
                         begin
-                            bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], x.args[3]+eps(Float32)), min(bounds[x.args[2]][2], 1e12+rand())) : (x.args[3]+eps(Float32), 1e12+rand())
+                            tighten_bounds!(bounds, x.args[2], x.args[3]+eps(Float32), 1e12+rand())
                         end :
                     x.args[3] isa Symbol ? 
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], -1e12+rand()), min(bounds[x.args[3]][2], x.args[2]-eps(Float32))) : (-1e12+rand(), x.args[2]-eps(Float32))
+                            tighten_bounds!(bounds, x.args[3], -1e12+rand(), x.args[2]-eps(Float32))
                         end :
                     x :
                 x.args[1] == :(>=) ?
                     x.args[2] isa Symbol ? 
                         begin
-                            bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], x.args[3]), min(bounds[x.args[2]][2], 1e12+rand())) : (x.args[3], 1e12+rand())
+                            tighten_bounds!(bounds, x.args[2], x.args[3], 1e12+rand())
                         end :
                     x.args[3] isa Symbol ? 
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], -1e12+rand()), min(bounds[x.args[3]][2], x.args[2])) : (-1e12+rand(), x.args[2])
+                            tighten_bounds!(bounds, x.args[3], -1e12+rand(), x.args[2])
                         end :
                     x :
                 x.args[1] == :(<=) ?
                     x.args[2] isa Symbol ? 
                         begin
-                            bounds[x.args[2]] = haskey(bounds, x.args[2]) ? (max(bounds[x.args[2]][1], -1e12+rand()), min(bounds[x.args[2]][2], x.args[3])) : (-1e12+rand(), x.args[3])
+                            tighten_bounds!(bounds, x.args[2], -1e12+rand(), x.args[3])
                         end :
                     x.args[3] isa Symbol ? 
                         begin
-                            bounds[x.args[3]] = haskey(bounds, x.args[3]) ? (max(bounds[x.args[3]][1], x.args[2]), min(bounds[x.args[3]][2],1e12+rand())) : (x.args[2],1e12+rand())
+                            tighten_bounds!(bounds, x.args[3], x.args[2], 1e12+rand())
                         end :
                     x :
                 x :
