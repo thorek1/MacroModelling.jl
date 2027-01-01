@@ -22,12 +22,12 @@ import MacroModelling:
     calculate_jacobian, calculate_hessian, calculate_third_order_derivatives,
     jacobian_functions, hessian_functions, third_order_derivatives_functions,
     solve_quadratic_matrix_equation, solve_sylvester_equation,
-    solve_lyapunov_equation, calculate_loglikelihood, primal,
+    solve_lyapunov_equation, calculate_loglikelihood, calculate_loglikelihood_with_missing, primal,
     # Internal helpers
     initialise_constants!, ensure_computational_constants!,
     ensure_model_structure_constants!, ensure_first_order_constants!,
     ensure_first_order_workspace_buffers!, ensure_sylvester_krylov_buffers!,
-    ensure_sylvester_doubling_buffers!, ensure_qme_doubling_workspace!,
+    ensure_sylvester_doubling_buffers!, open_power_capture!, close_power_capture!, dense_solution, ensure_qme_doubling_workspace!,
     ensure_lyapunov_workspace!, evaluate_custom_steady_state_function,
     solve_nsss_wrapper, update_ss_counter!, factorize_lu!, solve_lu_left!,
     get_initial_covariance, find_shocks, normalize_presample_periods,
@@ -662,34 +662,6 @@ function MacroModelling.solve_stochastic_steady_state_newton(::Val{:third_order}
 end
 
 
-# ── separate_values_and_partials_from_sparsevec_dual (internal helper) ──
-
-function separate_values_and_partials_from_sparsevec_dual(V::SparseVector{ℱ.Dual{Z,S,N}}; tol::AbstractFloat = eps()) where {Z,S,N}
-    nrows = length(V)
-    ncols = length(V.nzval[1].partials)
-
-    rows = Int[]
-    cols = Int[]
-
-    prtls = Float64[]
-
-    for (i,v) in enumerate(V.nzind)
-        for (k,w) in enumerate(V.nzval[i].partials)
-            if abs(w) > tol
-                push!(rows,v)
-                push!(cols,k)
-                push!(prtls,w)
-            end
-        end
-    end
-
-    vvals = sparsevec(V.nzind,[i.value for i in V.nzval],nrows)
-    ps = sparse(rows,cols,prtls,nrows,ncols)
-
-    return vvals, ps
-end
-
-
 # ── get_NSSS_and_parameters ──
 
 function MacroModelling.get_NSSS_and_parameters(𝓂::ℳ, 
@@ -988,11 +960,7 @@ function MacroModelling.calculate_first_order_solution(∇₁::Matrix{ℱ.Dual{Z
 
     initial_guess = zeros(eltype(X), size(X, 1), size(X, 2))
 
-    prev_capture = sylv_ws.pow_capture
-    sylv_ws.pow_iters = 0
-    sylv_ws.pow_capture = true
-    sylv_ws.pow_transposed = false
-    sylv_cache_captured = false
+    open_power_capture!(sylv_ws, transposed = false)
 
     # https://arxiv.org/abs/2011.11430  
     for i in 1:N
@@ -1022,10 +990,7 @@ function MacroModelling.calculate_first_order_solution(∇₁::Matrix{ℱ.Dual{Z
                                                 tol = opts.tol.first_order.ad.sylvester,
                                                 verbose = opts.verbose)
     
-        if !sylv_cache_captured
-            sylv_ws.pow_capture = false  # captured A^(2^k) on first solve; reuse for subsequent
-            sylv_cache_captured = true
-        end
+        sylv_ws.pow_capture = false  # the first solve captured the powers; the next ones replay them
 
         if !slvd
             fill!(view(X̃, :, i), NaN)
@@ -1037,8 +1002,7 @@ function MacroModelling.calculate_first_order_solution(∇₁::Matrix{ℱ.Dual{Z
 
         @views copyto!(X̃[:,i],dX[:,T.past_not_future_and_mixed_idx])
     end
-    sylv_ws.pow_capture = prev_capture
-    sylv_ws.pow_iters = 0
+    close_power_capture!(sylv_ws)
 
     x = reshape(map(𝐒₁[:,1:end-T.nExo], eachrow(X̃)) do v, p
             ℱ.Dual{Z}(v, p...) # Z is the tag
@@ -1133,11 +1097,7 @@ function MacroModelling.solve_quadratic_matrix_equation(A::AbstractMatrix{ℱ.Du
     X̃ = qme_ws.X̃
 
     sws = qme_ws.sylvester
-    prev_capture = sws.pow_capture
-    sws.pow_iters = 0
-    sws.pow_capture = true
-    sws.pow_transposed = false
-    qme_sylv_cache_captured = false
+    open_power_capture!(sws, transposed = false)
 
     # https://arxiv.org/abs/2011.11430  
     for i in 1:N
@@ -1153,10 +1113,7 @@ function MacroModelling.solve_quadratic_matrix_equation(A::AbstractMatrix{ℱ.Du
                             sylvester_algorithm = :doubling,
                             tol = tol.sylvester)
 
-        if !qme_sylv_cache_captured
-            sws.pow_capture = false  # captured A^(2^k) on first solve; reuse for subsequent
-            qme_sylv_cache_captured = true
-        end
+        sws.pow_capture = false  # the first solve captured the powers; the next ones replay them
 
         solved = Bool(solved) && Bool(slvd)
 
@@ -1167,8 +1124,7 @@ function MacroModelling.solve_quadratic_matrix_equation(A::AbstractMatrix{ℱ.Du
 
         X̃[:,i] = vec(dX)
     end
-    sws.pow_capture = prev_capture
-    sws.pow_iters = 0
+    close_power_capture!(sws)
     
     return reshape(map(X, eachrow(X̃)) do v, p
         ℱ.Dual{Z}(v, p...) # Z is the tag
@@ -1201,12 +1157,9 @@ function MacroModelling.solve_sylvester_equation(  A::AbstractMatrix{ℱ.Dual{Z,
     end
 
     # Capture A^(2^k), B^(2^k) sequence from primal so the partial-loop solves can replay them.
-    prev_capture = 𝕊ℂ.pow_capture
-    𝕊ℂ.pow_iters = 0
-    𝕊ℂ.pow_capture = true
-    𝕊ℂ.pow_transposed = false
+    open_power_capture!(𝕊ℂ, transposed = false)
 
-    P̂, solved = solve_sylvester_equation(Â, B̂, Ĉ, 𝕊ℂ,
+    P̂_any_format, solved = solve_sylvester_equation(Â, B̂, Ĉ, 𝕊ℂ,
                                         sylvester_algorithm = sylvester_algorithm, 
                                         preconditioner = preconditioner,
                                         tol = tol, 
@@ -1214,12 +1167,8 @@ function MacroModelling.solve_sylvester_equation(  A::AbstractMatrix{ℱ.Dual{Z,
                                         initial_guess = initial_guess_value)
 
     𝕊ℂ.pow_capture = false
+    P̂ = dense_solution(P̂_any_format)
 
-    if size(𝕊ℂ.P) != size(P̂)
-        𝕊ℂ.P = zeros(eltype(P̂), size(P̂)...)
-    end
-    copyto!(𝕊ℂ.P, P̂)
-    P̂_stable = 𝕊ℂ.P
 
     # Allocate or reuse workspaces for temporary copies
     if size(𝕊ℂ.Ã_fd) != size(Â)
@@ -1256,7 +1205,7 @@ function MacroModelling.solve_sylvester_equation(  A::AbstractMatrix{ℱ.Dual{Z,
         B̃ .= ℱ.partials.(B, i)
         C̃ .= ℱ.partials.(C, i)
 
-        X = Ã * P̂_stable * B̂ + Â * P̂_stable * B̃ + C̃
+        X = Ã * P̂ * B̂ + Â * P̂ * B̃ + C̃
         
         if ℒ.norm(X) < eps() continue end
 
@@ -1275,12 +1224,11 @@ function MacroModelling.solve_sylvester_equation(  A::AbstractMatrix{ℱ.Dual{Z,
 
         P̃[:,i] = vec(P)
     end
-    𝕊ℂ.pow_capture = prev_capture
-    𝕊ℂ.pow_iters = 0
+    close_power_capture!(𝕊ℂ)
     
-    return reshape(map(P̂_stable, eachrow(P̃)) do v, p
+    return reshape(map(P̂, eachrow(P̃)) do v, p
         ℱ.Dual{Z}(v, p...) # Z is the tag
-    end, size(P̂_stable)), solved
+    end, size(P̂)), solved
 end
 
 
@@ -1310,12 +1258,9 @@ function MacroModelling.solve_lyapunov_equation(  A::AbstractMatrix{ℱ.Dual{Z,S
     end
 
     # Capture A^(2^k) sequence from primal so the partial-loop solves can replay them.
-    prev_capture = workspace.pow_capture
-    workspace.pow_iters = 0
-    workspace.pow_capture = true
-    workspace.pow_transposed = false
+    open_power_capture!(workspace, transposed = false)
 
-    P̂, solved = solve_lyapunov_equation(Â, Ĉ, workspace;
+    P̂_any_format, solved = solve_lyapunov_equation(Â, Ĉ, workspace;
                                         lyapunov_algorithm = lyapunov_algorithm,
                                         initial_guess = initial_guess_value,
                                         tol = tol,
@@ -1323,12 +1268,8 @@ function MacroModelling.solve_lyapunov_equation(  A::AbstractMatrix{ℱ.Dual{Z,S
                                         has_unit_roots = has_unit_roots)
 
     workspace.pow_capture = false
+    P̂ = dense_solution(P̂_any_format)
 
-    if size(workspace.P) != size(P̂)
-        workspace.P = zeros(eltype(P̂), size(P̂)...)
-    end
-    copyto!(workspace.P, P̂)
-    P̂_stable = workspace.P
 
     # Allocate or reuse workspaces for temporary copies
     if size(workspace.Ã_fd) != size(Â)
@@ -1358,7 +1299,7 @@ function MacroModelling.solve_lyapunov_equation(  A::AbstractMatrix{ℱ.Dual{Z,S
         Ã .= ℱ.partials.(A, i)
         C̃ .= ℱ.partials.(C, i)
 
-        X = Ã * P̂_stable * Â' + Â * P̂_stable * Ã' + C̃
+        X = Ã * P̂ * Â' + Â * P̂ * Ã' + C̃
 
         if ℒ.norm(X) < eps() continue end
 
@@ -1377,12 +1318,11 @@ function MacroModelling.solve_lyapunov_equation(  A::AbstractMatrix{ℱ.Dual{Z,S
 
         P̃[:,i] = vec(P)
     end
-    workspace.pow_capture = prev_capture
-    workspace.pow_iters = 0
+    close_power_capture!(workspace)
     
-    return reshape(map(P̂_stable, eachrow(P̃)) do v, p
+    return reshape(map(P̂, eachrow(P̃)) do v, p
         ℱ.Dual{Z}(v, p...) # Z is the tag
-    end, size(P̂_stable)), solved
+    end, size(P̂)), solved
 end
 
 
@@ -1404,11 +1344,58 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
                                 on_failure_loglikelihood::U = -Inf,
                                 measurement_error::Union{Nothing,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing,
                                 opts::CalculationOptions = merge_calculation_options())::ℱ.Dual{Z,S,N} where {Z,S,N,R <: Real, U <: AbstractFloat}
+    return kalman_loglikelihood_dual(observables_index, 𝐒, data_in_deviations, fill(collect(1:size(data_in_deviations, 1)), size(data_in_deviations, 2)), constants, state, workspaces,
+                                     presample_periods = presample_periods,
+                                     initial_covariance = initial_covariance,
+                                     on_failure_loglikelihood = on_failure_loglikelihood,
+                                     measurement_error = measurement_error,
+                                     opts = opts)
+end
+
+
+function MacroModelling.calculate_loglikelihood_with_missing(::Val{:kalman},
+                                ::Val,
+                                observables_index::Vector{Int},
+                                𝐒::Union{Matrix{ℱ.Dual{Z,S,N}},Vector{AbstractMatrix{ℱ.Dual{Z,S,N}}}},
+                                data_in_deviations::Matrix{R},
+                                constants::constants,
+                                state,
+                                workspaces::workspaces,
+                                obs_idx_per_t::Vector{Vector{Int}};
+                                warmup_iterations::Int = 0,
+                                presample_periods::Int = 0,
+                                initial_covariance::Symbol = :theoretical,
+                                filter_algorithm::Symbol = :LagrangeNewton,
+                                lyapunov_algorithm::Symbol = :doubling,
+                                on_failure_loglikelihood::U = -Inf,
+                                measurement_error::Union{Nothing,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing,
+                                opts::CalculationOptions = merge_calculation_options())::ℱ.Dual{Z,S,N} where {Z,S,N,R <: Real, U <: AbstractFloat}
+    return kalman_loglikelihood_dual(observables_index, 𝐒, data_in_deviations, obs_idx_per_t, constants, state, workspaces,
+                                     presample_periods = presample_periods,
+                                     initial_covariance = initial_covariance,
+                                     on_failure_loglikelihood = on_failure_loglikelihood,
+                                     measurement_error = measurement_error,
+                                     opts = opts)
+end
+
+
+# Both methods above: obs_idx_per_t[t] lists the observables with data in period t
+function kalman_loglikelihood_dual(observables_index::Vector{Int},
+                                𝐒::Union{Matrix{ℱ.Dual{Z,S,N}},Vector{AbstractMatrix{ℱ.Dual{Z,S,N}}}},
+                                data_in_deviations::Matrix{R},
+                                obs_idx_per_t::Vector{Vector{Int}},
+                                constants::constants,
+                                state,
+                                workspaces::workspaces;
+                                presample_periods::Int,
+                                initial_covariance::Symbol,
+                                on_failure_loglikelihood::U,
+                                measurement_error::Union{Nothing,AbstractVector{<:Real},AbstractMatrix{<:Real}},
+                                opts::CalculationOptions)::ℱ.Dual{Z,S,N} where {Z,S,N,R <: Real, U <: AbstractFloat}
     presample_periods = normalize_presample_periods(presample_periods, size(data_in_deviations, 2))
                                                 
     T = constants.post_model_macro
     idx_constants = constants.post_complete_parameters
-    kalman_ws = workspaces.kalman
 
     observables_and_states = sort(union(T.past_not_future_and_mixed_idx, observables_index))
     # sized to the filtered states (the Lyapunov solve is on A), so the workspace is not rebuilt per call
@@ -1440,22 +1427,23 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
     u_raw = state[1][observables_and_states]
     u = u_raw isa Vector{DT} ? copy(u_raw) : convert(Vector{DT}, u_raw)
     z = C * u
+    n_obs_total = 0
     loglik = zero(eltype(A))
 
     # Pre-allocate Dual-typed loop buffers
     ns = size(A, 1)
     no = size(C, 1)
-    v = zeros(DT, no)
-    CP = zeros(DT, no, ns)
+    v_buf = zeros(DT, no)
+    CP_buf = zeros(DT, no, ns)
     F_buf = zeros(DT, no, no)
-    PCt = zeros(DT, ns, no)
-    K = zeros(DT, ns, no)
+    PCt_buf = zeros(DT, ns, no)
+    K_buf = zeros(DT, ns, no)
     KC = zeros(DT, ns, ns)
     PmKCP = zeros(DT, ns, ns)
     AP = zeros(DT, ns, ns)
     Kv = zeros(DT, ns)
     uKv = zeros(DT, ns)
-    w = zeros(DT, no)
+    w_buf = zeros(DT, no)
 
     for t in 1:size(data_in_deviations, 2)
         if !all(isfinite.(z))
@@ -1463,25 +1451,37 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
             return on_failure_loglikelihood
         end
 
-        @views v .= data_in_deviations[:, t] .- z
-        ℒ.mul!(CP, C, P)
-        ℒ.mul!(F_buf, CP, C')
+        idx = obs_idx_per_t[t]
+        m = length(idx)
+
+        # Without observations: v, F, and K have no elements, only the prediction step remains
+        Cₜ  = @view C[idx, :]
+        v   = @view v_buf[1:m]
+        w   = @view w_buf[1:m]
+        CP  = @view CP_buf[1:m, :]
+        F   = @view F_buf[1:m, 1:m]
+        PCt = @view PCt_buf[:, 1:m]
+        K   = @view K_buf[:, 1:m]
+
+        @views v .= data_in_deviations[idx, t] .- z[idx]
+        ℒ.mul!(CP, Cₜ, P)
+        ℒ.mul!(F, CP, Cₜ')
 
         # Add the measurement-error covariance H: F = C P C' + H (a vector of
         # per-observable variances, or a full covariance matrix).
         if measurement_error !== nothing
             if measurement_error isa AbstractMatrix
-                @inbounds for j in 1:no, i in 1:no
-                    F_buf[i, j] += measurement_error[i, j]
+                @inbounds for j in 1:m, i in 1:m
+                    F[i, j] += measurement_error[idx[i], idx[j]]
                 end
             else
-                @inbounds for i in 1:no
-                    F_buf[i, i] += measurement_error[i]
+                @inbounds for i in 1:m
+                    F[i, i] += measurement_error[idx[i]]
                 end
             end
         end
 
-        luF = ℒ.lu(F_buf, check = false)
+        luF = ℒ.lu(F, check = false)
         if !ℒ.issuccess(luF)
             if opts.verbose println("KF factorisation failed step $t") end
             return on_failure_loglikelihood
@@ -1496,14 +1496,15 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
         if t > presample_periods
             ℒ.ldiv!(w, luF, v)
             loglik += log(Fdet) + ℒ.dot(v, w)
+            n_obs_total += m
         end
 
         invF = inv(luF)
-        ℒ.mul!(PCt, P, C')
+        ℒ.mul!(PCt, P, Cₜ')
         ℒ.mul!(K, PCt, invF)
 
         # P = A * (P - K * C * P) * A' + 𝐁
-        ℒ.mul!(KC, K, C)
+        ℒ.mul!(KC, K, Cₜ)
         ℒ.mul!(PmKCP, KC, P)
         ℒ.axpby!(1, P, -1, PmKCP)
         ℒ.mul!(AP, A, PmKCP)
@@ -1518,7 +1519,7 @@ function MacroModelling.calculate_loglikelihood(::Val{:kalman},
         ℒ.mul!(z, C, u)
     end
 
-    return -(loglik + ((size(data_in_deviations, 2) - presample_periods) * size(data_in_deviations, 1)) * log(2π)) / 2
+    return -(loglik + n_obs_total * log(2π)) / 2
 end
 
 

@@ -9,9 +9,6 @@ schur_fallback_sylvester_algorithm(ncols::Int) = ncols > DEFAULT_FULL_SYLVESTER_
 # :dqgmres      - fastest for large problems, might not reach desired precision, stable path with warm start
 # :gmres      - fastest for large problems, might not reach desired precision, can be effective, not efficient
 
-# :iterative    - slow
-# :speedmapping - slow
-
 # Matrix types returned by the Sylvester dispatcher. The asserts on its returns keep
 # the inferred return type concrete: the solvers are reached through `Val(...)`
 # dispatch (and `fallback_algorithm`), which infers as `Any`.
@@ -28,23 +25,9 @@ const SylvesterSolution = Union{Matrix{Float64}, SparseMatrixCSC{Float64, Int}, 
                                     tol::SolverTolerances = SolverTolerances(),
                                     verbose::Bool = false)::Union{Tuple{Matrix{Float64}, Bool}, Tuple{SparseMatrixCSC{Float64, Int}, Bool}, Tuple{ThreadedSparseArrays.ThreadedSparseMatrixCSC{Float64, Int, SparseMatrixCSC{Float64, Int}}, Bool}} where {M <: AbstractMatrix{Float64}, N <: AbstractMatrix{Float64}, O <: AbstractMatrix{Float64}}
                                     # timer::TimerOutput = TimerOutput(),
-    # Ownership: low-level methods below are mixed. Some return freshly allocated
-    # matrices, while dense doubling and Krylov paths can return workspace-backed
-    # buffers (for example 𝕊ℂ.𝐂_dbl or 𝕊ℂ.𝐗). This dispatcher therefore returns
-    # an owned copy so callers do not accidentally retain aliased workspace state.
-    # @timeit_debug timer "Choose matrix formats" begin
-    # Ensure doubling buffers are allocated unconditionally so they are available
-    # for both the primary path and fallback retry paths below.
-    # Doubling buffers (𝐀, 𝐁, 𝐂_dbl, 𝐂¹, 𝐂B) are reused in fallback Krylov/bartels_stewart
-    # retry paths to avoid allocating via collect(). They are NOT used by those solvers
-    # (they only use krylov_workspace buffers: tmp, 𝐗, 𝐂), so there is no aliasing.
-    #
-    # For dqgmres refinement fallbacks (initial_guess = x), we use 𝐂¹ instead of 𝐂_dbl
-    # for cc, because x may alias 𝕊ℂ.𝐂_dbl from a prior doubling solve.
-    #
-    # The doubling retry path still uses collect() because the doubling method modifies
-    # its workspace copies of A/B internally (squaring) and reads the original A/B/C
-    # arguments for the final residual—passing workspace aliases would corrupt those reads.
+    # Ownership: dense doubling returns the workspace buffer 𝕊ℂ.𝐂_dbl, the other methods
+    # return owned matrices. This dispatcher copies the buffer, so that callers can use the
+    # workspace again and keep the solution.
     # :schur is the structured perturbation path (second_order_schur.jl,
     # third_order_schur.jl); for a generic Sylvester equation it means the
     # size-based default.
@@ -104,7 +87,9 @@ const SylvesterSolution = Union{Matrix{Float64}, SparseMatrixCSC{Float64, Int}, 
         if reached_tol < initial_guess_acceptance_tol
             if verbose println("Sylvester equation - $guess_name achieves relative tol of $reached_tol (initial guess tol: $initial_guess_acceptance_tol)") end
 
-            return choose_matrix_format(guess)::SylvesterSolution, true
+            X = choose_matrix_format(guess)
+
+            return (X === 𝕊ℂ.𝐂_dbl ? copy(X) : X)::SylvesterSolution, true
         end
     end
     
@@ -118,186 +103,62 @@ const SylvesterSolution = Union{Matrix{Float64}, SparseMatrixCSC{Float64, Int}, 
                                                         # timer = timer, 
                                                         verbose = verbose)
 
-    if verbose && i != 0
-        println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: $sylvester_algorithm")
-    end
+    if verbose print_solver_status("Sylvester", sylvester_algorithm, i, reached_tol, acceptance_tol) end
 
-    if (!isfinite(reached_tol) || !(reached_tol < acceptance_tol)) && sylvester_algorithm ≠ :doubling
-        # Must use collect() here: the doubling method aliases 𝕊ℂ.𝐀/𝕊ℂ.𝐂_dbl internally
-        # (squaring A, iterating C) then reads the original A/C for the final residual.
-        aa = collect(A)
+    # Retry with the other algorithms. A refinement starts from the solution x found so far,
+    # which must be close, and only replaces it if it is better.
+    for (fallback, refine) in ((:doubling, false), (:bartels_stewart, false), (:dqgmres, true), (:gmres, false), (:dqgmres, true))
+        if reached_tol < acceptance_tol break end
 
-        cc = collect(C)
+        if refine
+            if !(reached_tol < sqrt(acceptance_tol)) continue end
+        else
+            if fallback == sylvester_algorithm continue end
+            if fallback == :bartels_stewart && length(B) >= 5e7 continue end
+        end
 
-        x, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            fallback_algorithm(Val(:doubling)), 𝕊ℂ,
-                                                            initial_guess = zeros(0,0), 
-                                                            preconditioner = preconditioner,
-                                                            tol = tol, 
-                                                            # timer = timer, 
-                                                            verbose = verbose)
+        if fallback == :doubling
+            # Doubling squares A and iterates C in 𝕊ℂ.𝐀 and 𝕊ℂ.𝐂_dbl and needs the inputs
+            # for the residual: do not pass these buffers
+            aa = collect(A)
+            cc = collect(C)
+        else
+            # A refinement must not overwrite x, which can be 𝕊ℂ.𝐂_dbl
+            aa = copyto!(𝕊ℂ.𝐀, A)
+            cc = copyto!(refine ? 𝕊ℂ.𝐂¹ : 𝕊ℂ.𝐂_dbl, C)
+        end
 
-        if verbose# && i != 0
-            println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: doubling")
+        bb = fallback == :bartels_stewart ? copyto!(𝕊ℂ.𝐁, B) : b
+
+        x_new, i, new_tol = solve_sylvester_equation(aa, bb, cc, fallback_algorithm(Val(fallback)), 𝕊ℂ,
+                                                    initial_guess = refine ? x : zeros(0,0),
+                                                    preconditioner = preconditioner,
+                                                    tol = tol,
+                                                    verbose = verbose)
+
+        if verbose print_solver_status("Sylvester", fallback, i, new_tol, acceptance_tol) end
+
+        if !refine || new_tol < reached_tol
+            x, reached_tol = x_new, new_tol
         end
     end
 
-    if (!isfinite(reached_tol) || !(reached_tol < acceptance_tol)) && (sylvester_algorithm ≠ :bartels_stewart) && (length(B) < 5e7) # try bartels_stewart if previous one didn't solve it
-        aa = 𝕊ℂ.𝐀
-        copyto!(aa, A)
+    X = choose_matrix_format(x)
 
-        bb = 𝕊ℂ.𝐁
-        copyto!(bb, B)
-
-        cc = 𝕊ℂ.𝐂_dbl
-        copyto!(cc, C)
-
-        x, i, reached_tol = solve_sylvester_equation(aa, bb, cc, 
-                                                            fallback_algorithm(Val(:bartels_stewart)), 𝕊ℂ,
-                                                            initial_guess = zeros(0,0), 
-                                                            preconditioner = preconditioner,
-                                                            tol = tol, 
-                                                            # timer = timer, 
-                                                            verbose = verbose)
-
-        if verbose && i != 0
-            println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: bartels_stewart")
-        end
+    if X === 𝕊ℂ.𝐂_dbl
+        X = copy(X)
     end
 
-    if (!isfinite(reached_tol) || !(reached_tol < acceptance_tol)) && reached_tol < sqrt(acceptance_tol)
-        aa = 𝕊ℂ.𝐀
-        copyto!(aa, A)
-
-        # Use 𝐂¹ (not 𝐂_dbl) because x may alias 𝕊ℂ.𝐂_dbl from a prior doubling solve
-        cc = 𝕊ℂ.𝐂¹
-        copyto!(cc, C)
-
-        X, i, Reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            fallback_algorithm(Val(:dqgmres)), 𝕊ℂ,
-                                                            initial_guess = x, 
-                                                            preconditioner = preconditioner,
-                                                            tol = tol, 
-                                                            # timer = timer, 
-                                                            verbose = verbose)
-        if Reached_tol < reached_tol
-            x = X
-            reached_tol = Reached_tol
-        end
-
-        if verbose# && i != 0
-            println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $Reached_tol; algorithm: dqgmres (refinement of previous solution)")
-        end
-    end
-
-    if (!isfinite(reached_tol) || !(reached_tol < acceptance_tol)) && sylvester_algorithm ≠ :gmres
-        aa = 𝕊ℂ.𝐀
-        copyto!(aa, A)
-
-        cc = 𝕊ℂ.𝐂_dbl
-        copyto!(cc, C)
-
-        x, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            fallback_algorithm(Val(:gmres)), 𝕊ℂ,
-                                                            initial_guess = zeros(0,0), 
-                                                            preconditioner = preconditioner,
-                                                            tol = tol, 
-                                                            # timer = timer, 
-                                                            verbose = verbose)
-
-        if verbose# && i != 0
-            println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $reached_tol; algorithm: gmres")
-        end
-    end
-
-    if (!isfinite(reached_tol) || !(reached_tol < acceptance_tol)) && reached_tol < sqrt(acceptance_tol)
-        aa = 𝕊ℂ.𝐀
-        copyto!(aa, A)
-
-        # Use 𝐂¹ (not 𝐂_dbl) because x may alias 𝕊ℂ.𝐂_dbl from a prior doubling solve
-        cc = 𝕊ℂ.𝐂¹
-        copyto!(cc, C)
-
-        X, i, Reached_tol = solve_sylvester_equation(aa, b, cc, 
-                                                            fallback_algorithm(Val(:dqgmres)), 𝕊ℂ,
-                                                            initial_guess = x, 
-                                                            preconditioner = preconditioner,
-                                                            tol = tol, 
-                                                            # timer = timer, 
-                                                            verbose = verbose)
-        if Reached_tol < reached_tol
-            x = X
-            reached_tol = Reached_tol
-        end
-
-        if verbose# && i != 0
-            println("Sylvester equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $i; reached tol: $Reached_tol; algorithm: dqgmres (refinement of previous solution)")
-        end
-    end
-
-    # if !solved && sylvester_algorithm ≠ :bicgstab
-    #     aa = collect(A)
-
-    #     cc = collect(C)
-
-    #     x, solved, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-    #                                                         Val(:bicgstab), 
-    #                                                         initial_guess = zeros(0,0), 
-    #                                                         tol = tol, 
-    #                                                         verbose = verbose,
-    #                                                         timer = timer)
-
-    #     if verbose# && i != 0
-    #         println("Sylvester equation - converged to tol $tol: $solved; iterations: $i; reached tol: $reached_tol; algorithm: bicgstab")
-    #     end
-    # end
-
-    # if !solved && reached_tol < sqrt(tol)
-    #     aa = collect(A)
-
-    #     cc = collect(C)
-
-    #     X, solved, i, Reached_tol = solve_sylvester_equation(aa, b, cc, 
-    #                                                         Val(:dqgmres), 𝕊ℂ,
-    #                                                         initial_guess = x, 
-    #                                                         tol = tol, 
-    #                                                         verbose = verbose,
-    #                                                         timer = timer)
-    #     if Reached_tol < reached_tol
-    #         x = X
-    #         reached_tol = Reached_tol
-    #     end
-
-    #     if verbose# && i != 0
-    #         println("Sylvester equation - converged to tol $tol: $solved; iterations: $i; reached tol: $Reached_tol; algorithm: dqgmres (refinement of previous solution)")
-    #     end
-    # end
-
-    # if !solved && sylvester_algorithm ≠ :doubling
-    #     aa = collect(A)
-
-    #     cc = collect(C)
-
-    #     x, solved, i, reached_tol = solve_sylvester_equation(aa, b, cc, 
-    #                                                         Val(:doubling), 𝕊ℂ,
-    #                                                         initial_guess = zeros(0,0), 
-    #                                                         tol = tol, 
-    #                                                         verbose = verbose,
-    #                                                         timer = timer)
-
-    #     if verbose# && i != 0
-    #         println("Sylvester equation - converged to tol $tol: $solved; iterations: $i; reached tol: $reached_tol; algorithm: doubling")
-    #     end
-    # end
-
-    # end # timeit_debug
-
-    X = choose_matrix_format(x)::SylvesterSolution# |> sparse
-
-    # if (reached_tol > tol) println("Sylvester failed: $reached_tol") end
-
-    return X, reached_tol < acceptance_tol
+    return X::SylvesterSolution, reached_tol < acceptance_tol
 end
+
+
+function print_solver_status(equation::String, algorithm::Symbol, iterations::Int, reached_tol::Real, acceptance_tol::Real)::Nothing
+    println("$equation equation - converged to tol $acceptance_tol: $(reached_tol < acceptance_tol); iterations: $iterations; reached tol: $reached_tol; algorithm: $algorithm")
+end
+
+# Zero if the equation holds exactly, also for a zero solution
+relative_residual(residual_norm::T, scale::T) where T = residual_norm == 0 ? zero(T) : residual_norm / scale
 
 
 # Bartels-Stewart via MatrixEquations.sylvd. Solves A * X * B + C = X.
@@ -336,16 +197,68 @@ function solve_sylvester_equation(A::DenseMatrix{T},
 
     𝐂 += initial_guess
 
-    # 𝐂¹ = A * 𝐂 * B + C - 𝐂
-    mul_dense!(tmp̄, 𝐂, B)
-    mul_dense!(𝐂¹, A, tmp̄)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐂, 𝐂¹)
-
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, -1, reached_tol
+    return 𝐂, -1, sylvester_residual!(𝐂¹, tmp̄, A, B, C, 𝐂)
 end
+
+
+# ── Doubling: X = Σₖ Aᵏ C Bᵏ, squaring A and B in every step (doi:10.1016/j.aml.2009.01.012) ──
+#
+# Dense factors iterate in workspace buffers, sparse factors in owned sparse matrices.
+# The helpers below hide that difference, so that one iteration serves all combinations
+# of formats. They are shared with the Lyapunov solver (lyapunov.jl).
+
+# Iterate 𝐌, initialised with M
+doubling_factor(M::AbstractSparseMatrix, 𝐌::Matrix) = copy(M)
+doubling_factor(M::AbstractMatrix, 𝐌::Matrix) = copyto!(𝐌, M)
+
+function square_doubling_factor!(𝐌::S, buffer::Matrix)::S where S <: AbstractSparseMatrix
+    𝐌² = 𝐌^2
+    droptol!(𝐌², eps())
+    return 𝐌²
+end
+
+function square_doubling_factor!(𝐌::Matrix{T}, buffer::Matrix{T}) where T
+    mul_dense!(buffer, 𝐌, 𝐌) # buffer = 𝐌 * 𝐌
+    return copyto!(𝐌, buffer)
+end
+
+# Take over a stored power, which can have another format than the iterate
+load_doubling_factor!(::SparseMatrixCSC{T, Int}, stored::AbstractMatrix{T}) where T = 
+    stored isa SparseMatrixCSC{T, Int} ? stored : convert(SparseMatrixCSC{T, Int}, to_sparse(stored))::SparseMatrixCSC{T, Int}
+load_doubling_factor!(::ThreadedSparseArrays.ThreadedSparseMatrixCSC{T, Int, SparseMatrixCSC{T, Int}}, stored::AbstractMatrix{T}) where T = 
+    ThreadedSparseArrays.ThreadedSparseMatrixCSC(convert(SparseMatrixCSC{T, Int}, to_sparse(stored))::SparseMatrixCSC{T, Int})
+load_doubling_factor!(𝐌::Matrix{T}, stored::AbstractMatrix{T}) where T = copyto!(𝐌, stored)
+
+# Store the first powers (A and B themselves) for reuse by the derivative rules
+function start_power_capture!(𝕊ℂ::sylvester_workspace, A, B)
+    if 𝕊ℂ.pow_capture && 𝕊ℂ.pow_iters < 1
+        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
+        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
+        𝕊ℂ.pow_iters = 1
+    end
+    return nothing
+end
+
+# Next powers of A and B: replay stored ones, otherwise square (and store if requested)
+function advance_doubling_factors!(𝕊ℂ::sylvester_workspace, 𝐀::F, 𝐁::G, k::Int)::Tuple{F, G} where {F, G}
+    if 𝕊ℂ.pow_iters >= k
+        return load_doubling_factor!(𝐀, 𝕊ℂ.𝐀_pow[k]), load_doubling_factor!(𝐁, 𝕊ℂ.𝐁_pow[k])
+    end
+
+    𝐀² = square_doubling_factor!(𝐀, 𝕊ℂ.𝐀¹)
+    𝐁² = square_doubling_factor!(𝐁, 𝕊ℂ.𝐁¹)
+
+    if 𝕊ℂ.pow_capture
+        cache_set!(𝕊ℂ.𝐀_pow, k, 𝐀², 𝕊ℂ.pow_transposed)
+        cache_set!(𝕊ℂ.𝐁_pow, k, 𝐁², 𝕊ℂ.pow_transposed)
+        𝕊ℂ.pow_iters = k
+    end
+
+    return 𝐀², 𝐁²
+end
+
+# Also stops on NaN or Inf
+doubling_converged(normdiff, norm_old, norm_new, rtol) = !isfinite(normdiff) || relative_residual(normdiff, max(norm_old, norm_new)) < rtol
 
 
 function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
@@ -354,1510 +267,176 @@ function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
                                     ::Val{:doubling},
                                     𝕊ℂ::sylvester_workspace;
                                     initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
                                     preconditioner::Symbol = :none,
                                     verbose::Bool = false,
                                     max_iter::Int = 50,
                                     tol::SolverTolerances = SolverTolerances())::Tuple{SparseMatrixCSC{T, Int}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
     # Ownership: returns owned sparse storage created locally in this method.
-    # guess_provided = true
-    
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-    
-    𝐀  = copy(A)
-    𝐁  = copy(B)
-    # 𝐂  = length(init) == 0 ? copy(C) : copy(init)
-    𝐂  = copy(C) # - initial_guess #copy(C)
+    𝐀 = copy(A)
+    𝐁 = copy(B)
+    𝐂 = copy(C)
 
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
-    end
+    start_power_capture!(𝕊ℂ, A, B)
 
-    # ℒ.rmul!(𝐂, -1)
     iters = max_iter
 
     for i in 1:max_iter
         𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            # `isa` rather than `issparse`: packages loaded later (e.g. StructArrays via Zygote) add `issparse` methods, which would invalidate this precompiled code.
-            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
-                𝐀 = cachedA
-            else
-                𝐀 = convert(typeof(𝐀), cachedA)
-            end
-            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
-                𝐁 = cachedB
-            else
-                𝐁 = convert(typeof(𝐁), cachedB)
-            end
-        else
-            𝐀 = 𝐀^2
-            𝐁 = 𝐁^2
+        𝐀, 𝐁 = advance_doubling_factors!(𝕊ℂ, 𝐀, 𝐁, i + 1)
 
-            droptol!(𝐀, eps())
-            droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            normdiff = ℒ.norm(𝐂¹ - 𝐂)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
+        if i % 2 == 0 && doubling_converged(ℒ.norm(𝐂¹ - 𝐂), ℒ.norm(𝐂), ℒ.norm(𝐂¹), tol.rtol)
+            iters = i
+            break
         end
 
         𝐂 = 𝐂¹
     end
 
-    # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
+    reached_tol = relative_residual(ℒ.norm(A * 𝐂 * B + C - 𝐂), max(ℒ.norm(𝐂), ℒ.norm(C)))
 
-    # denom = max(ℒ.norm(𝐂), ℒ.norm(𝐂¹))
-
-    # reached_tol = denom == 0 ? 0.0 : ℒ.norm(𝐂¹ - 𝐂) / denom
-
-    # 𝐂 += initial_guess
-
-    𝐂_res = A * 𝐂 * B
-    𝐂_res += C
-    𝐂_res -= 𝐂
-    reached_tol = ℒ.norm(𝐂_res) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return 𝐂, iters, reached_tol
 end
 
 
-
-function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
-                                    B::AbstractSparseMatrix{T},
-                                    C::Matrix{T},
+# All combinations with at least one dense matrix: the solution is dense.
+function solve_sylvester_equation(  A::AbstractMatrix{T},
+                                    B::AbstractMatrix{T},
+                                    C::AbstractMatrix{T},
                                     ::Val{:doubling},
                                     𝕊ℂ::sylvester_workspace;
                                     initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
                                     preconditioner::Symbol = :none,
                                     verbose::Bool = false,
                                     max_iter::Int = 50,
                                     tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012    
     # Ownership: returns workspace-backed dense buffer 𝕊ℂ.𝐂_dbl.
-    # guess_provided = true
+    ensure_sylvester_doubling_buffers!(𝕊ℂ, size(A, 1), size(B, 2))
 
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-    𝐀  = copy(A)    
-    𝐀¹ = copy(A)
-    𝐁  = copy(B)
-    𝐁¹ = copy(B)
-
-    # Use workspace for dense C-related buffers
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
+    𝐀  = doubling_factor(A, 𝕊ℂ.𝐀)
+    𝐁  = doubling_factor(B, 𝕊ℂ.𝐁)
     𝐂  = 𝕊ℂ.𝐂_dbl
     𝐂¹ = 𝕊ℂ.𝐂¹
     𝐂B = 𝕊ℂ.𝐂B
 
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
-    end
+    copyto!(𝐂, C)
 
-    # 𝐂  = A * initial_guess * B + C - initial_guess
-    fill!(𝐂B, 0)
-    # mul_dense!(𝐂B, initial_guess, B)
-    mul_dense!(𝐂, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂)
-    # ℒ.axpy!(-1, initial_guess, 𝐂)
+    start_power_capture!(𝕊ℂ, A, B)
+
     iters = max_iter
 
     for i in 1:max_iter
+        # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
         mul_dense!(𝐂B, 𝐂, 𝐁)
         mul_dense!(𝐂¹, 𝐀, 𝐂B)
         ℒ.axpy!(1, 𝐂, 𝐂¹)
-        # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
 
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
-                𝐀 = cachedA
-            else
-                𝐀 = convert(typeof(𝐀), cachedA)
-            end
-            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
-                𝐁 = cachedB
-            else
-                𝐁 = convert(typeof(𝐁), cachedB)
-            end
-        else
-            mul_dense!(𝐀¹,𝐀,𝐀)
-            copy!(𝐀,𝐀¹)
-            mul_dense!(𝐁¹,𝐁,𝐁)
-            copy!(𝐁,𝐁¹)
-            # 𝐀 = 𝐀^2
-            # 𝐁 = 𝐁^2
-
-            droptol!(𝐀, eps())
-            droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
+        𝐀, 𝐁 = advance_doubling_factors!(𝕊ℂ, 𝐀, 𝐁, i + 1)
 
         if i % 2 == 0
+            # 𝐂B = 𝐂¹ - 𝐂
             copyto!(𝐂B, 𝐂¹)
             ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
+
+            if doubling_converged(ℒ.norm(𝐂B), ℒ.norm(𝐂), ℒ.norm(𝐂¹), tol.rtol)
                 iters = i
-                break 
+                break
             end
         end
 
-        copy!(𝐂,𝐂¹)
+        copyto!(𝐂, 𝐂¹)
     end
 
-    # ℒ.axpy!(1, initial_guess, 𝐂)
-
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂¹, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐂, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return 𝐂, iters, sylvester_residual!(𝐂¹, 𝐂B, A, B, C, 𝐂)
 end
 
 
+# Relative residual of A * X * B + C = X, computed in the buffers residual and XB
+function sylvester_residual!(residual::Matrix{T}, XB::Matrix{T}, A, B, C, X)::T where T
+    # residual = A * X * B + C - X
+    mul_dense!(XB, X, B)
+    mul_dense!(residual, A, XB)
+    residual .+= C
+    ℒ.axpy!(-1, X, residual)
 
-
-function solve_sylvester_equation(  A::Matrix{T},
-                                    B::AbstractSparseMatrix{T},
-                                    C::Matrix{T},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
-    # Ownership: returns workspace-backed dense buffer 𝕊ℂ.𝐂_dbl.
-    # @timeit_debug timer "Doubling solve" begin
-    # @timeit_debug timer "Setup buffers" begin
-
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-    # Use workspace for dense matrices A and C
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    𝐀  = 𝕊ℂ.𝐀
-    𝐀¹ = 𝕊ℂ.𝐀¹
-    copyto!(𝐀, A)
-    
-    𝐁  = copy(B)
-    
-    𝐂  = 𝕊ℂ.𝐂_dbl
-    𝐂¹ = 𝕊ℂ.𝐂¹
-    𝐂B = 𝕊ℂ.𝐂B
-
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
-    end
-    
-    # 𝐂  = A * initial_guess * B + C - initial_guess
-    fill!(𝐂B, 0)
-    # mul_dense!(𝐂B, initial_guess, B)
-    mul_dense!(𝐂, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂)
-    # ℒ.axpy!(-1, initial_guess, 𝐂)
-    iters = max_iter
-
-    # end # timeit_debug
-
-    for i in 1:max_iter
-        # @timeit_debug timer "Update C" begin
-        mul_dense!(𝐂B, 𝐂, 𝐁)
-        mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        ℒ.axpy!(1, 𝐂, 𝐂¹)
-        # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-        # end # timeit_debug
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
-                copyto!(𝐀, cachedA)
-            else
-                copyto!(𝐀, convert(typeof(𝐀), cachedA))
-            end
-            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
-                𝐁 = cachedB
-            else
-                𝐁 = convert(typeof(𝐁), cachedB)
-            end
-        else
-            # @timeit_debug timer "Square A" begin
-            mul_dense!(𝐀¹,𝐀,𝐀)
-            copy!(𝐀,𝐀¹)
-            # end # timeit_debug
-
-            # 𝐀 = 𝐀^2
-            # @timeit_debug timer "Square B" begin
-            𝐁 = 𝐁^2
-            # mul_dense!(𝐁¹,𝐁,𝐁)
-            # copy!(𝐁,𝐁¹)
-            # end # timeit_debug
-
-
-            # droptol!(𝐀, eps())
-            # @timeit_debug timer "droptol B" begin
-            droptol!(𝐁, eps())
-            # end # timeit_debug
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        # @timeit_debug timer "Copy C" begin
-        copy!(𝐂,𝐂¹)
-        # end # timeit_debug
-    end
-
-    # ℒ.axpy!(1, initial_guess, 𝐂)
-
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂¹, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐂, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return relative_residual(ℒ.norm(residual), max(ℒ.norm(X), ℒ.norm(C)))
 end
 
 
-function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
-                                    B::Matrix{T},
-                                    C::Matrix{T},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{T} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012  On Smith-type iterative algorithms for the Stein matrix equation
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-
-    𝐀  = copy(A)    
-
-    # Use workspace for dense B and C buffers
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    𝐁  = 𝕊ℂ.𝐁
-    𝐁¹ = 𝕊ℂ.𝐁¹
-    copyto!(𝐁, B)
-    
-    𝐂  = 𝕊ℂ.𝐂_dbl
-    𝐂¹ = 𝕊ℂ.𝐂¹
-    𝐂B = 𝕊ℂ.𝐂B
-
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
+# Krylov solver workspaces, reallocated when the number of unknowns changes
+function ensure_krylov_solver!(krylov::krylov_workspace{T}, ::Val{:bicgstab}, n::Int) where T
+    if krylov.bicgstab.n != n
+        krylov.bicgstab = BicgstabWorkspace(n, n, Vector{T})
     end
-    
-    # 𝐂  = A * initial_guess * B + C - initial_guess
-    fill!(𝐂B, 0)
-    # mul_dense!(𝐂B, initial_guess, B)
-    mul_dense!(𝐂, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂)
-    # ℒ.axpy!(-1, initial_guess, 𝐂)
-    iters = max_iter
-
-    for i in 1:max_iter
-        mul_dense!(𝐂B, 𝐂, 𝐁)
-        mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        ℒ.axpy!(1, 𝐂, 𝐂¹)
-        # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
-                𝐀 = cachedA
-            else
-                𝐀 = convert(typeof(𝐀), cachedA)
-            end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
-                copyto!(𝐁, cachedB)
-            else
-                copyto!(𝐁, convert(typeof(𝐁), cachedB))
-            end
-        else
-            𝐀 = 𝐀^2
-            mul_dense!(𝐁¹,𝐁,𝐁)
-            copy!(𝐁,𝐁¹)
-            # 𝐁 = 𝐁^2
-
-            droptol!(𝐀, eps())
-            # droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        copy!(𝐂,𝐂¹)
-    end
-
-    # ℒ.axpy!(1, initial_guess, 𝐂)
-
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂¹, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐂, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return krylov.bicgstab
 end
 
-
-
-function solve_sylvester_equation(  A::Matrix{T},
-                                    B::Matrix{T},
-                                    C::AbstractSparseMatrix{T},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-
-    # Use workspace for dense A and B buffers
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    𝐀  = 𝕊ℂ.𝐀
-    𝐀¹ = 𝕊ℂ.𝐀¹
-    𝐁  = 𝕊ℂ.𝐁
-    𝐁¹ = 𝕊ℂ.𝐁¹
-    copyto!(𝐀, A)
-    copyto!(𝐁, B)
-    
-    𝐂  = copy(C) # - initial_guess #copy(C)
-    𝐂¹ = similar(𝐂)
-
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
+function ensure_krylov_solver!(krylov::krylov_workspace{T}, ::Val{:dqgmres}, n::Int) where T
+    if krylov.dqgmres.n != n
+        krylov.dqgmres = DqgmresWorkspace(n, n, Vector{T})
     end
-    iters = max_iter
-
-    for i in 1:max_iter
-        # mul_dense!(𝐂B, 𝐂, 𝐁)
-        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        # ℒ.axpy!(1, 𝐂, 𝐂¹)
-        𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
-                copyto!(𝐀, cachedA)
-            else
-                copyto!(𝐀, convert(typeof(𝐀), cachedA))
-            end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
-                copyto!(𝐁, cachedB)
-            else
-                copyto!(𝐁, convert(typeof(𝐁), cachedB))
-            end
-        else
-            mul_dense!(𝐀¹,𝐀,𝐀)
-            copy!(𝐀,𝐀¹)
-            # 𝐀 = 𝐀^2
-            mul_dense!(𝐁¹,𝐁,𝐁)
-            copy!(𝐁,𝐁¹)
-            # 𝐁 = 𝐁^2
-
-            # droptol!(𝐀, eps())
-            # droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            𝐂B = 𝕊ℂ.𝐂B
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        # copy!(𝐂,𝐂¹)
-        𝐂 = 𝐂¹
-    end
-
-    # 𝐂 += initial_guess
-
-    𝐂B = 𝕊ℂ.𝐂B
-    𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂_tmp, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂_tmp)
-    ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
-    
-    reached_tol = ℒ.norm(𝐂_tmp) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return krylov.dqgmres
 end
 
-
-
-function solve_sylvester_equation(  A::AbstractSparseMatrix{T},
-                                    B::Matrix{T},
-                                    C::AbstractSparseMatrix{T},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-
-    𝐀  = copy(A)    
-
-    # Use workspace for dense B buffers
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    𝐁  = 𝕊ℂ.𝐁
-    𝐁¹ = 𝕊ℂ.𝐁¹
-    copyto!(𝐁, B)
-    
-    𝐂  = copy(C) # - initial_guess
-    𝐂¹ = similar(𝐂)
-
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
+function ensure_krylov_solver!(krylov::krylov_workspace{T}, ::Val{:gmres}, n::Int) where T
+    if krylov.gmres.n != n
+        krylov.gmres = GmresWorkspace(n, n, Vector{T})
     end
-    iters = max_iter
-
-    for i in 1:max_iter
-        # mul_dense!(𝐂B, 𝐂, 𝐁)
-        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        # ℒ.axpy!(1, 𝐂, 𝐂¹)
-        𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if (cachedA isa AbstractSparseMatrix) && size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA)
-                𝐀 = cachedA
-            else
-                𝐀 = convert(typeof(𝐀), cachedA)
-            end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
-                copyto!(𝐁, cachedB)
-            else
-                copyto!(𝐁, convert(typeof(𝐁), cachedB))
-            end
-        else
-            # mul_dense!(𝐀¹,𝐀,𝐀)
-            # copy!(𝐀,𝐀¹)
-            𝐀 = 𝐀^2
-            mul_dense!(𝐁¹,𝐁,𝐁)
-            copy!(𝐁,𝐁¹)
-            # 𝐁 = 𝐁^2
-
-            droptol!(𝐀, eps())
-            # droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            𝐂B = 𝕊ℂ.𝐂B
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        # copy!(𝐂,𝐂¹)
-        𝐂 = 𝐂¹
-    end
-
-    # 𝐂 += initial_guess
-
-    𝐂B = 𝕊ℂ.𝐂B
-    𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂_tmp, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂_tmp)
-    ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
-    
-    reached_tol = ℒ.norm(𝐂_tmp) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
+    return krylov.gmres
 end
 
-
-function solve_sylvester_equation(  A::Matrix{T},
-                                    B::AbstractSparseMatrix{T},
-                                    C::AbstractSparseMatrix{T},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
-    # Ownership: returns owned dense storage created locally in this method.
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-    # Use workspace for dense A buffers
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    𝐀  = 𝕊ℂ.𝐀
-    𝐀¹ = 𝕊ℂ.𝐀¹
-    copyto!(𝐀, A)
-    
-    𝐁  = copy(B)
-    
-    𝐂  = copy(C)# - initial_guess
-    𝐂¹ = similar(𝐂)
-
-    if 𝕊ℂ.pow_capture
-        cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-        cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-        𝕊ℂ.pow_iters = 1
-    end
-    iters = max_iter
-
-    for i in 1:max_iter
-        # mul_dense!(𝐂B, 𝐂, 𝐁)
-        # mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        # ℒ.axpy!(1, 𝐂, 𝐂¹)
-        𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
-                copyto!(𝐀, cachedA)
-            else
-                copyto!(𝐀, convert(typeof(𝐀), cachedA))
-            end
-            if (cachedB isa AbstractSparseMatrix) && size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB)
-                𝐁 = cachedB
-            else
-                𝐁 = convert(typeof(𝐁), cachedB)
-            end
-        else
-            mul_dense!(𝐀¹,𝐀,𝐀)
-            copy!(𝐀,𝐀¹)
-            # 𝐀 = 𝐀^2
-            # mul_dense!(𝐁¹,𝐁,𝐁)
-            # copy!(𝐁,𝐁¹)
-            𝐁 = 𝐁^2
-
-            # droptol!(𝐀, eps())
-            droptol!(𝐁, eps())
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        if i % 2 == 0
-            𝐂B = 𝕊ℂ.𝐂B
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        # copy!(𝐂,𝐂¹)
-        𝐂 = 𝐂¹
-    end
-
-    # 𝐂 += initial_guess
-
-    𝐂B = 𝕊ℂ.𝐂B
-    𝐂_tmp = 𝕊ℂ.𝐂_dbl
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂_tmp, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂_tmp)
-    ℒ.axpy!(-1, 𝐂, 𝐂_tmp)
-    
-    reached_tol = ℒ.norm(𝐂_tmp) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
-end
-
-
-function solve_sylvester_equation(  A::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMatrix{T}},
-                                    B::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMatrix{T}},
-                                    C::Union{ℒ.Adjoint{T, Matrix{T}}, DenseMatrix{T}},
-                                    ::Val{:doubling},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    max_iter::Int = 50,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-                                    # see doi:10.1016/j.aml.2009.01.012
-    # Ownership: returns workspace-backed dense buffer 𝕊ℂ.𝐂_dbl.
-    # @timeit_debug timer "Setup buffers" begin
-    
-    # guess_provided = true
-
-    # if length(initial_guess) == 0
-    #     # guess_provided = false
-    #     initial_guess = zero(C)
-    # end
-    
-    # Ensure workspaces are allocated
-    n = size(A, 1)
-    m = size(B, 2)
-    ensure_sylvester_doubling_buffers!(𝕊ℂ, n, m)
-    
-    # Use workspaces
-    𝐀  = 𝕊ℂ.𝐀
-    𝐀¹ = 𝕊ℂ.𝐀¹
-    𝐁  = 𝕊ℂ.𝐁
-    𝐁¹ = 𝕊ℂ.𝐁¹
-    𝐂  = 𝕊ℂ.𝐂_dbl
-    𝐂¹ = 𝕊ℂ.𝐂¹
-    𝐂B = 𝕊ℂ.𝐂B
-    
-    copyto!(𝐀, A)
-    copyto!(𝐁, B)
-
-    if 𝕊ℂ.pow_capture
-        if 𝕊ℂ.pow_iters < 1
-            cache_set!(𝕊ℂ.𝐀_pow, 1, A, 𝕊ℂ.pow_transposed)
-            cache_set!(𝕊ℂ.𝐁_pow, 1, B, 𝕊ℂ.pow_transposed)
-            𝕊ℂ.pow_iters = 1
-        end
-    end
-
-    # 𝐂  = A * initial_guess * B + C - initial_guess
-    fill!(𝐂B, 0)
-    # mul_dense!(𝐂B, initial_guess, B)
-    mul_dense!(𝐂, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂)
-    # ℒ.axpy!(-1, initial_guess, 𝐂)
-    iters = max_iter
-
-    # end # timeit_debug
-
-    for i in 1:max_iter
-        # @timeit_debug timer "Update C" begin
-        mul_dense!(𝐂B, 𝐂, 𝐁)
-        mul_dense!(𝐂¹, 𝐀, 𝐂B)
-        ℒ.axpy!(1, 𝐂, 𝐂¹)
-        # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-        # end # timeit_debug
-
-        if 𝕊ℂ.pow_iters >= i + 1
-            cachedA = 𝕊ℂ.𝐀_pow[i + 1]
-            cachedB = 𝕊ℂ.𝐁_pow[i + 1]
-            if size(𝐀) == size(cachedA) && eltype(𝐀) == eltype(cachedA) && !(cachedA isa AbstractSparseMatrix)
-                copyto!(𝐀, cachedA)
-            else
-                𝐀 = Matrix{eltype(𝐀)}(cachedA)
-                𝕊ℂ.𝐀 = 𝐀
-                𝐀¹ = 𝕊ℂ.𝐀¹
-            end
-            if size(𝐁) == size(cachedB) && eltype(𝐁) == eltype(cachedB) && !(cachedB isa AbstractSparseMatrix)
-                copyto!(𝐁, cachedB)
-            else
-                𝐁 = Matrix{eltype(𝐁)}(cachedB)
-                𝕊ℂ.𝐁 = 𝐁
-                𝐁¹ = 𝕊ℂ.𝐁¹
-            end
-        else
-            # @timeit_debug timer "Square A" begin
-            mul_dense!(𝐀¹,𝐀,𝐀)
-            copy!(𝐀,𝐀¹)
-            # end # timeit_debug
-            # @timeit_debug timer "Square B" begin
-            mul_dense!(𝐁¹,𝐁,𝐁)
-            copy!(𝐁,𝐁¹)
-            # end # timeit_debug
-            # 𝐀 = 𝐀^2
-            # 𝐁 = 𝐁^2
-
-            if 𝕊ℂ.pow_capture
-                target_k = i + 1
-                cache_set!(𝕊ℂ.𝐀_pow, target_k, 𝐀, 𝕊ℂ.pow_transposed)
-                cache_set!(𝕊ℂ.𝐁_pow, target_k, 𝐁, 𝕊ℂ.pow_transposed)
-                𝕊ℂ.pow_iters = target_k
-            end
-        end
-
-        # droptol!(𝐀, eps())
-        # droptol!(𝐁, eps())
-
-        if i % 2 == 0
-            copyto!(𝐂B, 𝐂¹)
-            ℒ.axpy!(-1, 𝐂, 𝐂B)
-            normdiff = ℒ.norm(𝐂B)
-            if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol.rtol
-            # if isapprox(𝐂¹, 𝐂, rtol = tol)
-                iters = i
-                break 
-            end
-        end
-
-        # @timeit_debug timer "Copy C" begin
-        copy!(𝐂,𝐂¹)
-        # end # timeit_debug
-    end
-
-    # @timeit_debug timer "Finalise" begin
-        
-    # mul_dense!(𝐂B, 𝐂, 𝐁)
-    # mul_dense!(𝐂¹, 𝐀, 𝐂B)
-    # ℒ.axpy!(1, 𝐂, 𝐂¹)
-    # 𝐂¹ = 𝐀 * 𝐂 * 𝐁 + 𝐂
-
-    # denom = max(ℒ.norm(𝐂), ℒ.norm(𝐂¹))
-
-    # ℒ.axpy!(-1, 𝐂, 𝐂¹)
-
-    # reached_tol = denom == 0 ? 0.0 : ℒ.norm(𝐂¹) / denom
-
-    # ℒ.axpy!(1, initial_guess, 𝐂)
-
-    mul_dense!(𝐂B, 𝐂, B)
-    mul_dense!(𝐂¹, A, 𝐂B)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐂, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-    return 𝐂, iters, reached_tol # return info on convergence
-end
-
-
-# Adjoint Sylvester via cached doubling powers.
-# Solves: X = A' · X · B' + ∂P  using cached A^(2^k), B^(2^k) (transposed on the fly).
-
-
-
+run_krylov!(solver::BicgstabWorkspace, op, b; kwargs...) = Krylov.bicgstab!(solver, op, b; kwargs...)
+run_krylov!(solver::DqgmresWorkspace, op, b; kwargs...) = Krylov.dqgmres!(solver, op, b; kwargs...)
+run_krylov!(solver::GmresWorkspace, op, b; kwargs...) = Krylov.gmres!(solver, op, b; kwargs...)
 
 
 function solve_sylvester_equation(A::DenseMatrix{T},
                                     B::AbstractMatrix{T},
                                     C::DenseMatrix{T},
-                                    ::Val{:bicgstab},
+                                    algorithm::Union{Val{:bicgstab}, Val{:dqgmres}, Val{:gmres}},
                                     𝕊ℂ::sylvester_workspace;
                                     initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
                                     preconditioner::Symbol = :ilu,
                                     verbose::Bool = false,
                                     tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-    # Ownership: returns workspace-backed dense Krylov buffer 𝕊ℂ.𝐗.
-    # @timeit_debug timer "Preallocate matrices" begin
+    # Ownership: returns an owned matrix.
+    guess = length(initial_guess) == 0 ? zeros(T, size(C)) : Matrix{T}(initial_guess)
 
-    # guess_provided = true
+    ensure_sylvester_krylov_buffers!(𝕊ℂ, size(C, 1), size(C, 2))
 
-    if length(initial_guess) == 0
-        # guess_provided = false
-        initial_guess = zero(C)
-    end
-
-    # Ensure workspaces are allocated
-    n = size(C, 1)
-    m = size(C, 2)
-    ensure_sylvester_krylov_buffers!(𝕊ℂ, n, m)
-    
     𝐂¹ = 𝕊ℂ.𝐂
     tmp̄ = 𝕊ℂ.tmp
-    𝐗 = 𝕊ℂ.𝐗 
+    𝐗 = 𝕊ℂ.𝐗
 
-    # end # timeit_debug  
-
-    mul_dense!(𝐗, initial_guess, B)
-    mul_dense!(tmp̄, A, 𝐗)
-    ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    ℒ.axpy!(-1, initial_guess, tmp̄)
-
-    copyto!(𝐂¹, tmp̄)
-
-    # println(ℒ.norm(𝐂¹))
-
-    # idxs = findall(abs.(C) .> eps()) # this does not work since the problem is incomplete
-
-    function sylvester!(sol,𝐱)
-        # @timeit_debug timer "Copy1" begin
-        # @inbounds 𝐗[idxs] = 𝐱
-        copyto!(𝐗, 𝐱)
-        # end # timeit_debug
-        # 𝐗 = @view reshape(𝐱, size(𝐗))
-        # @timeit_debug timer "Mul1" begin
-        # tmp̄ = A * 𝐗 * B 
-        mul_dense!(tmp̄, A, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Mul2" begin
-        mul_dense!(𝐗, tmp̄, B, -1, 1)
-        # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Copy2" begin
-        # @inbounds @views copyto!(sol, 𝐗[idxs])
-        copyto!(sol, 𝐗)
-        # end # timeit_debug
-        # sol = @view reshape(𝐗, size(sol))
-    end
-
-    # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
-    
-    # unclear if this helps in most cases
-    # # ==== Preconditioner Setup ====
-    # # Approximate the diagonal of the Sylvester operator J = A ⊗ B - I
-    # # For AXB - X, the diagonal can be approximated as diag(A) * diag(B) - 1
-    # diag_J_matrix = ℒ.diag(B) * ℒ.diag(A)' .+ 1
-    # diag_J_matrix .+= ℒ.norm(C)
-    # # println(ℒ.norm(C))
-    # diag_J = vec(diag_J_matrix)
-
-    # # # To avoid division by zero, set a minimum threshold
-    # # diag_J = max.(abs.(diag_J), 1e-6)
-
-    # # Compute the inverse of the diagonal preconditioner
-    # inv_diag_J = 1.0 ./ diag_J
-
-    # # println(length(inv_diag_J))
-    # # Define the preconditioner as a LinearOperator
-    # function preconditioner!(y, x)
-    #     # ℒ.ldiv!(y, 1e4, x)
-    #     # mul_dense!(y, inv_diag_J, x)
-    #     @. y = inv_diag_J * x
-    # end
-
-    # precond = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, preconditioner!)
-
-    if 𝕊ℂ.krylov.bicgstab.m == 0
-        𝕊ℂ.krylov.bicgstab =  BicgstabWorkspace(length(C), length(C), Vector{T})
-    end
-    preconditioner = :ilu
-    # Build ILU right preconditioner for large problems (opt-in)
-    N_precond = preconditioner == :ilu ? build_ilu_preconditioner(A, B) : ℒ.I
-
-    Krylov.bicgstab!(   𝕊ℂ.krylov.bicgstab,
-                            sylvester, [vec(𝐂¹);], 
-                            N = N_precond,
-                            ldiv = false,
-                            itmax = min(5000,max(500,Int(round(sqrt(length(𝐂¹)*10))))),
-                            timemax = 10.0,
-                            rtol = tol.rtol, 
-                            atol = tol.atol)
-    # else
-    #     𝐂, info = Krylov.bicgstab(sylvester, [vec(C);], [vec(init);], rtol = tol / 10)
-    # end
-    # end # timeit_debug
-
-    # @timeit_debug timer "Postprocess" begin
-
-    # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
-    copyto!(𝐗, 𝕊ℂ.krylov.bicgstab.x)
-
-    # mul_dense!(tmp̄, A, 𝐗 * B)
-    # ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    # ℒ.axpy!(-1, 𝐗, tmp̄)
-
-    # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
-    𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
-
-    mul_dense!(tmp̄, 𝐗, B)
-    mul_dense!(𝐂¹, A, tmp̄)
+    # Solve for the correction to the guess: 𝐂¹ = A * guess * B + C - guess
+    mul_dense!(𝐗, guess, B)
+    mul_dense!(𝐂¹, A, 𝐗)
     ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐗, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐗), ℒ.norm(C))
-    # reached_tol = ℒ.norm(A * 𝐗 * B + C - 𝐗) / max(ℒ.norm(𝐗), ℒ.norm(C))
+    ℒ.axpy!(-1, guess, 𝐂¹)
 
-    # end # timeit_debug
-    
-    if !(typeof(C) <: DenseMatrix)
-        𝐗 = choose_matrix_format(𝐗, density_threshold = 1.0)
-    end
-
-    # if reached_tol > tol
-    #     println("Sylvester: bicgstab $reached_tol")
-    # end
-    
-    # iter = info.niter
-    iter = 𝕊ℂ.krylov.bicgstab.stats.niter
-
-    # return 𝕊ℂ.𝐗, iter, reached_tol
-    return 𝐗, iter, reached_tol
-end
-
-
-function solve_sylvester_equation(A::DenseMatrix{T},
-                                    B::AbstractMatrix{T},
-                                    C::DenseMatrix{T},
-                                    ::Val{:dqgmres},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :ilu,
-                                    verbose::Bool = false,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-    # Ownership: returns workspace-backed dense Krylov buffer 𝕊ℂ.𝐗.
-    # @timeit_debug timer "Preallocate matrices" begin
-
-    # guess_provided = true
-
-    if length(initial_guess) == 0
-        # guess_provided = false
-        initial_guess = zero(C)
-    end
-
-    # Ensure workspaces are allocated
-    n = size(C, 1)
-    m = size(C, 2)
-    ensure_sylvester_krylov_buffers!(𝕊ℂ, n, m)
-    
-    𝐂¹ = 𝕊ℂ.𝐂
-    tmp̄ = 𝕊ℂ.tmp
-    𝐗 = 𝕊ℂ.𝐗 
-
-    # end # timeit_debug  
-
-    mul_dense!(𝐗, initial_guess, B)
-    mul_dense!(tmp̄, A, 𝐗)
-    ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    ℒ.axpy!(-1, initial_guess, tmp̄)
-
-    copyto!(𝐂¹, tmp̄)
-
-    # println(ℒ.norm(𝐂¹))
-
-    # idxs = findall(abs.(C) .> eps()) # this does not work since the problem is incomplete
-
-    function sylvester!(sol,𝐱)
-        # @timeit_debug timer "Copy1" begin
-        # @inbounds 𝐗[idxs] = 𝐱
+    function sylvester!(sol, 𝐱)
+        # sol = 𝐗 - A * 𝐗 * B
         copyto!(𝐗, 𝐱)
-        # end # timeit_debug
-        # 𝐗 = @view reshape(𝐱, size(𝐗))
-        # @timeit_debug timer "Mul1" begin
-        # tmp̄ = A * 𝐗 * B 
         mul_dense!(tmp̄, A, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Mul2" begin
         mul_dense!(𝐗, tmp̄, B, -1, 1)
-        # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Copy2" begin
-        # @inbounds @views copyto!(sol, 𝐗[idxs])
         copyto!(sol, 𝐗)
-        # end # timeit_debug
-        # sol = @view reshape(𝐗, size(sol))
     end
 
-    # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
-    
-    # unclear if this helps in most cases
-    # # ==== Preconditioner Setup ====
-    # # Approximate the diagonal of the Sylvester operator J = A ⊗ B - I
-    # # For AXB - X, the diagonal can be approximated as diag(A) * diag(B) - 1
-    # diag_J_matrix = ℒ.diag(B) * ℒ.diag(A)' .+ 1
-    # diag_J_matrix .+= ℒ.norm(C)
-    # # println(ℒ.norm(C))
-    # diag_J = vec(diag_J_matrix)
+    solver = ensure_krylov_solver!(𝕊ℂ.krylov, algorithm, length(C))
 
-    # # # To avoid division by zero, set a minimum threshold
-    # # diag_J = max.(abs.(diag_J), 1e-6)
+    run_krylov!(solver, matrix_free_operator(T, length(C), sylvester!), [vec(𝐂¹);],
+                N = preconditioner == :ilu ? build_ilu_preconditioner(A, B) : ℒ.I,
+                ldiv = false,
+                itmax = min(5000, max(500, Int(round(sqrt(length(𝐂¹) * 10))))),
+                timemax = 10.0,
+                rtol = tol.rtol,
+                atol = tol.atol)
 
-    # # Compute the inverse of the diagonal preconditioner
-    # inv_diag_J = 1.0 ./ diag_J
+    # guess += correction
+    guess .+= reshape(solver.x, size(C))
 
-    # # println(length(inv_diag_J))
-    # # Define the preconditioner as a LinearOperator
-    # function preconditioner!(y, x)
-    #     # ℒ.ldiv!(y, 1e4, x)
-    #     # mul_dense!(y, inv_diag_J, x)
-    #     @. y = inv_diag_J * x
-    # end
-
-    # precond = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, preconditioner!)
-
-    if 𝕊ℂ.krylov.dqgmres.m == 0
-        𝕊ℂ.krylov.dqgmres =  DqgmresWorkspace(length(C), length(C), Vector{T})
-    end
-
-    # Build ILU right preconditioner for large problems (opt-in)
-    N_precond = preconditioner == :ilu ? build_ilu_preconditioner(A, B) : ℒ.I
-
-    Krylov.dqgmres!(𝕊ℂ.krylov.dqgmres,
-                        sylvester, [vec(𝐂¹);], 
-                        N = N_precond,
-                        ldiv = false,
-                        itmax = min(5000,max(500,Int(round(sqrt(length(𝐂¹)*10))))),
-                        timemax = 10.0,
-                        rtol = tol.rtol, 
-                        atol = tol.atol)
-    # else
-    #     𝐂, info = Krylov.dqgmres(sylvester, [vec(C);], [vec(init);], rtol = tol / 10)
-    # end
-    # end # timeit_debug
-
-    # @timeit_debug timer "Postprocess" begin
-
-    # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
-    copyto!(𝐗, 𝕊ℂ.krylov.dqgmres.x)
-
-    # mul_dense!(tmp̄, A, 𝐗 * B)
-    # ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    # ℒ.axpy!(-1, 𝐗, tmp̄)
-
-    # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
-    𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
-
-    mul_dense!(tmp̄, 𝐗, B)
-    mul_dense!(𝐂¹, A, tmp̄)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐗, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐗), ℒ.norm(C))
-    # reached_tol = ℒ.norm(A * 𝐗 * B + C - 𝐗) / max(ℒ.norm(𝐗), ℒ.norm(C))
-
-    # end # timeit_debug
-    
-    if !(typeof(C) <: DenseMatrix)
-        𝐗 = choose_matrix_format(𝐗, density_threshold = 1.0)
-    end
-
-    # if reached_tol > tol
-    #     println("Sylvester: dqgmres $reached_tol")
-    # end
-    
-    # iter = info.niter
-    iter = 𝕊ℂ.krylov.dqgmres.stats.niter
-
-    # return 𝕊ℂ.𝐗, iter, reached_tol
-    return 𝐗, iter, reached_tol
+    return guess, solver.stats.niter, sylvester_residual!(𝐂¹, tmp̄, A, B, C, guess)
 end
-
-
-function solve_sylvester_equation(A::DenseMatrix{T},
-                                    B::AbstractMatrix{T},
-                                    C::DenseMatrix{T},
-                                    ::Val{:gmres},
-                                    𝕊ℂ::sylvester_workspace;
-                                    initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-                                    # timer::TimerOutput = TimerOutput(),
-                                    preconditioner::Symbol = :none,
-                                    verbose::Bool = false,
-                                    tol::SolverTolerances = SolverTolerances())::Tuple{Matrix{T}, Int, T} where T <: AbstractFloat
-    # Ownership: returns workspace-backed dense Krylov buffer 𝕊ℂ.𝐗.
-    # @timeit_debug timer "Preallocate matrices" begin
-
-    # guess_provided = true
-
-    if length(initial_guess) == 0
-        # guess_provided = false
-        initial_guess = zero(C)
-    end
-
-    # Ensure workspaces are allocated
-    n = size(C, 1)
-    m = size(C, 2)
-    ensure_sylvester_krylov_buffers!(𝕊ℂ, n, m)
-    
-    𝐂¹ = 𝕊ℂ.𝐂
-    tmp̄ = 𝕊ℂ.tmp
-    𝐗 = 𝕊ℂ.𝐗 
-
-    # end # timeit_debug  
-
-    mul_dense!(𝐗, initial_guess, B)
-    mul_dense!(tmp̄, A, 𝐗)
-    ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    ℒ.axpy!(-1, initial_guess, tmp̄)
-
-    copyto!(𝐂¹, tmp̄)
-
-    # println(ℒ.norm(𝐂¹))
-
-    # idxs = findall(abs.(C) .> eps()) # this does not work since the problem is incomplete
-
-    function sylvester!(sol,𝐱)
-        # @timeit_debug timer "Copy1" begin
-        # @inbounds 𝐗[idxs] = 𝐱
-        copyto!(𝐗, 𝐱)
-        # end # timeit_debug
-        # 𝐗 = @view reshape(𝐱, size(𝐗))
-        # @timeit_debug timer "Mul1" begin
-        # tmp̄ = A * 𝐗 * B 
-        mul_dense!(tmp̄, A, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Mul2" begin
-        mul_dense!(𝐗, tmp̄, B, -1, 1)
-        # ℒ.axpby!(-1, tmp̄, 1, 𝐗)
-        # end # timeit_debug
-        # @timeit_debug timer "Copy2" begin
-        # @inbounds @views copyto!(sol, 𝐗[idxs])
-        copyto!(sol, 𝐗)
-        # end # timeit_debug
-        # sol = @view reshape(𝐗, size(sol))
-    end
-
-    # sylvester = LinearOperators.LinearOperator(Float64, length(idxs), length(idxs), true, true, sylvester!)
-    sylvester = matrix_free_operator(Float64, length(C), sylvester!)
-    
-    # unclear if this helps in most cases
-    # # ==== Preconditioner Setup ====
-    # # Approximate the diagonal of the Sylvester operator J = A ⊗ B - I
-    # # For AXB - X, the diagonal can be approximated as diag(A) * diag(B) - 1
-    # diag_J_matrix = ℒ.diag(B) * ℒ.diag(A)' .+ 1
-    # diag_J_matrix .+= ℒ.norm(C)
-    # # println(ℒ.norm(C))
-    # diag_J = vec(diag_J_matrix)
-
-    # # # To avoid division by zero, set a minimum threshold
-    # # diag_J = max.(abs.(diag_J), 1e-6)
-
-    # # Compute the inverse of the diagonal preconditioner
-    # inv_diag_J = 1.0 ./ diag_J
-
-    # # println(length(inv_diag_J))
-    # # Define the preconditioner as a LinearOperator
-    # function preconditioner!(y, x)
-    #     # ℒ.ldiv!(y, 1e4, x)
-    #     # mul_dense!(y, inv_diag_J, x)
-    #     @. y = inv_diag_J * x
-    # end
-
-    # precond = LinearOperators.LinearOperator(Float64, length(C), length(C), true, true, preconditioner!)
-
-    if 𝕊ℂ.krylov.gmres.m == 0
-        𝕊ℂ.krylov.gmres =  GmresWorkspace(length(C), length(C), Vector{T})
-    end
-
-    # Build ILU right preconditioner for large problems (opt-in)
-    N_precond = preconditioner == :ilu ? build_ilu_preconditioner(A, B) : ℒ.I
-
-    Krylov.gmres!(𝕊ℂ.krylov.gmres,
-                        sylvester, [vec(𝐂¹);], 
-                        N = N_precond,
-                        ldiv = false,
-                        itmax = min(5000,max(500,Int(round(sqrt(length(𝐂¹)*10))))),
-                        timemax = 10.0,
-                        rtol = tol.rtol, 
-                        atol = tol.atol)
-    # else
-    #     𝐂, info = Krylov.gmres(sylvester, [vec(C);], [vec(init);], rtol = tol / 10)
-    # end
-    # end # timeit_debug
-
-    # @timeit_debug timer "Postprocess" begin
-
-    # # @inbounds 𝕊ℂ.𝐗[idxs] = 𝐂
-    copyto!(𝐗, 𝕊ℂ.krylov.gmres.x)
-
-    # mul_dense!(tmp̄, A, 𝐗 * B)
-    # ℒ.axpy!(1, C, tmp̄)
-
-    # denom = max(ℒ.norm(𝐗), ℒ.norm(tmp̄))
-
-    # ℒ.axpy!(-1, 𝐗, tmp̄)
-
-    # reached_tol = denom == 0 ? 0.0 : ℒ.norm(tmp̄) / denom
-    𝐗 += initial_guess # problematic with copyto! above. can't be axpy!
-
-    mul_dense!(tmp̄, 𝐗, B)
-    mul_dense!(𝐂¹, A, tmp̄)
-    ℒ.axpy!(1, C, 𝐂¹)
-    ℒ.axpy!(-1, 𝐗, 𝐂¹)
-    
-    reached_tol = ℒ.norm(𝐂¹) / max(ℒ.norm(𝐗), ℒ.norm(C))
-    # reached_tol = ℒ.norm(A * 𝐗 * B + C - 𝐗) / max(ℒ.norm(𝐗), ℒ.norm(C))
-
-    # end # timeit_debug
-    
-    if !(typeof(C) <: DenseMatrix)
-        𝐗 = choose_matrix_format(𝐗, density_threshold = 1.0)
-    end
-
-    # if reached_tol > tol
-    #     println("Sylvester: gmres $reached_tol")
-    # end
-    
-    # iter = info.niter
-    iter = 𝕊ℂ.krylov.gmres.stats.niter
-
-    # return 𝕊ℂ.𝐗, iter, reached_tol
-    return 𝐗, iter, reached_tol
-end
-
-
-# function solve_sylvester_equation(A::AbstractMatrix{Float64},
-#                                     B::AbstractMatrix{Float64},
-#                                     C::AbstractMatrix{Float64},
-#                                     ::Val{:iterative};
-#                                     initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-#                                     timer::TimerOutput = TimerOutput(),
-#                                     verbose::Bool = false,
-#                                     tol::AbstractFloat = 1e-14)
-#     # guess_provided = true
-
-#     if length(initial_guess) == 0
-#         # guess_provided = false
-#         initial_guess = zero(C)
-#     end
-
-#     𝐂  = A * initial_guess * B + C - initial_guess
-#     𝐂⁰  = copy(𝐂)
-#     # 𝐂  = copy(C)
- 
-#     𝐂¹ = similar(C)
-#     𝐂B = similar(C)
-    
-#     max_iter = 10000
-    
-#     iters = max_iter
-
-#     for i in 1:max_iter
-#         # @timeit_debug timer "Update" begin
-#         mul_dense!(𝐂B, 𝐂, B)
-#         mul_dense!(𝐂¹, A, 𝐂B)
-#         ℒ.axpy!(1, 𝐂⁰, 𝐂¹)
-    
-#         if i % 10 == 0
-#             normdiff = ℒ.norm(𝐂¹ - 𝐂)
-#             if !isfinite(normdiff) || normdiff / max(ℒ.norm(𝐂), ℒ.norm(𝐂¹)) < tol
-#             # if isapprox(𝐂¹, 𝐂, rtol = tol)
-#                 iters = i
-#                 break
-#             end
-#         end
-    
-#         copyto!(𝐂, 𝐂¹)
-#         # end # timeit_debug
-#     end
-
-#     # mul_dense!(𝐂B, 𝐂, B)
-#     # mul_dense!(𝐂¹, A, 𝐂B)
-#     # ℒ.axpy!(1, C, 𝐂¹)
-
-#     # denom = max(ℒ.norm(𝐂), ℒ.norm(𝐂¹))
-
-#     # ℒ.axpy!(-1, 𝐂, 𝐂¹)
-
-#     # reached_tol = denom == 0 ? 0.0 : ℒ.norm(𝐂¹) / denom
-
-#     𝐂 += initial_guess
-
-#     reached_tol = ℒ.norm(A * 𝐂 * B + C - 𝐂) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-#     # if reached_tol > tol
-#     #     println("Sylvester: iterative $reached_tol")
-#     # end
-
-#     return 𝐂, iters, reached_tol # return info on convergence
-# end
-
-
-# function solve_sylvester_equation(A::AbstractMatrix{Float64},
-#                                     B::AbstractMatrix{Float64},
-#                                     C::AbstractMatrix{Float64},
-#                                     ::Val{:speedmapping};
-#                                     initial_guess::AbstractMatrix{<:AbstractFloat} = zeros(0,0),
-#                                     timer::TimerOutput = TimerOutput(),
-#                                     verbose::Bool = false,
-#                                     tol::AbstractFloat = 1e-14)
-#     # guess_provided = true
-
-#     if length(initial_guess) == 0
-#         # guess_provided = false
-#         initial_guess = zero(C)
-#     end
-
-#     𝐂  = A * initial_guess * B + C - initial_guess 
-#     # 𝐂 = copy(C)
-
-#     if !(C isa DenseMatrix)
-#         C = collect(C)
-#     end
-
-#     CB = similar(C)
-
-#     soll = speedmapping(-𝐂; 
-#             m! = (X, x) -> begin
-#                 mul_dense!(CB, x, B)
-#                 mul_dense!(X, A, CB)
-#                 ℒ.axpy!(1, 𝐂, X)
-#             end, stabilize = false, maps_limit = 10000, tol = tol)
-
-#     𝐂 = soll.minimizer
-
-#     𝐂 += initial_guess
-
-#     reached_tol = ℒ.norm(A * 𝐂 * B + C - 𝐂) / max(ℒ.norm(𝐂), ℒ.norm(C))
-
-#     # if reached_tol > tol
-#     #     println("Sylvester: speedmapping $reached_tol")
-#     # end
-
-#     return 𝐂, soll.maps, reached_tol
-# end
 
 
 end # @stable

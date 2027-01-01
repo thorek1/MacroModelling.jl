@@ -389,6 +389,16 @@ function cubic_derived_pullback!(∂, sys)
     return ∂S1, ∂S2
 end
 
+# Columns of `𝐒[rows, :]` that can be nonzero: the stored pattern for sparse matrices, the values
+# for dense ones. The declared return type makes this a function barrier for the abstract type of 𝐒.
+function live_columns(𝐒::AbstractMatrix, rows::Vector{Int})::Vector{Int}
+    A = 𝐒[rows, :]
+    if A isa SparseArrays.AbstractSparseMatrix
+        return Int[j for j in axes(A, 2) if !isempty(SparseArrays.nzrange(A, j))]
+    end
+    return Int[j for j in axes(A, 2) if any(!iszero, view(A, :, j))]
+end
+
 """
 Constant structure of the cubic augmented system:
 `z = [x₁; x₂; x₃; q₁₁; q₁₂; q₁₁₁]` over the retained rows (past states plus
@@ -426,10 +436,9 @@ function build_cubic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, 𝐒�
     # Carry the solution matrices' element type so ForwardDiff duals flow through
     # the whole assembly; the 0/1 selection matrices stay Float64 and promote on
     # contact.
-    Tv = promote_type(eltype(𝐒₁), eltype(𝐒₂), eltype(𝐒₃))
-    S1 = Matrix{Tv}(Matrix(𝐒₁)[oas, :])
-    S2 = Matrix{Tv}(Matrix(𝐒₂)[oas, :])
-    S3 = Matrix{Tv}(Matrix(𝐒₃)[oas, :])
+    S1_rows, S2_rows, S3_rows = dense_rows(𝐒₁, oas), dense_rows(𝐒₂, oas), dense_rows(𝐒₃, oas)
+    Tv = promote_type(eltype(S1_rows), eltype(S2_rows), eltype(S3_rows))
+    S1, S2, S3 = Matrix{Tv}(S1_rows), Matrix{Tv}(S2_rows), Matrix{Tv}(S3_rows)
 
     Pm = zeros(nPast, nr)
     for (i, j) in enumerate(past)
@@ -463,21 +472,14 @@ function build_cubic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, 𝐒�
     # merely zero at this parameter draw may be nonzero at the next one, and
     # dropping it would silently zero a real derivative. Reading the stored
     # pattern is also what the rest of the package assumes about 𝐒.
-    S2sp = 𝐒₂[oas, :]
-    S3sp = 𝐒₃[oas, :]
-    live(A, cols) = A isa SparseArrays.AbstractSparseMatrix ?
-        [j for j in cols if A.colptr[j+1] > A.colptr[j]] :
-        [j for j in cols if any(!iszero, view(A, :, j))]
-
-    k2cols = live(S2sp, 1:length(pair_indices))
+    k2cols = live_columns(𝐒₂, oas)
     k2_ij = [pair_indices[j] for j in k2cols]
     S2k2 = S2[:, k2cols]
 
-    k12cols = live(S2sp, 1:length(pair_indices))
-    k12_ij = [pair_indices[j] for j in k12cols]
-    S2k12 = S2[:, k12cols]
+    # Both second-order terms contract the same live columns of 𝐒₂
+    k12cols, k12_ij, S2k12 = k2cols, k2_ij, S2k2
 
-    k3cols = live(S3sp, 1:length(triple_indices))
+    k3cols = live_columns(𝐒₃, oas)
     k3_ijk = [triple_indices[j] for j in k3cols]
     S3k3 = S3[:, k3cols]
 
@@ -499,7 +501,7 @@ function build_cubic_kalman_system_from_constants(cons, 𝐒₁, 𝐒₂, 𝐒�
     # past x₁ rows, past x₂ rows, and q₁₁.  The larger covariance is still needed
     # by the Kalman recursion, but the additional Kollmann correction only reads
     # this structural support.
-    past_positions = [findfirst(!iszero, view(Pm, i, :)) for i in 1:nPast]
+    past_positions = Int[findfirst(!iszero, view(Pm, i, :)) for i in 1:nPast]
     noise_state_indices = vcat(first(r1) .+ past_positions .- 1,
                                first(r2) .+ past_positions .- 1,
                                collect(i11))
