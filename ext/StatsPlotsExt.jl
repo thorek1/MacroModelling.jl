@@ -792,8 +792,14 @@ function annotate_tol_diff!(annotate_diff_input, container)
     end
 end
 
+# The legend shows the values of the only input which differs. Otherwise, and if a value
+# has several lines (break points), it shows the plot labels and a table has the values.
 function should_use_label_switch(annotate_diff_input, container)
-    ((length(annotate_diff_input) > 2) || (Dict(annotate_diff_input)["Plot label"] != collect(1:length(container)))) && length(container) > 1
+    length(container) > 1 || return false
+
+    several_lines = any(value -> value isa String && contains(value, '\n'), last(annotate_diff_input[end]))
+
+    return length(annotate_diff_input) > 2 || several_lines || Dict(annotate_diff_input)["Plot label"] != collect(1:length(container))
 end
 
 function push_if_no_duplicate!(container, args_and_kwargs, specific_keys; collect_compare_keys = Symbol[])
@@ -877,14 +883,14 @@ function assemble_and_emit_page!(
     plot_title = "Model: " * model_string * title_extra * "  (" * string(pane) * "/" * string(Int(ceil(n_subplots / plots_per_page))) * ")"
 
     plot_elements = [ppp, legend_plot]
-    layout_heights = [15, legend_height]
+    layout_heights = Float64[15, legend_height]
 
     if annotate_ss !== nothing && annotate_ss_page !== nothing
         if plt_lab_switch
             annotate_diff_input_plot = plot_df(annotate_diff_input; fontsize = attributes[:annotationfontsize], title = "Relevant Input Differences")
             ppp_input_diff = StatsPlots.plot(annotate_diff_input_plot; attributes..., framestyle = :box)
             push!(plot_elements, ppp_input_diff)
-            push!(layout_heights, 5)
+            push!(layout_heights, table_height(annotate_diff_input))
             pushfirst!(annotate_ss_page, "Plot label" => reduce(vcat, diffdict[:label]))
         else
             pushfirst!(annotate_ss_page, annotate_diff_input[2][1] => annotate_diff_input[2][2])
@@ -896,14 +902,14 @@ function assemble_and_emit_page!(
             annotate_ss_plot = plot_df(annotate_ss[pane]; fontsize = attributes[:annotationfontsize], title = "Relevant Steady States")
             ppp_ss = StatsPlots.plot(annotate_ss_plot; attributes..., framestyle = :box)
             push!(plot_elements, ppp_ss)
-            push!(layout_heights, 5)
+            push!(layout_heights, table_height(annotate_ss[pane]))
         end
     else
         if show_diff_table
             annotate_diff_input_plot = plot_df(annotate_diff_input; fontsize = attributes[:annotationfontsize], title = "Relevant Input Differences")
             ppp_input_diff = StatsPlots.plot(annotate_diff_input_plot; attributes..., framestyle = :box)
             push!(plot_elements, ppp_input_diff)
-            push!(layout_heights, 5)
+            push!(layout_heights, table_height(annotate_diff_input))
         end
     end
 
@@ -4248,14 +4254,19 @@ function minimal_sigfig_strings(v::AbstractVector{<:Real};
 end
 
 
+# a cell with several lines (e.g. break points) makes its row higher
+table_row_heights(plot_vector) = [maximum(column -> count('\n', string(column.second[i])) + 1, plot_vector) for i in eachindex(plot_vector[1].second)]
+
+# share of a table in the height of the figure (the plots have 15), so that its lines do not overlap
+table_height(plot_vector) = max(5, 0.9 * (sum(table_row_heights(plot_vector)) + 1))
+
 function plot_df(plot_vector::Vector{Pair{String,Any}}; fontsize::Real = DEFAULT_FONT_SIZE, title::String = "")
     # Determine dimensions from plot_vector
     ncols = length(plot_vector)
     nrows = length(plot_vector[1].second)
 
-    # a cell with several lines (e.g. break points) makes its row higher
     cells = [split(string(plot_vector[j].second[i]), '\n') for i in 1:nrows, j in 1:ncols]
-    row_heights = [maximum(length, cells[i, :]) for i in 1:nrows]
+    row_heights = table_row_heights(plot_vector)
     first_lines = 2 .+ cumsum(row_heights) .- row_heights
 
     bg_matrix = ones(sum(row_heights) + 1, ncols)

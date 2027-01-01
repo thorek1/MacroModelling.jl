@@ -161,7 +161,11 @@ using DelimitedFiles: readdlm
         end
 
         plot_irf(𝓂, show_plots = false)
-        @test length(plot_irf!(𝓂, parameters = break_points, show_plots = false)) == 1
+        comparison = plot_irf!(𝓂, parameters = break_points, show_plots = false)
+        @test length(comparison) == 1
+        # break points with several values are in a table, so that the legend stays small
+        @test !any(series -> contains(string(series[:label]), '\n'), comparison[1].series_list)
+        @test any(subplot -> subplot[:title] == "Relevant Input Differences", comparison[1].subplots)
         @test length(plot_irf!(𝓂, parameters = Dict(0 => :α => 0.48, 5 => :α => 0.5), show_plots = false)) == 1
         @test length(plot_irf!(𝓂, parameters = break_points, shock_size = 2, plot_type = :stack, show_plots = false)) == 1
         @test length(plot_simulation(𝓂, parameters = break_points, show_plots = false)) == 1
