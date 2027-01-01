@@ -1688,9 +1688,9 @@ Without break points (`NO_BREAK_POINTS`) the decomposition has no column for the
         regime_per_period = reduce(vcat, [fill(k, length(regime)) for (k, regime) in enumerate(regime_periods)])
         state_shifts = [NSSS_by_regime[max(k - 1, 1)] - NSSS_by_regime[k] for k in eachindex(regimes)]
 
-        _, solved, filtered = kalman_filter_with_break_points(𝐀, [B * B' for B in 𝐁ᵉ], state_shifts, regime_per_period, obs_idx, 𝐀[1] * first_state, P₁, observations, build_obs_index(observations)[1])
+        _, filter_finished, filtered = kalman_filter_with_break_points(𝐀, [B * B' for B in 𝐁ᵉ], state_shifts, regime_per_period, obs_idx, 𝐀[1] * first_state, P₁, observations, build_obs_index(observations)[1])
 
-        @assert solved "The Kalman filter stopped in period $(length(filtered) + 1) due to numerical stability issues."
+        @assert filter_finished "The Kalman filter stopped in period $(length(filtered) + 1) due to numerical stability issues."
 
         variables, standard_deviations, shocks = smooth ?
             kalman_smoother_with_break_points(𝐀, 𝐁ᵉ, regime_per_period, filtered) :
