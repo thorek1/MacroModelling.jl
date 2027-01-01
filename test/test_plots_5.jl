@@ -249,12 +249,14 @@ Random.seed!(1)
     dots = plot_solution_error!(FS2000, :k, equations = 1, algorithm = :second_order)
     @test count(s -> s[:seriestype] == :scatter && any(isfinite, s[:x]), dots[1].subplots[1].series_list) == 2
 
-    # Approximation error and risk: bars for one solution, lines for several, no plot of the largest error
-    @test length(plot_solution_error(FS2000, :k, decomposition = true, equations = 1:2, plots_per_page = 1)) == 2
+    # The parts of the error can be added to the total
+    plot_solution_error(FS2000, :k)
 
-    plot_solution_error!(FS2000, :k, decomposition = true, equations = 1:2, algorithm = :second_order)
+    plot_solution_error!(FS2000, :k, error_type = :approximation)
 
-    @test_throws AssertionError plot_solution_error!(FS2000, :k, equations = 1:2)
+    plot_solution_error!(FS2000, :k, error_type = :risk, algorithm = :second_order)
+
+    @test_throws AssertionError plot_solution_error(FS2000, :k, error_type = :both)
 
     plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
 
