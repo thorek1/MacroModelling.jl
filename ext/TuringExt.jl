@@ -114,7 +114,7 @@ Constructs a `Gamma` distribution, optionally parameterized by its mean and stan
 
 # Arguments
 - `μ` [Type: `Real`]: The shape parameter (α) of the distribution, or the mean when `μσ=true`.
-- `σ` [Type: `Real`]: The rate parameter (θ) of the distribution, or the standard deviation when `μσ=true`.
+- `σ` [Type: `Real`]: The scale parameter (θ) of the distribution, or the standard deviation when `μσ=true`.
 
 # Keyword Arguments
 - `μσ` [Type: `Bool`, Default: `false`]: If `true`, `μ` and `σ` are interpreted as the mean and standard deviation to calculate the shape `α` and scale `θ` parameters.
@@ -136,7 +136,7 @@ Constructs a truncated `Gamma` distribution, optionally parameterized by its mea
 
 # Arguments
 - `μ` [Type: `Real`]: The shape parameter (α) of the distribution, or the mean when `μσ=true`.
-- `σ` [Type: `Real`]: The rate parameter (θ) of the distribution, or the standard deviation when `μσ=true`.
+- `σ` [Type: `Real`]: The scale parameter (θ) of the distribution, or the standard deviation when `μσ=true`.
 - `lower_bound` [Type: `Real`]: The truncation lower bound of the distribution.
 - `upper_bound` [Type: `Real`]: The truncation upper bound of the distribution.
 

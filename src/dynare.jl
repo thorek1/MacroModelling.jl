@@ -4,14 +4,23 @@ using JSON
 
 """
 $(SIGNATURES)
-Reads in a `dynare` .mod-file, adapts the syntax, tries to capture parameter definitions, and writes a julia file in the same folder containing the model equations and parameters in `MacroModelling.jl` syntax. This function is not guaranteed to produce working code. It's purpose is to make it easier to port a model from `dynare` to `MacroModelling.jl`. 
+Reads in a `dynare` .mod-file, adapts the syntax, tries to capture parameter definitions, and writes a julia file in the same folder containing the model equations and parameters in `MacroModelling.jl` syntax. This function is not guaranteed to produce working code. Its purpose is to make it easier to port a model from `dynare` to `MacroModelling.jl`. 
 
 The recommended workflow is to use this function to translate a .mod-file, and then adapt the output so that it runs and corresponds to the input.
 
-Note that this function copies the .mod-file to a temporary folder and executes it there. All references within that .mod-file are therefore not valid (because those filesare not copied) and must be made copied into the .mod-file.
+Note that this function copies the .mod-file to a temporary folder and executes it there. All references within that .mod-file are therefore not valid (because those files are not copied) and their content must be copied into the .mod-file.
 
 # Arguments
 - `path_to_mod_file` [Type: `AbstractString`]: path including filename of the .mod-file to be translated
+
+# Examples
+```julia
+using MacroModelling
+
+translate_mod_file("my_model.mod") # writes my_model.jl in the same folder
+
+include("my_model.jl") # defines the model in Julia
+```
 """
 function translate_mod_file(path_to_mod_file::AbstractString)
     directory = dirname(path_to_mod_file)
@@ -139,7 +148,7 @@ import_dynare = translate_mod_file
 
 """
 $(SIGNATURES)
-Writes a `dynare` .mod-file in the current working directory. This function is not guaranteed to produce working code. It's purpose is to make it easier to port a model from `MacroModelling.jl` to `dynare`. 
+Writes a `dynare` .mod-file in the current working directory. This function is not guaranteed to produce working code. Its purpose is to make it easier to port a model from `MacroModelling.jl` to `dynare`. 
 
 The recommended workflow is to use this function to write a .mod-file, and then adapt the output so that it runs and corresponds to the input.
 
