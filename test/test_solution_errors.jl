@@ -62,6 +62,8 @@ import LinearAlgebra as ℒ
         states = past_states(algorithm, [-0.8, 0.5])
         errors = solution_errors(RBC_errors, algorithm, states)
 
+        residuals = solution_errors(RBC_errors, algorithm, states, dimensionless = false)
+
         nodes, weights = normal_quadrature(1, 11)
 
         for (i, past) in enumerate(states)
@@ -72,15 +74,21 @@ import LinearAlgebra as ℒ
             k₋₁ = (past isa Vector{Float64} ? past : sum(past))[2] + kˢ
             c, k, q, z = [only(paths[1](v, 1)) for v in (:c, :k, :q, :z)]
 
-            euler = sum(w * (1 / c - β / p(:c, 2) * (α * exp(p(:z, 2)) * k^(α - 1) + 1 - δ)) for (w, p) in zip(weights, paths))
+            marginal_utility = sum(w * β / p(:c, 2) * (α * exp(p(:z, 2)) * k^(α - 1) + 1 - δ) for (w, p) in zip(weights, paths))
 
-            # The largest effect of a variable is that of consumption, capital, and output
-            by_hand = abs.([euler * cˢ,
-                            (c + k - (1 - δ) * k₋₁ - q) / kˢ,
-                            (q - exp(z) * k₋₁^α) / qˢ,
-                            z])
+            @test isapprox(residuals[:, i],
+                            abs.([1 / c - marginal_utility,
+                                    c + k - (1 - δ) * k₋₁ - q,
+                                    q - exp(z) * k₋₁^α,
+                                    z]), rtol = 1e-6, atol = 1e-13)
 
-            @test isapprox(errors[:, i], by_hand, rtol = 1e-6, atol = 1e-13)
+            # Consumption with which the Euler equation holds, capital with which the resource
+            # constraint holds, and output with which the production function holds
+            @test isapprox(errors[:, i],
+                            abs.([1 / marginal_utility / c - 1,
+                                    ((1 - δ) * k₋₁ + q - c) / k - 1,
+                                    exp(z) * k₋₁^α / q - 1,
+                                    z]), rtol = 1e-6, atol = 1e-13)
             @test errors[1, i] > 1e-11
         end
     end

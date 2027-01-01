@@ -187,6 +187,7 @@ is_default_initial_state(initial_state) =
 const DEFAULT_SIGMA_RANGE = 2
 const DEFAULT_EQUATION_SELECTION = :all
 const DEFAULT_QUADRATURE_NODES = :auto
+const DEFAULT_DIMENSIONLESS_FLAG = true
 const DEFAULT_NON_STOCHASTIC_STEADY_STATE_FLAG = true
 const DEFAULT_MEAN_FLAG = false
 const DEFAULT_STANDARD_DEVIATION_FLAG = true

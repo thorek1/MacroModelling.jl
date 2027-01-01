@@ -8,6 +8,11 @@
 # expectation over the shocks of the next period taken by quadrature:
 #
 #     E[f(xₜ₋₁, xₜ, xₜ₊₁, 0)],   xₜ = g(xₜ₋₁, 0),   xₜ₊₁ = g(xₜ, ε).
+#
+# This residual is in the units of the equation. The dimensionless error (Judd,
+# 1992) is the relative change of one variable of the present period with which
+# the equation holds, with the variables of the next period unchanged. For an
+# Euler equation and consumption it is the error in consumption units.
 
 # Largest number of nodes of the product rule that `:auto` selects.
 const LARGEST_AUTOMATIC_QUADRATURE = 729
@@ -94,41 +99,56 @@ end
 end
 
 
-# Scale of every dynamic equation: the largest change of the equation when one of
-# its variables changes by 100 % of its steady state, or by one unit if all of its
-# variables are zero in the steady state.
-function dynamic_equation_scales(𝓂::ℳ, SS_and_pars::Vector{Float64})::Vector{Float64}
+# For every dynamic equation the variables of the present period in it, ordered by the
+# change of the equation if the variable changes by 100 % of its steady state, or by one
+# unit if it is zero there. The first one is the variable of the dimensionless error. `relative` marks the variables for
+# which this error is a relative change. It is a change in levels for variables that are
+# zero in the steady state, and for the auxiliary variables of occasionally binding
+# constraints.
+function dynamic_equation_variables(𝓂::ℳ, SS_and_pars::Vector{Float64})::Tuple{Vector{Vector{Int}}, Vector{Bool}}
     T = 𝓂.constants.post_model_macro
 
     ∇₁ = calculate_jacobian(𝓂.parameter_values, SS_and_pars, 𝓂.caches, 𝓂.functions.jacobian, 𝓂.workspaces)
 
     # Columns of the jacobian: [leads; present; lags; shocks]
-    variables = [T.future_not_past_and_mixed_idx; 1:T.nVars; T.past_not_future_and_mixed_idx]
+    ∇₀ = ∇₁[:, T.nFuture_not_past_and_mixed .+ (1:T.nVars)]
 
-    return map(axes(∇₁, 1)) do i
-        partials = abs.(∇₁[i, eachindex(variables)])
-        level = maximum(partials .* abs.(SS_and_pars[variables]))
-        unit = maximum(partials)
+    relative = [abs(SS_and_pars[v]) > 1e-8 && !startswith(string(T.var[v]), "χᵒᵇᶜ") for v in 1:T.nVars]
+    present = Dict(Symbol.(T.var, "₍₀₎") .=> 1:T.nVars)
 
-        level > 1e-8 * unit ? level : unit > 0 ? unit : 1.0
+    variables = map(enumerate(𝓂.equations.dynamic)) do (i, equation)
+        in_equation = sort!(Int[present[s] for s in get_symbols(equation) if haskey(present, s)])
+
+        # Of variables with the same effect the one with a relative change comes first,
+        # then the one that is not a state, then the one in expectations.
+        sort!(in_equation, by = v -> (-round(abs(∇₀[i, v]) * (relative[v] ? abs(SS_and_pars[v]) : 1.0), sigdigits = 8),
+                                        !relative[v],
+                                        v in T.past_not_future_and_mixed_idx,
+                                        v ∉ T.future_not_past_and_mixed_idx))
     end
+
+    return variables, relative
 end
 
 
 """
-    solution_errors(𝓂, algorithm, past_states; ignore_obc, quadrature_nodes)
+    solution_errors(𝓂, algorithm, past_states; dimensionless, ignore_obc, quadrature_nodes)
 
 Errors of the dynamic equations (rows, in the order of `get_dynamic_equations`) under
 the perturbation solution, for each of `past_states` (columns). The states are in the
 format of the state update of `algorithm`: deviations from the non-stochastic steady
 state, one vector per order for pruned solutions. There are no shocks in the present
-period. The errors are absolute values relative to the scale of the equation (see
-`dynamic_equation_scales`). They are `NaN` if there is no solution or an equation
-cannot be evaluated. The model must be solved for `algorithm`.
+period. The errors are absolute values. With `dimensionless = true` the error of an
+equation is the relative change of one of its variables of the present period (see
+`dynamic_equation_variables`) with which the equation holds, otherwise it is the
+residual of the equation. Errors are `NaN` if there is no solution, an equation cannot
+be evaluated, or no change of a variable makes it hold. The model must be solved for
+`algorithm`.
 """
 @unstable function solution_errors(𝓂::ℳ,
                                     algorithm::Symbol,
                                     past_states::Vector;
+                                    dimensionless::Bool = DEFAULT_DIMENSIONLESS_FLAG,
                                     ignore_obc::Bool = DEFAULT_IGNORE_OBC,
                                     quadrature_nodes::Union{Symbol,Int} = DEFAULT_QUADRATURE_NODES,
                                     opts::CalculationOptions = merge_calculation_options())::Matrix{Float64}
@@ -149,14 +169,18 @@ cannot be evaluated. The model must be solved for `algorithm`.
 
     nodes, weights = normal_quadrature(T.nExo, quadrature_nodes)
 
+    variables, relative = dimensionless ? dynamic_equation_variables(𝓂, SS_and_pars) : (nothing, Bool[])
+
     return expected_equation_errors(dynamic_equations_function(𝓂),
                                     update,
                                     past_states,
                                     [𝓂.parameter_values; SS_and_pars[T.nVars + 1:end]; NSSS],
                                     NSSS,
-                                    dynamic_equation_scales(𝓂, SS_and_pars),
+                                    length(𝓂.equations.dynamic),
                                     collect.(eachcol(nodes)),
-                                    weights)
+                                    weights,
+                                    variables,
+                                    relative)
 end
 
 
@@ -170,12 +194,15 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
                                             past_states::Vector,
                                             parameters::Vector{Float64},
                                             NSSS::Vector{Float64},
-                                            scales::Vector{Float64},
+                                            n_equations::Int,
                                             nodes::Vector{Vector{Float64}},
-                                            weights::Vector{Float64})::Matrix{Float64}
-    errors = fill(NaN, length(scales), length(past_states))
-    residuals = zeros(length(scales))
-    expected = zeros(length(scales))
+                                            weights::Vector{Float64},
+                                            variables::Union{Nothing,Vector{Vector{Int}}},
+                                            relative::Vector{Bool})::Matrix{Float64}
+    errors = fill(NaN, n_equations, length(past_states))
+    residuals = zeros(n_equations)
+    expected = zeros(n_equations)
+    next_levels = [similar(NSSS) for _ in nodes]
     no_shocks = zeros(length(nodes[1]))
 
     for (i, past_state) in enumerate(past_states)
@@ -185,24 +212,135 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
         past = state_levels(past_state, NSSS)
         present = state_levels(state, NSSS)
 
-        fill!(expected, 0.0)
-
-        for (node, weight) in zip(nodes, weights)
+        for (node, next_level) in zip(nodes, next_levels)
             next_state, solved = update(state, node)
             solved || break
 
-            equations!(residuals, parameters, state_levels(next_state, NSSS), present, past, no_shocks)
-
-            # expected += weight * residuals
-            ℒ.axpy!(weight, residuals, expected)
+            next_level .= state_levels(next_state, NSSS)
         end
 
         solved || continue
 
-        errors[:, i] = abs.(expected) ./ scales
+        expectation!(out, present_levels) = begin
+            fill!(out, 0.0)
+
+            for (next_level, weight) in zip(next_levels, weights)
+                equations!(residuals, parameters, next_level, present_levels, past, no_shocks)
+
+                # out += weight * residuals
+                ℒ.axpy!(weight, residuals, out)
+            end
+
+            return out
+        end
+
+        expectation!(expected, present)
+
+        errors[:, i] = isnothing(variables) ? abs.(expected) : relative_changes(expectation!, expected, present, variables, relative)
     end
 
     return errors
+end
+
+
+# For every equation the size of the change of one of its variables of the present period
+# with which the expected value of the equation is zero, relative to the value of the
+# variable if `relative` marks it. The next variable of the equation is taken if there is
+# no such change of the first one.
+@unstable function relative_changes(expectation!::Function,
+                                    residual::Vector{Float64},
+                                    present::Vector{Float64},
+                                    variables::Vector{Vector{Int}},
+                                    relative::Vector{Bool})::Vector{Float64}
+    errors = [iszero(r) ? 0.0 : NaN for r in residual]
+
+    for k in 1:maximum(length, variables, init = 0)
+        open_equations = [i for i in eachindex(errors) if isnan(errors[i]) && isfinite(residual[i]) && k <= length(variables[i])]
+
+        for group in independent_groups(open_equations, variables, k)
+            changed = [variables[i][k] for i in group]
+            sizes = [relative[v] && !iszero(present[v]) ? abs(present[v]) : 1.0 for v in changed]
+
+            errors[group] = abs.(implied_changes(expectation!, residual, present, group, changed, sizes)) ./ sizes
+        end
+    end
+
+    return errors
+end
+
+
+# Groups of equations such that the `k`th variable of an equation is in no other equation of
+# its group. The variables of a group can be changed at the same time.
+function independent_groups(equations::Vector{Int}, variables::Vector{Vector{Int}}, k::Int)::Vector{Vector{Int}}
+    groups = Vector{Int}[]
+
+    for i in equations
+        g = findfirst(group -> all(j -> variables[i][k] ∉ variables[j] && variables[j][k] ∉ variables[i], group), groups)
+
+        isnothing(g) ? push!(groups, [i]) : push!(groups[g], i)
+    end
+
+    return groups
+end
+
+
+# Changes of the variables `changed` of `present` with which the equations `group` are
+# zero, by the secant method. `sizes` are the sizes of the variables. `NaN` where there is none.
+@unstable function implied_changes(expectation!::Function,
+                                    residual::Vector{Float64},
+                                    present::Vector{Float64},
+                                    group::Vector{Int},
+                                    changed::Vector{Int},
+                                    sizes::Vector{Float64})::Vector{Float64}
+    n = length(group)
+
+    changes = fill(NaN, n)
+    previous = zeros(n)
+    previous_value = residual[group]
+    current = 1e-7 .* sizes
+    active = trues(n)
+
+    trial = copy(present)
+    value = similar(residual)
+
+    for iteration in 1:50
+        trial[changed] .= present[changed] .+ current
+
+        expectation!(value, trial)
+
+        for j in findall(active)
+            v = value[group[j]]
+
+            # Outside of the domain of the equation: take half of the step.
+            if !isfinite(v)
+                current[j] = (current[j] + previous[j]) / 2
+                continue
+            end
+
+            slope = (v - previous_value[j]) / (current[j] - previous[j])
+
+            if iszero(slope) || !isfinite(slope)
+                # The variable has no effect, or the equation holds up to rounding.
+                iteration > 1 && abs(v) <= 1e-10 * abs(residual[group[j]]) && (changes[j] = current[j])
+                active[j] = false
+                continue
+            end
+
+            step = -v / slope
+            previous[j] = current[j]
+            previous_value[j] = v
+            current[j] += step
+
+            if abs(step) <= 1e-8 * abs(current[j]) + 1e-14 * sizes[j]
+                changes[j] = current[j]
+                active[j] = false
+            end
+        end
+
+        any(active) || break
+    end
+
+    return changes
 end
 
 

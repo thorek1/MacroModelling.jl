@@ -231,6 +231,8 @@ Random.seed!(1)
 
     plot_solution_error!(FS2000, :k, algorithm = :second_order)
 
+    plot_solution_error!(FS2000, :k, algorithm = :second_order, dimensionless = false)
+
     plot_solution_error!(FS2000, :k, algorithm = :pruned_third_order, parameters = :alp => 0.36, label = "alp = 0.36", caching = false, use_workspaces = false)
 
     # One equation: no plot of the largest error
