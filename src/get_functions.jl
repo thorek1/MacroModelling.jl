@@ -222,7 +222,7 @@ end
 
 """
 $(SIGNATURES)
-Return the shock decomposition in absolute deviations from the relevant steady state. The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions. The deviations are based on the Kalman smoother or filter (depending on the `smooth` keyword argument) or inversion filter using the provided data and solution of the model. When the defaults are used, the filter is selected automatically—Kalman for first order solutions and inversion otherwise—and smoothing is only enabled when the Kalman filter is active. Data is by default assumed to be in levels unless `data_in_levels` is set to `false`.
+Return the shock decomposition in absolute deviations from the relevant steady state. It splits the path of each variable in the data sample into the contributions of the individual shocks. The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions. The deviations are based on the Kalman smoother or filter (depending on the `smooth` keyword argument) or inversion filter using the provided data and solution of the model. When the defaults are used, the filter is selected automatically—Kalman for first order solutions and inversion otherwise—and smoothing is only enabled when the Kalman filter is active. Data is by default assumed to be in levels unless `data_in_levels` is set to `false`.
 
 In case of pruned second and pruned third order perturbation algorithms the decomposition additionally contains a term `Nonlinearities`. This term represents the nonlinear interaction between the states in the periods after the shocks arrived and in the case of pruned third order, the interaction between (pruned second order) states and contemporaneous shocks.
 
@@ -1204,7 +1204,7 @@ end
 
 """
 $(SIGNATURES)
-Return the conditional forecast given restrictions on endogenous variables and shocks (optional). By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions. A constrained minimisation problem is solved to find the combination of shocks with the smallest squared magnitude fulfilling the conditions.
+Return the conditional forecast given restrictions on endogenous variables and shocks (optional). A conditional forecast answers questions such as: how does the economy evolve if inflation follows a given path? By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions. A constrained minimisation problem is solved to find the combination of shocks with the smallest squared magnitude fulfilling the conditions.
 
 If occasionally binding constraints are present in the model, they are not taken into account here. 
 
@@ -1605,65 +1605,6 @@ The same can be achieved with the other input formats:
     return KeyedArray([Y[var_idx,:] .+ (levels ? reference_steady_state + SSS_delta : SSS_delta)[var_idx]; convert(Matrix{Float64}, shocks)];  Variables_and_shocks = axis1, Periods = 1:periods)
 end
 
-
-"""
-$(SIGNATURES)
-Return impulse response functions (IRFs) of the model.
-Function to use when differentiating IRFs with respect to parameters.
-
-If occasionally binding constraints are present in the model, they are not taken into account here. 
-
-# Arguments
-- $MODEL®
-- $PARAMETER_VALUES®
-# Keyword Arguments
-- $STEADY_STATE_FUNCTION®
-- $PERIODS®
-- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
-- $SHOCKS®
-- $NEGATIVE_SHOCK®
-- $INITIAL_STATE®1
-- `levels` [Default: `false`, Type: `Bool`]: $LEVELS®
-- $ALGORITHM®
-- $QME®
-- $SYLVESTER®
-- $LYAPUNOV®
-- $TOLERANCES®
-- $VERBOSE®
-
-# Returns
-- `Array{<:AbstractFloat, 3}` with variables in rows, periods in columns, and shocks as the third dimension.
-
-# Examples
-```jldoctest
-using MacroModelling
-
-@model RBC begin
-    1  /  c[0] = (β  /  c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
-    c[0] + k[0] = (1 - δ) * k[-1] + q[0]
-    q[0] = exp(z[0]) * k[-1]^α
-    z[0] = ρ * z[-1] + std_z * eps_z[x]
-end
-
-@parameters RBC  begin
-    std_z = 0.01
-    ρ = 0.2
-    δ = 0.02
-    α = 0.5
-    β = 0.95
-end
-
-get_irf(RBC, RBC.parameter_values)
-# output
-4×40×1 Array{Float64, 3}:
-[:, :, 1] =
- 0.00674687  0.00729773  0.00715114  0.00687615  …  0.00146962   0.00140619
- 0.0620937   0.0718322   0.0712153   0.0686381      0.0146789    0.0140453
- 0.0688406   0.0182781   0.00797091  0.0057232      0.00111425   0.00106615
- 0.01        0.002       0.0004      8.0e-5         2.74878e-29  5.49756e-30
-```
-"""
-
 # ── IRF helpers: algorithm-dispatched initial state and forward simulation ──
 
 # Extract/compute initial state for IRF from SSS output
@@ -1805,6 +1746,63 @@ function irf_forward_simulate!(::Val{:third_order},
 end
 
 
+"""
+$(SIGNATURES)
+Return impulse response functions (IRFs) of the model as a plain `Array`.
+Function to use when differentiating IRFs with respect to parameters.
+
+If occasionally binding constraints are present in the model, they are not taken into account here. 
+
+# Arguments
+- $MODEL®
+- $PARAMETER_VALUES®
+# Keyword Arguments
+- $STEADY_STATE_FUNCTION®
+- $PERIODS®
+- $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
+- $SHOCKS®
+- $NEGATIVE_SHOCK®
+- $INITIAL_STATE®1
+- `levels` [Default: `false`, Type: `Bool`]: $LEVELS®
+- $ALGORITHM®
+- $QME®
+- $SYLVESTER®
+- $LYAPUNOV®
+- $TOLERANCES®
+- $VERBOSE®
+
+# Returns
+- `Array{<:AbstractFloat, 3}` with variables in rows, periods in columns, and shocks as the third dimension.
+
+# Examples
+```jldoctest
+using MacroModelling
+
+@model RBC begin
+    1  /  c[0] = (β  /  c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
+    c[0] + k[0] = (1 - δ) * k[-1] + q[0]
+    q[0] = exp(z[0]) * k[-1]^α
+    z[0] = ρ * z[-1] + std_z * eps_z[x]
+end
+
+@parameters RBC  begin
+    std_z = 0.01
+    ρ = 0.2
+    δ = 0.02
+    α = 0.5
+    β = 0.95
+end
+
+get_irf(RBC, RBC.parameter_values)
+# output
+4×40×1 Array{Float64, 3}:
+[:, :, 1] =
+ 0.00674687  0.00729773  0.00715114  0.00687615  …  0.00146962   0.00140619
+ 0.0620937   0.0718322   0.0712153   0.0686381      0.0146789    0.0140453
+ 0.0688406   0.0182781   0.00797091  0.0057232      0.00111425   0.00106615
+ 0.01        0.002       0.0004      8.0e-5         2.74878e-29  5.49756e-30
+```
+"""
 Base.@noinline function get_irf(𝓂::ℳ,
                     parameters::Vector{S};
                     steady_state_function::SteadyStateFunctionType = missing,
@@ -1899,7 +1897,7 @@ end
 
 """
 $(SIGNATURES)
-Return impulse response functions (IRFs) of the model. By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions.
+Return impulse response functions (IRFs) of the model. An IRF shows how each variable moves over time after a one-time shock, compared to a situation without the shock. By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions.
 
 If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`.
 
@@ -2138,7 +2136,7 @@ Wrapper for [`get_irf`](@ref) with `generalised_irf = true`.
 
 """
 $(SIGNATURES)
-Return the (non-stochastic) steady state, calibrated parameters, and derivatives with respect to model parameters.
+Return the (non-stochastic) steady state, calibrated parameters, and derivatives with respect to model parameters. The non-stochastic steady state (NSSS) contains the values at which all variables stay constant if there are no shocks. The derivatives show by how much each value changes for a small increase of a parameter.
 
 # Arguments
 - $MODEL®
@@ -2620,17 +2618,37 @@ See [`get_solution`](@ref)
 """
 @unstable get_perturbation_solution(args...; kwargs...) = get_solution(args...; kwargs...)
 
+# Construct a failure return value for get_solution with uniform tuple type.
+# When 𝐒₁ is provided, it is included as the first solution matrix placeholder.
+function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S}) where S <: Real
+    placeholder = zeros(S, nVar, 2)
+    if algorithm in [:second_order, :pruned_second_order]
+        return SS, AbstractMatrix{S}[placeholder, zeros(S, nVar, 2)], false
+    elseif algorithm in [:third_order, :pruned_third_order]
+        return SS, AbstractMatrix{S}[placeholder, zeros(S, nVar, 2), zeros(S, nVar, 2)], false
+    else
+        return SS, AbstractMatrix{S}[placeholder], false
+    end
+end
 
-
+function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S}, 𝐒₁::AbstractMatrix{S}) where S <: Real
+    if algorithm in [:second_order, :pruned_second_order]
+        return SS, AbstractMatrix{S}[𝐒₁, zeros(S, nVar, 2)], false
+    elseif algorithm in [:third_order, :pruned_third_order]
+        return SS, AbstractMatrix{S}[𝐒₁, zeros(S, nVar, 2), zeros(S, nVar, 2)], false
+    else
+        return SS, AbstractMatrix{S}[𝐒₁], false
+    end
+end
 
 """
 $(SIGNATURES)
-Return the components of the solution of the model: non-stochastic steady state (NSSS), and solution martrices corresponding to the order of the solution. Note that all returned objects have the variables in rows and the solution matrices have as columns the state variables followed by the perturbation/volatility parameter for higher order solution matrices and lastly the exogenous shocks. Higher order perturbation matrices are sparse and have the Kronecker product of the forementioned elements as columns. The last element, a Boolean indicates whether the solution is numerically accurate.
-Function to use when differentiating IRFs with respect to parameters.
+Return the components of the solution of the model: non-stochastic steady state (NSSS), and solution matrices corresponding to the order of the solution. Note that all returned objects have the variables in rows and the solution matrices have as columns the state variables followed by the perturbation/volatility parameter for higher order solution matrices and lastly the exogenous shocks. Higher order perturbation matrices are sparse and have the Kronecker product of the forementioned elements as columns. The last element, a Boolean indicates whether the solution is numerically accurate.
+Function to use when differentiating the solution with respect to parameters.
 
 # Arguments
 - $MODEL®
-- $PARAMETERS®
+- $PARAMETER_VALUES®
 # Keyword Arguments
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
@@ -2666,30 +2684,6 @@ get_solution(RBC, RBC.parameter_values)
 ([5.936252888048734, 47.39025414828825, 6.8840579710144985, 0.0], AbstractMatrix{Float64}[[0.09579643002421026 0.1349373930517762 0.006746869652588118; 0.9568351489231574 1.2418742011511228 0.062093710057556865; 0.07263157894736799 1.3768115942028993 0.06884057971014498; 0.0 0.2 0.01]], true)
 ```
 """
-
-# Construct a failure return value for get_solution with uniform tuple type.
-# When 𝐒₁ is provided, it is included as the first solution matrix placeholder.
-function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S}) where S <: Real
-    placeholder = zeros(S, nVar, 2)
-    if algorithm in [:second_order, :pruned_second_order]
-        return SS, AbstractMatrix{S}[placeholder, zeros(S, nVar, 2)], false
-    elseif algorithm in [:third_order, :pruned_third_order]
-        return SS, AbstractMatrix{S}[placeholder, zeros(S, nVar, 2), zeros(S, nVar, 2)], false
-    else
-        return SS, AbstractMatrix{S}[placeholder], false
-    end
-end
-
-function get_solution_fail(algorithm::Symbol, SS::Vector{S}, nVar::Int, ::Type{S}, 𝐒₁::AbstractMatrix{S}) where S <: Real
-    if algorithm in [:second_order, :pruned_second_order]
-        return SS, AbstractMatrix{S}[𝐒₁, zeros(S, nVar, 2)], false
-    elseif algorithm in [:third_order, :pruned_third_order]
-        return SS, AbstractMatrix{S}[𝐒₁, zeros(S, nVar, 2), zeros(S, nVar, 2)], false
-    else
-        return SS, AbstractMatrix{S}[𝐒₁], false
-    end
-end
-
 Base.@noinline function get_solution(𝓂::ℳ, 
                         parameters::Vector{S}; 
                         steady_state_function::SteadyStateFunctionType = missing,
@@ -2797,7 +2791,7 @@ end
 
 """
 $(SIGNATURES)
-Return the conditional variance decomposition of endogenous variables with regards to the shocks using the linearised solution. 
+Return the conditional variance decomposition of endogenous variables with regards to the shocks using the linearised solution. It shows the share of the forecast error variance of each variable which is due to each shock, for different forecast horizons. The shares of all shocks sum to one.
 
 If occasionally binding constraints are present in the model, they are not taken into account here. 
 
@@ -2995,7 +2989,7 @@ fevd = get_conditional_variance_decomposition
 
 """
 $(SIGNATURES)
-Return the variance decomposition of endogenous variables with regards to the shocks. By default the linearised solution is used; with `algorithm = :pruned_second_order` or `algorithm = :pruned_third_order` the per-shock variance contributions are computed under the corresponding pruned higher-order solution and an extra column `:Cross_shock_interaction` is appended that captures the residual variance attributable to genuine cross-shock interaction terms in the centered higher moments (this column is zero whenever no products of distinct shocks appear in the model equations). Rows always sum to one.
+Return the variance decomposition of endogenous variables with regards to the shocks: the share of the variance of each variable which is due to each shock. By default the linearised solution is used; with `algorithm = :pruned_second_order` or `algorithm = :pruned_third_order` the per-shock variance contributions are computed under the corresponding pruned higher-order solution and an extra column `:Cross_shock_interaction` is appended that captures the residual variance attributable to genuine cross-shock interaction terms in the centered higher moments (this column is zero whenever no products of distinct shocks appear in the model equations). Rows always sum to one.
 
 Per-shock contributions are obtained by projecting the inner shock-cumulant block to a single shock `i` and re-solving the same pruned-state Lyapunov equation. At third order the projection is implemented as a binary mask on the augmented shock vector `ê`, retaining only those components whose exogenous-shock indices are all equal to `i`. Raw shares are returned without clipping; tiny negative entries can occur from numerical noise on near-zero contributions.
 
@@ -3614,7 +3608,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $PARAMETERS®
 - $STEADY_STATE_FUNCTION®
 - `non_stochastic_steady_state` [Default: `true`, Type: `Bool`]: switch to return SS of endogenous variables
-- `mean` [Default: `false`, Type: `Bool`]: switch to return mean of endogenous variables (the mean for the linearised solutoin is the NSSS)
+- `mean` [Default: `false`, Type: `Bool`]: switch to return mean of endogenous variables (the mean for the linearised solution is the NSSS)
 - `standard_deviation` [Default: `true`, Type: `Bool`]: switch to return standard deviation of endogenous variables
 - `variance` [Default: `false`, Type: `Bool`]: switch to return variance of endogenous variables
 - `covariance` [Default: `false`, Type: `Bool`]: switch to return covariance matrix of endogenous variables
@@ -4780,7 +4774,7 @@ end
 
 """
 $(SIGNATURES)
-Return the loglikelihood of the model given the data and parameters provided. The loglikelihood is calculated with the filter selected by the `filter` keyword argument: the linear Kalman filter, inversion filter, quadratic and cubic Kalman filters for pruned higher-order solutions, Ivashchenko Gaussian moment-closure filter, or one of the particle filters. By default the package selects the Kalman filter for first order solutions and the inversion filter for nonlinear (higher order) solution algorithms. The data must be provided as a `KeyedArray{Float64}` with the names of the variables to be matched in rows and the periods in columns. The `KeyedArray` type is provided by the `AxisKeys` package.
+Return the loglikelihood of the model given the data and parameters provided. The loglikelihood measures how well the model with these parameter values explains the data (higher is better). It is the main input to estimate parameters. The loglikelihood is calculated with the filter selected by the `filter` keyword argument: the linear Kalman filter, inversion filter, quadratic and cubic Kalman filters for pruned higher-order solutions, Ivashchenko Gaussian moment-closure filter, or one of the particle filters. By default the package selects the Kalman filter for first order solutions and the inversion filter for nonlinear (higher order) solution algorithms. The data must be provided as a `KeyedArray{Float64}` with the names of the variables to be matched in rows and the periods in columns. The `KeyedArray` type is provided by the `AxisKeys` package.
 
 The Kalman, inversion, quadratic, cubic, and Ivashchenko likelihoods are differentiable. The higher-order Gaussian filters have analytical reverse-mode rules for their second- and third-order recursions. The particle filters are stochastic Monte-Carlo estimators and are not differentiable; use them with gradient-free samplers. See the Filters section of the documentation for a comparison.
 

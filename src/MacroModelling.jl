@@ -242,6 +242,11 @@ function plot_conditional_forecast!  end
 function plot_model_estimates!   end
 function plot_solution!  end
 
+for f in (:plot_irf, :plot_solution, :plot_conditional_forecast, :plot_conditional_variance_decomposition, :plot_model_estimates)
+    text = "`$f` requires the package `StatsPlots`: run `import StatsPlots` before the first plot (install it once with `using Pkg; Pkg.add(\"StatsPlots\")`). `?$f` shows all options once `StatsPlots` is loaded."
+    @eval @doc $text $f
+end
+
 # TuringExt
 
 function Normal  end
