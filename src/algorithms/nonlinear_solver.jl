@@ -138,21 +138,6 @@ function levenberg_marquardt_kernel(
 
         if transformation_level > 0
             scale_columns!(∇, factor)
-            # if ∇ isa SparseMatrixCSC
-            #     # ∇̄ = ∇ .* factor'
-            #     copy!(∇̄.nzval, ∇.nzval)
-            #     @inbounds for j in 1:size(∇, 2)
-            #         col_start = ∇̄.colptr[j]
-            #         col_end = ∇̄.colptr[j+1] - 1
-            #         for k in col_start:col_end
-            #             ∇̄.nzval[k] *= factor[j]
-            #         end
-            #     end
-            # else
-            #     # mul_dense!(∇̄, ∇, factor')
-            #     @. ∇̄ = ∇ * factor'
-            #     # ∇ .*= factor'
-            # end
         end
 
         grad_iter += 1
@@ -638,13 +623,6 @@ function newton_kernel(
         # println("GN: $grad_iter iterations - rel_xtol: $rel_xtol_reached; ftol: $new_residuals_norm")
     end
 
-    # if grad_iter == iterations
-    #     println("GN failed to converge - rel_xtol: $rel_xtol_reached; ftol: $new_residuals_norm")#; rel_ftol: $rel_ftol_reached")
-    # else
-    #     println("GN converged after $grad_iter iterations - rel_xtol: $rel_xtol_reached; ftol: $new_residuals_norm")
-    # end
-
-    # best_guess = undo_transform(new_guess,transformation_level)
     
     return new_guess, (grad_iter, func_iter, rel_xtol_reached, new_residuals_norm)
 end
@@ -944,82 +922,6 @@ function minmax!(x::Vector{Float64},lb::Vector{Float64},ub::Vector{Float64})
     end
 end
 
-
-
-# transformation of NSSS problem
-# function transform(x::Vector{T}, option::Int, shift::AbstractFloat)::Vector{T} where T <: Real
-#     if option == 4
-#         return asinh.(asinh.(asinh.(asinh.(x .+ shift))))
-#     elseif option == 3
-#         return asinh.(asinh.(asinh.(x .+ shift)))
-#     elseif option == 2
-#         return asinh.(asinh.(x .+ shift))
-#     elseif option == 1
-#         return asinh.(x .+ shift)
-#     else # if option == 0
-#         return x .+ shift
-#     end
-# end
-
-# function transform(x::Vector{T}, option::Int)::Vector{T} where T <: Real
-#     if option == 4
-#         return asinh.(asinh.(asinh.(asinh.(x))))
-#     elseif option == 3
-#         return asinh.(asinh.(asinh.(x)))
-#     elseif option == 2
-#         return asinh.(asinh.(x))
-#     elseif option == 1
-#         return asinh.(x)
-#     else # if option == 0
-#         return x
-#     end
-# end
-
-# function undo_transform(x::Vector{T}, option::R, shift::AbstractFloat)::Vector{T} where {T,R}
-#     if option == 4
-#         return sinh.(sinh.(sinh.(sinh.(x)))) .- shift
-#     elseif option == 3
-#         return sinh.(sinh.(sinh.(x))) .- shift
-#     elseif option == 2
-#         return sinh.(sinh.(x)) .- shift
-#     elseif option == 1
-#         return sinh.(x) .- shift
-#     else # if option == 0
-#         return x .- shift
-#     end
-# end
-
-# function undo_transform(x::Vector{T}, option::R)::Vector{T} where {T,R}
-#     if option == 4
-#         return sinh.(sinh.(sinh.(sinh.(x))))
-#     elseif option == 3
-#         return sinh.(sinh.(sinh.(x)))
-#     elseif option == 2
-#         return sinh.(sinh.(x))
-#     elseif option == 1
-#         return sinh.(x)
-#     else # if option == 0
-#         return x
-#     end
-# end
-
-# function undo_transform(x::T, option::R)::T where {T,R}
-
-#     x = ifelse(option == 1, 
-#             sinh(x), 
-#             ifelse(option == 2, 
-#                 sinh(sinh(x)), 
-#                 ifelse(option == 3, 
-#                     sinh(sinh(sinh(x))), 
-#                     ifelse(option == 4, 
-#                         sinh(sinh(sinh(sinh(x)))), 
-#                         x
-#                     )
-#                 )
-#             )
-#         )
-#     return x
-# end
 
 
 end # @stable

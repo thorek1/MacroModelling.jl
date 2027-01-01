@@ -82,8 +82,8 @@ function build_ivashchenko_kalman_system_from_constants(cons, 𝐒,
     length(𝐒) ≥ (order == :third_order ? 3 : 2) ||
         throw(DimensionMismatch("The $(order) solution must provide S₁, S₂$(order == :third_order ? ", and S₃" : "")."))
 
-    S1 = Matrix(𝐒[1][output_rows, :])
-    S2 = Matrix(𝐒[2][output_rows, :])
+    S1 = dense_rows(𝐒[1], output_rows)
+    S2 = dense_rows(𝐒[2], output_rows)
     n_pair = dv * (dv + 1) ÷ 2
     size(S1, 2) == dv || throw(DimensionMismatch("S₁ has $(size(S1, 2)) columns; expected $dv."))
     size(S2, 2) == n_pair || throw(DimensionMismatch("S₂ has $(size(S2, 2)) columns; expected $n_pair compressed quadratic monomials."))
@@ -95,7 +95,7 @@ function build_ivashchenko_kalman_system_from_constants(cons, 𝐒,
     S3 = nothing
     if order == :third_order
         n_triple = dv * (dv + 1) * (dv + 2) ÷ 6
-        S3 = Matrix(𝐒[3][output_rows, :])
+        S3 = dense_rows(𝐒[3], output_rows)
         size(S3, 2) == n_triple || throw(DimensionMismatch("S₃ has $(size(S3, 2)) columns; expected $n_triple compressed cubic monomials."))
         S3 = Matrix{scalar_type}(S3)
     end

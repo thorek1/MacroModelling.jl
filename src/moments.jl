@@ -1472,13 +1472,13 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
 
         # Step 3a: X₆₆ via standard Lyapunov
         lyap_ws_66 = ensure_lyapunov_workspace!(𝓂_workspaces, n₃ˢ, :block)
-        X_66, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL_LL), float64_matrix_if(T, C_mod_LL), lyap_ws_66,
+        X_66, solved_66 = solve_lyapunov_equation(float64_matrix_if(T, A_LL_LL), float64_matrix_if(T, C_mod_LL), lyap_ws_66,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
 
         # Step 3b: X_{upper,6} via Sylvester
         RHS_UL6 = A_LL_UL * X_66 * A_LL_LL' + C_mod_UL
-        X_UL6, _ = solve_sylvester_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, A_LL_LL'), RHS_UL6, sylv_ws,
+        X_UL6, solved_UL6 = solve_sylvester_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, A_LL_LL'), RHS_UL6, sylv_ws,
                              tol = opts.tol.third_order.sylvester,
                              verbose = opts.verbose)
 
@@ -1489,7 +1489,7 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
                      A_LL_UL * X_UL6' * A_LL_UU'
 
         lyap_ws_inner = ensure_lyapunov_workspace!(𝓂_workspaces, n_upper_LL, :block)
-        X_UU_LL, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, C_UU_mod2), lyap_ws_inner,
+        X_UU_LL, solved_UU = solve_lyapunov_equation(float64_matrix_if(T, A_LL_UU), float64_matrix_if(T, C_UU_mod2), lyap_ws_inner,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
 
@@ -1498,13 +1498,14 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
         X_LL[ru_ll, rl_ll] = X_UL6
         X_LL[rl_ll, ru_ll] = X_UL6'
         X_LL[rl_ll, rl_ll] = X_66
+
+        solved_LL = solved_66 && solved_UL6 && solved_UU
     else
         # Standard Lyapunov on full lower block
         lyap_ws = ensure_lyapunov_workspace!(𝓂_workspaces, N_lower, :block)
-        X_LL_result, _ = solve_lyapunov_equation(float64_matrix_if(T, A_LL), float64_matrix_if(T, C_LL_mod), lyap_ws,
+        X_LL, solved_LL = solve_lyapunov_equation(float64_matrix_if(T, A_LL), float64_matrix_if(T, C_LL_mod), lyap_ws,
                               tol = opts.tol.third_order.lyapunov,
                               verbose = opts.verbose)
-        X_LL = X_LL_result
     end
 
     # Reassemble full solution
@@ -1517,7 +1518,7 @@ function solve_block_triangular_lyapunov(A_UU::AbstractMatrix{T},
     Σᶻ₃[rl, ru] = X_LU
     Σᶻ₃[rl, rl] = X_LL
 
-    return Σᶻ₃, sylv_solved
+    return Σᶻ₃, sylv_solved && solved_LL
 end
 
 
@@ -2020,13 +2021,13 @@ function solve_pruned_third_order_covariance_structured_with_pullback(ŝ_to_ŝ�
         # adjoint Sylvester: Y = A_HHᵀ Y A_GG + ∂X
         Y = copy(∂X)
         Bₖ = Matrix(A_HH')
-        Sₖ = S
+        Tₖ = S
         for _ in 1:max_iter
-            Z = Bₖ * apply_gaussian_transition_right_adjoint(Y, Sₖ, n, d₂, l₂, d₃, l₃)
+            Z = Bₖ * apply_gaussian_transition_right_adjoint(Y, Tₖ, n, d₂, l₂, d₃, l₃)
             Y .+= Z
             ℒ.norm(Z) <= tol * max(ℒ.norm(Y), floatmin()) && break
             Bₖ = Bₖ * Bₖ
-            Sₖ = Sₖ * Sₖ
+            Tₖ = Tₖ * Tₖ
         end
 
         # X = A_HH X A_GGᵀ + R

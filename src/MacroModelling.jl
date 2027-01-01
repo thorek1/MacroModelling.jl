@@ -14,15 +14,6 @@ import SpecialFunctions
 # import LRUCache: LRU
 
 import Dates
-# for find shocks
-# import JuMP
-# import MadNLP
-# import Ipopt
-# import AbstractDifferentiation as 𝒜
-# import ForwardDiff as ℱ  # moved to ForwardDiffExt
-# import Diffractor: DiffractorForwardBackend
-# 𝒷 = 𝒜.ForwardDiffBackend
-# 𝒷 = Diffractor.DiffractorForwardBackend
 
 import LoopVectorization: @turbo
 # import Polyester
@@ -247,6 +238,11 @@ function plot_conditional_forecast!  end
 function plot_model_estimates!   end
 function plot_solution!  end
 function plot_solution_error!  end
+
+for f in (:plot_irf, :plot_solution, :plot_conditional_forecast, :plot_conditional_variance_decomposition, :plot_model_estimates)
+    text = "`$f` requires the package `StatsPlots`: run `import StatsPlots` before the first plot (install it once with `using Pkg; Pkg.add(\"StatsPlots\")`). `?$f` shows all options once `StatsPlots` is loaded."
+    @eval @doc $text $f
+end
 
 # TuringExt
 
@@ -599,26 +595,6 @@ function clear_solution_caches!(𝓂::ℳ, algorithm::Symbol)
 end
 
 
-const CACHE_VALIDITY_FIELDS = (
-    :non_stochastic_steady_state,
-    :jacobian,
-    :hessian,
-    :third_order_derivatives,
-    :first_order_solution,
-    :piecewise_obc_solutions,
-    :second_order_solution,
-    :pruned_second_order_solution,
-    :second_order_stochastic_steady_state,
-    :pruned_second_order_stochastic_steady_state,
-    :third_order_solution,
-    :pruned_third_order_solution,
-    :third_order_stochastic_steady_state,
-    :pruned_third_order_stochastic_steady_state,
-    :covariance_first_order,
-    :covariance_second_order,
-    :covariance_third_order,
-)
-
 
 function cache_valid_for_parameters(valid_for::Vector{Float64}, parameters::AbstractVector{<:Real})::Bool
     length(valid_for) == length(parameters) || return false
@@ -789,6 +765,9 @@ dense_to_sparse(A::AbstractSparseMatrix) = A
 nnz_or_length(A::AbstractSparseArray) = nnz(A)
 nnz_or_length(A::AbstractArray) = length(A)
 
+# Dense copy of slices with more than 10% stored entries: BLAS is faster than sparse products there
+collect_if_filled(A::AbstractArray) = nnz_or_length(A) / length(A) > .1 ? collect(A) : A
+
 function choose_matrix_format(A::ℒ.Diagonal{S, Vector{S}}; 
                                 density_threshold::Float64 = .1, 
                                 min_length::Int = 1000,
@@ -830,17 +809,6 @@ end
     end
 end
 
-# function choose_matrix_format(A::ℒ.Adjoint{S, <: AbstractSparseMatrix{S}}; 
-#                                 density_threshold::Float64 = .1, 
-#                                 min_length::Int = 1000,
-#                                 tol::R = 1e-14,
-#                                 multithreaded::Bool = true)::Union{Matrix{S}, SparseMatrixCSC{S, Int}, ThreadedSparseArrays.ThreadedSparseMatrixCSC{S, Int, SparseMatrixCSC{S, Int}}} where {R <: AbstractFloat, S <: Real}
-#     choose_matrix_format(convert(typeof(transpose(A)),A), 
-#                         density_threshold = density_threshold, 
-#                         min_length = min_length, 
-#                         multithreaded = multithreaded,
-#                         tol = tol)
-# end
 
 @unstable function choose_matrix_format(A::DenseMatrix{S}; 
                                 density_threshold::Float64 = .1, 
@@ -947,269 +915,6 @@ end
 
 
 
-# Dead code: compressed_kron (2-arg) — never called anywhere; rrule also dead
-#=
-# 2-arg overload: compressed_kron(A, σ)
-# Computes  𝐔∇₃ * kron(A, σ) * 𝐂₃
-# directly in compressed (sorted-triple) space without forming any n³×n³ intermediates.
-#
-# A is nᵣ × nᶜ (may be rectangular),  σ is nᵣ² × nᶜ².
-# Output is m₃ᵣ × m₃ᶜ sparse where m₃ᵣ = nᵣ(nᵣ+1)(nᵣ+2)/6, m₃ᶜ = nᶜ(nᶜ+1)(nᶜ+2)/6.
-#
-# kron(A,σ) at row (i,j,k) col (a,b,c) equals A[i,a]*σ[(j-1)*nᵣ+k, (b-1)*nᶜ+c].
-# 𝐔∇₃ sums all row triples that sort to (i₁≥j₁≥k₁); 𝐂₃ selects the sorted column (α≥β≥γ).
-function compressed_kron(A::AbstractMatrix{TA},
-                         σ::AbstractMatrix{Tσ};
-                         tol::AbstractFloat = eps(),
-                         sparse_preallocation::Tuple{Vector{Int}, Vector{Int}, Vector{<:Real}, Vector{Int}, Vector{Int}, Vector{Int}, Vector{<:Real}} = (Int[], Int[], Float64[], Int[], Int[], Int[], Float64[])) where {TA <: Real, Tσ <: Real}
-
-    T = promote_type(TA, Tσ)
-
-    nᵣ, nᶜ = size(A)
-    size(σ) == (nᵣ^2, nᶜ^2) || throw(DimensionMismatch("σ must be $(nᵣ^2)×$(nᶜ^2), got $(size(σ))"))
-
-    m₃ᵣ = nᵣ * (nᵣ + 1) * (nᵣ + 2) ÷ 6
-    m₃ᶜ = nᶜ * (nᶜ + 1) * (nᶜ + 2) ÷ 6
-
-    # Convert to sparse for CSC iteration
-    As = A isa SparseMatrixCSC ? A : sparse(A)
-    σs = σ isa SparseMatrixCSC ? σ : sparse(σ)
-
-    rv_A = SparseArrays.rowvals(As)
-    nzv_A = nonzeros(As)
-    rv_σ = SparseArrays.rowvals(σs)
-    nzv_σ = nonzeros(σs)
-
-    # --- sparse buffer management ---
-    spI = sparse_preallocation[1]
-    spJ = sparse_preallocation[2]
-    spV_untyped = sparse_preallocation[3]
-    spV = if eltype(spV_untyped) == T
-        spV_untyped
-    else
-        Vector{T}(undef, length(spV_untyped))
-    end
-
-    lennz_A = nnz(As)
-    lennz_σ = nnz(σs)
-    len_A = length(A)
-    len_σ = length(σ)
-
-    avg_density = sqrt((lennz_A / max(len_A, 1)) * (lennz_σ / max(len_σ, 1)))
-
-    if length(spI) == 0
-        estimated_nnz = floor(Int, max(m₃ᵣ * m₃ᶜ * avg_density ^ 3, 10000))
-        resize!(spI, estimated_nnz)
-        resize!(spJ, estimated_nnz)
-        resize!(spV, estimated_nnz)
-    else
-        estimated_nnz = length(spV)
-        resize!(spI, estimated_nnz)
-        resize!(spJ, estimated_nnz)
-        resize!(spV, estimated_nnz)
-    end
-
-    II = spI
-    JJ = spJ
-    VV = spV
-
-    cnt = 0
-
-    # Iterate sorted column triples (α ≥ β ≥ γ) where α indexes A's columns
-    # and (β, γ) index σ's columns via σ_col = (β-1)*nᶜ + γ.
-    for α in 1:nᶜ
-        rng_A = SparseArrays.nzrange(As, α)
-        isempty(rng_A) && continue
-
-        for β in 1:α
-            for γ in 1:β
-                σ_col = (β - 1) * nᶜ + γ
-                rng_σ = SparseArrays.nzrange(σs, σ_col)
-                isempty(rng_σ) && continue
-
-                col = (α - 1) * α * (α + 1) ÷ 6 + (β - 1) * β ÷ 2 + γ
-
-                @inbounds for pA in rng_A
-                    i = rv_A[pA]
-                    a_val = nzv_A[pA]
-
-                    for pσ in rng_σ
-                        s = rv_σ[pσ]
-                        σ_val = nzv_σ[pσ]
-
-                        val = a_val * σ_val
-                        abs(val) > tol || continue
-
-                        # Decompose σ row: s = (j-1)*nᵣ + k
-                        j = (s - 1) ÷ nᵣ + 1
-                        k = (s - 1) % nᵣ + 1
-
-                        # Sort row triple (i, j, k) → (i₁ ≥ j₁ ≥ k₁)
-                        i₁ = i; j₁ = j; k₁ = k
-                        if i₁ < j₁; i₁, j₁ = j₁, i₁; end
-                        if j₁ < k₁; j₁, k₁ = k₁, j₁; end
-                        if i₁ < j₁; i₁, j₁ = j₁, i₁; end
-
-                        row = (i₁ - 1) * i₁ * (i₁ + 1) ÷ 6 + (j₁ - 1) * j₁ ÷ 2 + k₁
-
-                        cnt += 1
-
-                        if cnt > estimated_nnz
-                            estimated_nnz += Int(ceil(max(1000, estimated_nnz * 0.1)))
-                            estimated_nnz = min(m₃ᵣ * m₃ᶜ, estimated_nnz)
-                            resize!(II, estimated_nnz)
-                            resize!(JJ, estimated_nnz)
-                            resize!(VV, estimated_nnz)
-                        end
-
-                        II[cnt] = row
-                        JJ[cnt] = col
-                        VV[cnt] = val
-                    end
-                end
-            end
-        end
-    end
-
-    resize!(II, cnt)
-    resize!(JJ, cnt)
-    resize!(VV, cnt)
-
-    # Sparse assembly with preallocation buffers
-    klasttouch = sparse_preallocation[4]
-    csrrowptr  = sparse_preallocation[5]
-    csrcolval  = sparse_preallocation[6]
-    csrnzval_untyped = sparse_preallocation[7]
-    csrnzval = if eltype(csrnzval_untyped) == T
-        csrnzval_untyped
-    else
-        Vector{T}(undef, length(csrnzval_untyped))
-    end
-
-    resize!(klasttouch, m₃ᶜ)
-    resize!(csrrowptr, m₃ᵣ + 1)
-    resize!(csrcolval, length(II))
-    resize!(csrnzval, length(II))
-
-    out = if cnt >= m₃ᶜ + 1
-        sparse!(II, JJ, VV, m₃ᵣ, m₃ᶜ, +, klasttouch, csrrowptr, csrcolval, csrnzval, II, JJ, VV)
-    else
-        SparseArrays.sparse(II, JJ, VV, m₃ᵣ, m₃ᶜ)
-    end
-
-    if tol > 0
-        droptol!(out, tol)
-    end
-
-    return out
-end
-=#
-
-
-
-
-# function kron³(A::AbstractSparseMatrix{T}, M₃::third_order) where T <: Real
-#     rows, cols, vals = findnz(A)
-
-#     # Dictionary to accumulate sums of values for each coordinate
-#     result_dict = Dict{Tuple{Int, Int}, T}()
-
-#     # Using a single iteration over non-zero elements
-#     nvals = length(vals)
-
-#     lk = ReentrantLock()
-
-#     Polyester.@batch for i in 1:nvals
-#     # for i in 1:nvals
-#         for j in 1:nvals
-#             for k in 1:nvals
-#                 r1, c1, v1 = rows[i], cols[i], vals[i]
-#                 r2, c2, v2 = rows[j], cols[j], vals[j]
-#                 r3, c3, v3 = rows[k], cols[k], vals[k]
-                
-#                 sorted_cols = [c1, c2, c3]
-#                 sorted_rows = [r1, r2, r3] # a lot of time spent here
-#                 sort!(sorted_rows, rev = true) # a lot of time spent here
-                
-#                 if haskey(M₃.𝐈₃, sorted_cols) # && haskey(M₃.𝐈₃, sorted_rows) # a lot of time spent here
-#                     row_idx = M₃.𝐈₃[sorted_rows]
-#                     col_idx = M₃.𝐈₃[sorted_cols]
-
-#                     key = (row_idx, col_idx)
-
-#                     # begin
-#                     #     lock(lk)
-#                     #     try
-#                             if haskey(result_dict, key)
-#                                 result_dict[key] += v1 * v2 * v3
-#                             else
-#                                 result_dict[key] = v1 * v2 * v3
-#                             end
-#                     #     finally
-#                     #         unlock(lk)
-#                     #     end
-#                     # end
-#                 end
-#             end
-#         end
-#     end
-
-#     # Extract indices and values from the dictionary
-#     result_rows = Int[]
-#     result_cols = Int[]
-#     result_vals = T[]
-
-#     for (ks, valu) in result_dict
-#         push!(result_rows, ks[1])
-#         push!(result_cols, ks[2])
-#         push!(result_vals, valu)
-#     end
-    
-#     # Create the sparse matrix from the collected indices and values
-#     return sparse!(result_rows, result_cols, result_vals, size(M₃.𝐂₃, 2), size(M₃.𝐔₃, 1))
-# end
-
-# Dead code: A_mult_kron_power_3_B — never called anywhere
-# function A_mult_kron_power_3_B(A::AbstractSparseMatrix{R},
-#                                 B::Union{ℒ.Adjoint{T,Matrix{T}},DenseMatrix{T}}; 
-#                                 tol::AbstractFloat = eps()) where {R <: Real, T <: Real}
-#     n_row = size(B,1)
-#     n_col = size(B,2)
-#
-#     vals = T[]
-#     rows = Int[]
-#     cols = Int[]
-#
-#     Ar, Ac, Av = findnz(A)
-#
-#     for row in unique(Ar)
-#         idx_mat, vals_mat = A[row,:] |> findnz
-#
-#         for col in 1:size(B,2)^3
-#             col_1, col_3 = divrem((col - 1) % (n_col^2), n_col) .+ 1
-#             col_2 = ((col - 1) ÷ (n_col^2)) + 1
-#
-#             mult_val = 0.0
-#
-#             for (i,idx) in enumerate(idx_mat)
-#                 i_1, i_3 = divrem((idx - 1) % (n_row^2), n_row) .+ 1
-#                 i_2 = ((idx - 1) ÷ (n_row^2)) + 1
-#                 @inbounds mult_val += vals_mat[i] * B[i_1,col_1] * B[i_2,col_2] * B[i_3,col_3]
-#             end
-#
-#             if abs(mult_val) > tol
-#                 push!(vals,mult_val)
-#                 push!(rows,row)
-#                 push!(cols,col)
-#             end
-#         end
-#     end
-#
-#     sparse(rows,cols,vals,size(A,1),size(B,2)^3)
-# end
-
-
-
 function get_and_check_observables(T::post_model_macro, data::KeyedArray)::Vector{Symbol}
     @assert size(data,1) <= T.nExo "Cannot estimate model with more observables than exogenous shocks. Have at least as many shocks as observable variables."
 
@@ -1226,133 +931,6 @@ function get_and_check_observables(T::post_model_macro, data::KeyedArray)::Vecto
     return observables_symbols
 end
 
-# Dead code: bivariate_moment, product_moments, multiplicate, generateSumVectors — never called anywhere
-# function bivariate_moment(moment::Vector{Int}, rho::Int)::Int
-#     if (moment[1] + moment[2]) % 2 == 1
-#         return 0
-#     end
-#
-#     result = 1
-#     coefficient = 1
-#     odd_value = 2 * (moment[1] % 2)
-#
-#     for j = 1:min(moment[1] ÷ 2, moment[2] ÷ 2)
-#         coefficient *= 2 * (moment[1] ÷ 2 + 1 - j) * (moment[2] ÷ 2 + 1 - j) * rho^2 / (j * (2 * j - 1 + odd_value))
-#         result += coefficient
-#     end
-#
-#     if odd_value == 2
-#         result *= rho
-#     end
-#
-#     result *= prod(1:2:moment[1]) * prod(1:2:moment[2])
-#
-#     return result
-# end
-#
-#
-# function product_moments(V, ii, nu)::Int
-#     s = sum(nu)
-#
-#     if s == 0
-#         return 1
-#     elseif isodd(s)
-#         return 0
-#     end
-#
-#     mask = .!(nu .== 0)
-#     nu = nu[mask]
-#     ii = ii[mask]
-#     V = V[ii, ii]
-#
-#     m, s2 = length(ii), s / 2
-#
-#     if m == 1
-#         return (V^s2 * prod(1:2:s-1))[1]
-#     elseif m == 2
-#         if V[1,1]==0 || V[2,2]==0
-#             return 0
-#         end
-#         rho = V[1, 2] / sqrt(V[1, 1] * V[2, 2])
-#         return (V[1, 1]^(nu[1] / 2) * V[2, 2]^(nu[2] / 2) * bivariate_moment(nu, Int(rho)))[1]
-#     end
-#
-#     inu = sortperm(nu, rev=true)
-#
-#     sort!(nu, rev=true)
-#
-#     V = V[inu, inu]
-#
-#     x = zeros(Int, 1, m)
-#     V = V / 2
-#     nu2 = nu' / 2
-#     p = 2
-#     q = nu2 * V * nu2'
-#     y = 0
-#
-#     for _ in 1:round(Int, prod(nu .+ 1) / 2)
-#         y += p * q^s2
-#         for j in 1:m
-#             if x[j] < nu[j]
-#                 x[j] += 1
-#                 p = -round(p * (nu[j] + 1 - x[j]) / x[j])
-#                 q -= (2 * (nu2 - x) * V[:, j] .+ V[j, j])[1]
-#                 break
-#             else
-#                 x[j] = 0
-#                 p = isodd(nu[j]) ? -p : p
-#                 q += (2 * nu[j] * (nu2 - x) * V[:, j] .- nu[j]^2 * V[j, j])[1]
-#             end
-#         end
-#     end
-#
-#     return y / prod(1:s2)
-# end
-#
-#
-# function multiplicate(p::Int, order::Int)
-#     # precompute p powers
-#     pⁿ = [p^i for i in 0:order-1]
-#
-#     DP = spzeros(Bool, p^order, prod(p - 1 .+ (1:order)) ÷ factorial(order))
-#
-#     binom_p_ord = binomial(p + order - 1, order)
-#
-#     # Initialize index and binomial arrays
-#     indexes = ones(Int, order)  # Vector to hold current indexes
-#     binomials = zeros(Int, order)  # Vector to hold binomial values
-#
-#     # Helper function to handle the nested loops
-#     function loop(level::Int)
-#         for i=1:p
-#             indexes[level] = i
-#             binomials[level] = binomial(p + level - 1 - i, level)
-#
-#             if level < order  # If not at innermost loop yet, continue nesting
-#                 loop(level + 1)
-#             else  # At innermost loop, perform calculation
-#                 n = sum((indexes[k] - 1) * pⁿ[k] for k in 1:order)
-#                 m = binom_p_ord - sum(binomials[k] for k in 1:order)
-#                 DP[n+1, m] = 1  # Arrays are 1-indexed in Julia
-#             end
-#         end
-#     end
-#
-#     loop(1)  # Start the recursive loop
-#
-#     return DP
-# end
-#
-#
-# function generateSumVectors(vectorLength::Int, totalSum::Int)::Union{Vector{Int}, Vector{ℒ.Adjoint{Int, Vector{Int}}}}
-#     # Base case: if vectorLength is 1, return totalSum
-#     if vectorLength == 1
-#         return [totalSum]
-#     end
-#
-#     # Recursive case: generate all possible vectors for smaller values of vectorLength and totalSum
-#     return [[currentInt; smallerVector...]' for currentInt in totalSum:-1:0 for smallerVector in generateSumVectors(vectorLength-1, totalSum-currentInt)]
-# end
 
 
 
@@ -1883,158 +1461,6 @@ function write_parameters_input!(𝓂::ℳ, parameters::Vector{Float64}; verbose
 end
 
 
-# function create_timings_for_estimation!(𝓂::ℳ, observables::Vector{Symbol})
-#     dyn_equations = 𝓂.dyn_equations
-
-#     vars_to_exclude = setdiff(𝓂.constants.post_model_macro.present_only, observables)
-
-#     # Mapping variables to their equation index
-#     variable_to_equation = Dict{Symbol, Vector{Int}}()
-#     for var in vars_to_exclude
-#         for (eq_idx, vars_set) in enumerate(𝓂.dyn_var_present_list)
-#         # for var in vars_set
-#             if var in vars_set
-#                 if haskey(variable_to_equation, var)
-#                     push!(variable_to_equation[var],eq_idx)
-#                 else
-#                     variable_to_equation[var] = [eq_idx]
-#                 end
-#             end
-#         end
-#     end
-
-#     # cols_to_exclude = indexin(𝓂.constants.post_model_macro.var, setdiff(𝓂.constants.post_model_macro.present_only, observables))
-#     cols_to_exclude = indexin(setdiff(𝓂.constants.post_model_macro.present_only, observables), 𝓂.constants.post_model_macro.var)
-
-#     present_idx = 𝓂.constants.post_model_macro.nFuture_not_past_and_mixed .+ (setdiff(range(1, 𝓂.constants.post_model_macro.nVars), cols_to_exclude))
-
-#     dyn_var_future_list  = deepcopy(𝓂.dyn_var_future_list)
-#     dyn_var_present_list = deepcopy(𝓂.dyn_var_present_list)
-#     dyn_var_past_list    = deepcopy(𝓂.dyn_var_past_list)
-#     dyn_exo_list         = deepcopy(𝓂.dyn_exo_list)
-#     dyn_ss_list          = deepcopy(𝓂.dyn_ss_list)
-
-#     rows_to_exclude = Int[]
-
-#     for vidx in values(variable_to_equation)
-#         for v in vidx
-#             if v ∉ rows_to_exclude
-#                 push!(rows_to_exclude, v)
-
-#                 for vv in vidx
-#                     dyn_var_future_list[vv] = union(dyn_var_future_list[vv], dyn_var_future_list[v])
-#                     dyn_var_present_list[vv] = union(dyn_var_present_list[vv], dyn_var_present_list[v])
-#                     dyn_var_past_list[vv] = union(dyn_var_past_list[vv], dyn_var_past_list[v])
-#                     dyn_exo_list[vv] = union(dyn_exo_list[vv], dyn_exo_list[v])
-#                     dyn_ss_list[vv] = union(dyn_ss_list[vv], dyn_ss_list[v])
-#                 end
-
-#                 break
-#             end
-#         end
-#     end
-
-#     rows_to_include = setdiff(1:𝓂.constants.post_model_macro.nVars, rows_to_exclude)
-
-#     all_symbols = setdiff(reduce(union,collect.(get_symbols.(dyn_equations)))[rows_to_include], vars_to_exclude)
-#     parameters_in_equations = sort(setdiff(all_symbols, match_pattern(all_symbols,r"₎$")))
-    
-#     dyn_var_future  =  sort(setdiff(collect(reduce(union,dyn_var_future_list[rows_to_include])), vars_to_exclude))
-#     dyn_var_present =  sort(setdiff(collect(reduce(union,dyn_var_present_list[rows_to_include])), vars_to_exclude))
-#     dyn_var_past    =  sort(setdiff(collect(reduce(union,dyn_var_past_list[rows_to_include])), vars_to_exclude))
-#     dyn_var_ss      =  sort(setdiff(collect(reduce(union,dyn_ss_list[rows_to_include])), vars_to_exclude))
-
-#     all_dyn_vars        = union(dyn_var_future, dyn_var_present, dyn_var_past)
-
-#     @assert length(setdiff(dyn_var_ss, all_dyn_vars)) == 0 "The following variables are (and cannot be) defined only in steady state (`[ss]`): $(setdiff(dyn_var_ss, all_dyn_vars))"
-
-#     all_vars = union(all_dyn_vars, dyn_var_ss)
-
-#     present_only              = sort(setdiff(dyn_var_present,union(dyn_var_past,dyn_var_future)))
-#     future_not_past           = sort(setdiff(dyn_var_future, dyn_var_past))
-#     past_not_future           = sort(setdiff(dyn_var_past, dyn_var_future))
-#     mixed                     = sort(setdiff(dyn_var_present, union(present_only, future_not_past, past_not_future)))
-#     future_not_past_and_mixed = sort(union(future_not_past,mixed))
-#     past_not_future_and_mixed = sort(union(past_not_future,mixed))
-#     present_but_not_only      = sort(setdiff(dyn_var_present,present_only))
-#     mixed_in_past             = sort(intersect(dyn_var_past, mixed))
-#     not_mixed_in_past         = sort(setdiff(dyn_var_past,mixed_in_past))
-#     mixed_in_future           = sort(intersect(dyn_var_future, mixed))
-#     exo                       = sort(collect(reduce(union,dyn_exo_list)))
-#     var                       = sort(dyn_var_present)
-#     aux_tmp                   = sort(filter(x->occursin(r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾",string(x)), dyn_var_present))
-#     aux                       = aux_tmp[map(x->Symbol(replace(string(x),r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")) ∉ exo, aux_tmp)]
-#     exo_future                = dyn_var_future[map(x->Symbol(replace(string(x),r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")) ∈ exo, dyn_var_future)]
-#     exo_present               = dyn_var_present[map(x->Symbol(replace(string(x),r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")) ∈ exo, dyn_var_present)]
-#     exo_past                  = dyn_var_past[map(x->Symbol(replace(string(x),r"ᴸ⁽⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+⁾" => "")) ∈ exo, dyn_var_past)]
-
-#     nPresent_only              = length(present_only)
-#     nMixed                     = length(mixed)
-#     nFuture_not_past_and_mixed = length(future_not_past_and_mixed)
-#     nPast_not_future_and_mixed = length(past_not_future_and_mixed)
-#     nPresent_but_not_only      = length(present_but_not_only)
-#     nVars                      = length(all_vars)
-#     nExo                       = length(collect(exo))
-
-#     present_only_idx              = indexin(present_only,var)
-#     present_but_not_only_idx      = indexin(present_but_not_only,var)
-#     future_not_past_and_mixed_idx = indexin(future_not_past_and_mixed,var)
-#     past_not_future_and_mixed_idx = indexin(past_not_future_and_mixed,var)
-#     mixed_in_future_idx           = indexin(mixed_in_future,dyn_var_future)
-#     mixed_in_past_idx             = indexin(mixed_in_past,dyn_var_past)
-#     not_mixed_in_past_idx         = indexin(not_mixed_in_past,dyn_var_past)
-#     past_not_future_idx           = indexin(past_not_future,var)
-
-#     reorder       = indexin(var, [present_only; past_not_future; future_not_past_and_mixed])
-#     dynamic_order = indexin(present_but_not_only, [past_not_future; future_not_past_and_mixed])
-
-#     @assert length(intersect(union(var,exo),parameters_in_equations)) == 0 "Parameters and variables cannot have the same name. This is the case for: " * repr(sort([intersect(union(var,exo),parameters_in_equations)...]))
-
-#     T = timings(present_only,
-#                 future_not_past,
-#                 past_not_future,
-#                 mixed,
-#                 future_not_past_and_mixed,
-#                 past_not_future_and_mixed,
-#                 present_but_not_only,
-#                 mixed_in_past,
-#                 not_mixed_in_past,
-#                 mixed_in_future,
-#                 exo,
-#                 var,
-#                 aux,
-#                 exo_present,
-
-#                 nPresent_only,
-#                 nMixed,
-#                 nFuture_not_past_and_mixed,
-#                 nPast_not_future_and_mixed,
-#                 nPresent_but_not_only,
-#                 nVars,
-#                 nExo,
-
-#                 present_only_idx,
-#                 present_but_not_only_idx,
-#                 future_not_past_and_mixed_idx,
-#                 not_mixed_in_past_idx,
-#                 past_not_future_and_mixed_idx,
-#                 mixed_in_past_idx,
-#                 mixed_in_future_idx,
-#                 past_not_future_idx,
-
-#                 reorder,
-#                 dynamic_order)
-
-#     push!(𝓂.estimation_helper, observables => T)
-
-#     return nothing
-# end
-
-
-
-
-
-
 @unstable function parse_variables_input_to_index(variables::Union{Symbol_input, String_input, Vector{Vector{Symbol}}, Vector{Tuple{Symbol,Vararg{Symbol}}}, Vector{Vector{Symbol}}, Tuple{Tuple{Symbol,Vararg{Symbol}}, Vararg{Tuple{Symbol,Vararg{Symbol}}}}, Vector{Vector{String}},Vector{Tuple{String,Vararg{String}}},Vector{Vector{String}},Tuple{Tuple{String,Vararg{String}},Vararg{Tuple{String,Vararg{String}}}}}, 𝓂::ℳ)::Union{UnitRange{Int}, Vector{Int}}
     ensure_model_structure_constants!(𝓂.constants, 𝓂.equations.calibration_parameters)
     ms = 𝓂.constants.post_complete_parameters
@@ -2283,64 +1709,6 @@ end
 
 # end # dispatch_doctor
 
-# function Stateupdate(::Val{:first_order}, states::Vector{Vector{S}}, shocks::Vector{R}, T::timings, P::perturbation) where {S <: Real, R <: Real}
-#     return [P.first_order.solution_matrix * [states[1][T.past_not_future_and_mixed_idx]; shocks]]
-# end
-
-# function Stateupdate(::Val{:second_order}, states::Vector{Vector{S}}, shocks::Vector{R}, T::timings, P::perturbation) where {S <: Real, R <: Real}
-#     aug_state₁ = [states[1][T.past_not_future_and_mixed_idx]; shocks]
-
-#     aug_state = [states[1][T.past_not_future_and_mixed_idx]; 1; shocks]
-
-#     𝐒₁ = P.first_order.solution_matrix
-#     𝐒₂ = P.second_order_solution * P.second_order_auxiliary_matrices.𝐔₂
-
-#     return [𝐒₁ * aug_state₁ + 𝐒₂ * ℒ.kron(aug_state, aug_state) / 2]
-# end
-
-# function Stateupdate(::Val{:pruned_second_order}, pruned_states::Vector{Vector{S}}, shocks::Vector{R}, T::timings, P::perturbation) where {S <: Real, R <: Real}
-#     aug_state₁ = [pruned_states[1][T.past_not_future_and_mixed_idx]; 1; shocks]
-
-#     aug_state₁̃ = [pruned_states[1][T.past_not_future_and_mixed_idx]; shocks]
-#     aug_state₂̃ = [pruned_states[2][T.past_not_future_and_mixed_idx]; zero(shocks)]
-    
-#     𝐒₁ = P.first_order.solution_matrix
-#     𝐒₂ = P.second_order_solution * P.second_order_auxiliary_matrices.𝐔₂
-
-#     return [𝐒₁ * aug_state₁̃, 𝐒₁ * aug_state₂̃ + 𝐒₂ * ℒ.kron(aug_state₁, aug_state₁) / 2]
-# end
-
-# function Stateupdate(::Val{:third_order}, states::Vector{Vector{S}}, shocks::Vector{R}, T::timings, P::perturbation) where {S <: Real, R <: Real}
-#     aug_state₁ = [states[1][T.past_not_future_and_mixed_idx]; shocks]
-
-#     aug_state = [states[1][T.past_not_future_and_mixed_idx]; 1; shocks]
-
-#     𝐒₁ = P.first_order.solution_matrix
-#     𝐒₂ = P.second_order_solution * P.second_order_auxiliary_matrices.𝐔₂
-#     𝐒₃ = P.third_order_solution * P.third_order_auxiliary_matrices.𝐔₃
-
-#     kron_aug_state = ℒ.kron(aug_state, aug_state)
-
-#     return [𝐒₁ * aug_state₁ + 𝐒₂ * kron_aug_state / 2 + 𝐒₃ * ℒ.kron(kron_aug_state, aug_state) / 6]
-# end
-
-# function Stateupdate(::Val{:pruned_third_order}, pruned_states::Vector{Vector{S}}, shocks::Vector{R}, T::timings, P::perturbation) where {S <: Real, R <: Real}
-#     aug_state₁ = [pruned_states[1][T.past_not_future_and_mixed_idx]; 1; shocks]
-#     aug_state₁̂ = [pruned_states[1][T.past_not_future_and_mixed_idx]; 0; shocks]
-#     aug_state₂ = [pruned_states[2][T.past_not_future_and_mixed_idx]; 0; zero(shocks)]
-
-#     aug_state₁̃ = [pruned_states[1][T.past_not_future_and_mixed_idx]; shocks]
-#     aug_state₂̃ = [pruned_states[2][T.past_not_future_and_mixed_idx]; zero(shocks)]
-#     aug_state₃̃ = [pruned_states[3][T.past_not_future_and_mixed_idx]; zero(shocks)]
-    
-#     𝐒₁ = P.first_order.solution_matrix
-#     𝐒₂ = P.second_order_solution * P.second_order_auxiliary_matrices.𝐔₂
-#     𝐒₃ = P.third_order_solution * P.third_order_auxiliary_matrices.𝐔₃
-    
-#     kron_aug_state₁ = ℒ.kron(aug_state₁, aug_state₁)
-
-#     return [𝐒₁ * aug_state₁̃, 𝐒₁ * aug_state₂̃ + 𝐒₂ * kron_aug_state₁ / 2, 𝐒₁ * aug_state₃̃ + 𝐒₂ * ℒ.kron(aug_state₁̂, aug_state₂) + 𝐒₃ * ℒ.kron(kron_aug_state₁,aug_state₁) / 6]
-# end
 
 
 noop_state_update(state::AbstractVector{<:Real}, ::AbstractVector{<:Real}) = state
@@ -2494,40 +1862,6 @@ function evaluate_custom_steady_state_function(𝓂::ℳ,
     end
 end
 
-# @stable default_mode = "disable" begin
-
-# Dead code: find_variables_to_exclude — never called anywhere
-# function find_variables_to_exclude(𝓂::ℳ, observables::Vector{Symbol})
-#     # reduce system
-#     vars_to_exclude = setdiff(𝓂.constants.post_model_macro.present_only, observables)
-#
-#     # Mapping variables to their equation index
-#     variable_to_equation = Dict{Symbol, Vector{Int}}()
-#     for var in vars_to_exclude
-#         for (eq_idx, vars_set) in enumerate(𝓂.constants.post_model_macro.dyn_var_present_list)
-#         # for var in vars_set
-#             if var in vars_set
-#                 if haskey(variable_to_equation, var)
-#                     push!(variable_to_equation[var],eq_idx)
-#                 else
-#                     variable_to_equation[var] = [eq_idx]
-#                 end
-#             end
-#         end
-#     end
-#
-#     return variable_to_equation
-# end
-
-
-# Dead code: create_broadcaster — never called anywhere
-# function create_broadcaster(indices::Vector{Int}, n::Int)
-#     broadcaster = spzeros(n, length(indices))
-#     for (i, vid) in enumerate(indices)
-#         broadcaster[vid,i] = 1.0
-#     end
-#     return broadcaster
-# end
 
 """
     update_perturbation_counter!(counters::SolveCounters, solved::Bool; estimation::Bool = false, order::Int = 1)
@@ -2680,80 +2014,6 @@ end
 
 
 end # dispatch_doctor
-
-#     # Putting some things in `setup` can reduce the size of the
-#     # precompile file and potentially make loading faster.
-#     @model FS2000 begin
-#         dA[0] = exp(gam + z_e_a  *  e_a[x])
-#         log(m[0]) = (1 - rho) * log(mst)  +  rho * log(m[-1]) + z_e_m  *  e_m[x]
-#         - P[0] / (c[1] * P[1] * m[0]) + bet * P[1] * (alp * exp( - alp * (gam + log(e[1]))) * k[0] ^ (alp - 1) * n[1] ^ (1 - alp) + (1 - del) * exp( - (gam + log(e[1])))) / (c[2] * P[2] * m[1])=0
-#         W[0] = l[0] / n[0]
-#         - (psi / (1 - psi)) * (c[0] * P[0] / (1 - n[0])) + l[0] / n[0] = 0
-#         R[0] = P[0] * (1 - alp) * exp( - alp * (gam + z_e_a  *  e_a[x])) * k[-1] ^ alp * n[0] ^ ( - alp) / W[0]
-#         1 / (c[0] * P[0]) - bet * P[0] * (1 - alp) * exp( - alp * (gam + z_e_a  *  e_a[x])) * k[-1] ^ alp * n[0] ^ (1 - alp) / (m[0] * l[0] * c[1] * P[1]) = 0
-#         c[0] + k[0] = exp( - alp * (gam + z_e_a  *  e_a[x])) * k[-1] ^ alp * n[0] ^ (1 - alp) + (1 - del) * exp( - (gam + z_e_a  *  e_a[x])) * k[-1]
-#         P[0] * c[0] = m[0]
-#         m[0] - 1 + d[0] = l[0]
-#         e[0] = exp(z_e_a  *  e_a[x])
-#         y[0] = k[-1] ^ alp * n[0] ^ (1 - alp) * exp( - alp * (gam + z_e_a  *  e_a[x]))
-#         gy_obs[0] = dA[0] * y[0] / y[-1]
-#         gp_obs[0] = (P[0] / P[-1]) * m[-1] / dA[0]
-#         log_gy_obs[0] = log(gy_obs[0])
-#         log_gp_obs[0] = log(gp_obs[0])
-#     end
-
-#     @parameters FS2000 silent = true begin
-#         alp     = 0.356
-#         bet     = 0.993
-#         gam     = 0.0085
-#         mst     = 1.0002
-#         rho     = 0.129
-#         psi     = 0.65
-#         del     = 0.01
-#         z_e_a   = 0.035449
-#         z_e_m   = 0.008862
-#     end
-
-#     ENV["GKSwstype"] = "nul"
-
-#     @compile_workload begin
-#         # all calls in this block will be precompiled, regardless of whether
-#         # they belong to your package or not (on Julia 1.8 and higher)
-#         @model RBC begin
-#             1  /  c[0] = (0.95 /  c[1]) * (α * exp(z[1]) * k[0]^(α - 1) + (1 - δ))
-#             c[0] + k[0] = (1 - δ) * k[-1] + exp(z[0]) * k[-1]^α
-#             z[0] = 0.2 * z[-1] + 0.01 * eps_z[x]
-#         end
-
-#         @parameters RBC silent = true begin
-#             δ = 0.02
-#             α = 0.5
-#         end
-
-#         get_SS(FS2000, silent = true)
-#         get_SS(FS2000, parameters = :alp => 0.36, silent = true)
-#         get_solution(FS2000, silent = true)
-#         get_solution(FS2000, parameters = :alp => 0.35)
-#         get_standard_deviation(FS2000)
-#         get_correlation(FS2000)
-#         get_autocorrelation(FS2000)
-#         get_variance_decomposition(FS2000)
-#         get_conditional_variance_decomposition(FS2000)
-#         get_irf(FS2000)
-
-#         data = simulate(FS2000)([:c,:k],:,:simulate)
-#         get_loglikelihood(FS2000, data, FS2000.parameter_values)
-#         get_mean(FS2000, silent = true)
-#         get_std(FS2000, silent = true)
-#         # get_SSS(FS2000, silent = true)
-#         # get_SSS(FS2000, algorithm = :third_order, silent = true)
-
-#         # import StatsPlots
-#         # plot_irf(FS2000)
-#         # plot_solution(FS2000,:k) # fix warning when there is no sensitivity and all values are the same. triggers: no strict ticks found...
-#         # plot_conditional_variance_decomposition(FS2000)
-#     end
-# end
 
 # ForwardDiff Dual specializations moved to ext/ForwardDiffExt.jl
 
