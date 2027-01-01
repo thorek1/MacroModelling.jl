@@ -1771,6 +1771,21 @@ function rrule(::typeof(get_loglikelihood),
                 parameter_values::Vector{S},
                 initial_state::Union{Vector{V},Vector{Vector{V}}};
                 kwargs...) where {S <: Real, V <: Real}
+    # As in the primal, these filters take the initial state from the method for break points.
+    if get(kwargs, :filter, :auto) ∈ HIGHER_ORDER_KALMAN_FILTERS && !is_default_initial_state(initial_state)
+        options = Base.structdiff(values(kwargs), NamedTuple{(:caching, :use_workspaces)})
+
+        llh, break_point_pullback = rrule(get_loglikelihood, 𝓂, data, reshape(parameter_values, :, 1), initial_state; break_points = Int[], options...)
+
+        function given_state_loglikelihood_pullback(∂llh)
+            _, _, _, ∂parameter_values, ∂initial_state = break_point_pullback(∂llh)
+
+            return NoTangent(), NoTangent(), NoTangent(), vec(∂parameter_values), ∂initial_state
+        end
+
+        return llh, given_state_loglikelihood_pullback
+    end
+
     observables = get_and_check_observables(𝓂.constants.post_model_macro, data)
 
     dt = if collect(axiskeys(data, 1)) isa Vector{String}
@@ -16981,10 +16996,11 @@ function rrule(::typeof(calculate_loglikelihood),
     Tt = size(data_in_deviations, 2) + 1
 
     z = zeros(size(data_in_deviations, 1))
-    # Initial mean for the Kalman recursion. `state` was overridden upstream by
-    # apply_initial_state_override when the user supplied `initial_state`;
-    # default (state[1] = zeros(nVars)) reproduces the historical ū = 0 behavior.
-    ū = collect(Float64, state[1][observables_and_states])
+    # Initial mean for the Kalman recursion: the prediction for the first period
+    # from the state before it. `state` was overridden upstream when the user
+    # supplied `initial_state`; it is zero by default.
+    state₀ = collect(Float64, state[1][observables_and_states])
+    ū = A * state₀
     mul_dense!(z, C, ū)
     P̄ = deepcopy(P)
 
@@ -17299,6 +17315,9 @@ function rrule(::typeof(calculate_loglikelihood),
         ∂A = ∂A_buf; copyto!(∂A, ∂A_kf)
         ∂𝐁 = ∂𝐁_buf; copyto!(∂𝐁, ∂𝐁_kf)
 
+        # ū = A * state₀
+        ℒ.mul!(∂A, ∂ū, state₀', 1, 1)
+
         if !isnothing(lyap_pullback)
             lyap_grads = lyap_pullback((∂P, NoTangent()))
             if !(lyap_grads[2] isa AbstractZero)
@@ -17315,11 +17334,11 @@ function rrule(::typeof(calculate_loglikelihood),
         @views ∂𝐒[observables_and_states, 1:T.nPast_not_future_and_mixed] .+= ∂A * A_map'
         @views ∂𝐒[observables_and_states, T.nPast_not_future_and_mixed+1:end] .+= ∂B
 
-        # Scatter ∂ū back into the full nVars state cotangent. The outer
+        # Scatter the cotangent of state₀ back into the full nVars state cotangent. The outer
         # get_loglikelihood rrule routes this gradient to either ∂SS_and_pars
         # (when initial_state was given in levels) or to ss_pb (default path,
         # where state[1] = zeros and the contribution is benign).
-        ∂state_full[observables_and_states] .= ∂ū
+        ∂state_full[observables_and_states] .= A' * ∂ū
         ∂state_ret = [∂state_full]
 
         return NoTangent(), NoTangent(), NoTangent(), NoTangent(), ∂𝐒, ∂data_in_deviations, NoTangent(), ∂state_ret, NoTangent()

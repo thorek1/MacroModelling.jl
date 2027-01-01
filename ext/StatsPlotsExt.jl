@@ -755,7 +755,7 @@ function estimates_with_break_points(𝓂::ℳ,
         steady_state_path = hcat(steady_state_path, repeat(steady_state_path[:, end], 1, forecast_periods))
     end
 
-    return variables .- reference_steady_state, estimates.shocks, estimates.decomposition, data_in_deviations, forecast, reference_steady_state, steady_state_path
+    return variables .- reference_steady_state, estimates.shocks, estimates.decomposition, data_in_deviations, forecast, reference_steady_state, isempty(break_points) ? nothing : steady_state_path
 end
 
 """
@@ -780,7 +780,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
+- $INITIAL_STATE® $(MacroModelling.INITIAL_STATE_OF_FILTERS®)
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots and in the shock decompositions. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model. If not all shocks are shown, the ommitted shocks will be summarised and netted under the label `Other shocks (net)` in the shock decomposition.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -913,11 +913,13 @@ function plot_model_estimates(𝓂::ℳ,
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, shock_decomposition, warmup_iterations, filter_free_shocks)
 
     filter_free = filter == :filter_free
 
-    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
+    parameters = MacroModelling.parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    has_break_points = parameters isa BreakPointType && !isempty(parameters)
 
     if marginal_contribution && shock_decomposition && !pruning
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
@@ -980,7 +982,7 @@ function plot_model_estimates(𝓂::ℳ,
     processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
 
     # columns of the decomposition besides the shocks, the initial values, and the sum
-    n_other_components = pruning + (parameters isa BreakPointType)
+    n_other_components = pruning + has_break_points
 
     legend_columns = 1
 
@@ -1135,7 +1137,7 @@ function plot_model_estimates(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
-                           :break_points => parameters isa BreakPointType ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
+                           :break_points => has_break_points ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :filter_free_shocks => filter_free_shocks,
@@ -1393,7 +1395,7 @@ function plot_model_estimates(𝓂::ℳ,
             if shock_decomposition
                 additional_labels_prefix = ["Initial value"]
                 additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
-                if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
+                if has_break_points push!(additional_labels_suffix, "Break points") end
                 
                 if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - n_other_components) # not showing all shocks
                     other_shocks = ["Other shocks (net)"]
@@ -1477,7 +1479,7 @@ function plot_model_estimates(𝓂::ℳ,
         if shock_decomposition
             additional_labels_prefix = ["Initial value"]
             additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
-            if parameters isa BreakPointType push!(additional_labels_suffix, "Break points") end
+            if has_break_points push!(additional_labels_suffix, "Break points") end
 
             if length(non_zero_shock_idx) < (size(decomposition,2) - 2 - n_other_components) # not showing all shocks
                 other_shocks = ["Other shocks (net)"]
@@ -1561,7 +1563,7 @@ This function shares most of the signature and functionality of [`plot_model_est
 - $ALGORITHM®
 - $FILTER®
 $MacroModelling.PARTICLE_FILTER_KEYWORDS®
-- $(MacroModelling.FILTER_FREE_INITIAL_STATE®)
+- $INITIAL_STATE® $(MacroModelling.INITIAL_STATE_OF_FILTERS®)
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - `shocks` [Default: `:all`]: shocks for which to plot the estimates in the respective subplots. Inputs can be either a `Symbol` or `String` (e.g. `:eps_a`, `\"eps_a\"`, or `:all`), or `Tuple`, `Matrix` or `Vector` of `String` or `Symbol`. `:all` selects all shocks in the model. `:none` selects no shocks in the model.
 - `presample_periods` [Default: `0`, Type: `Int`]: number of initial retained-sample periods omitted from the plot. Useful when filtering the full sample while focusing on a later subperiod. Values above the retained sample length are clamped down automatically with an informational message.
@@ -1703,11 +1705,13 @@ function plot_model_estimates!(𝓂::ℳ,
 
     # write_parameters_input!(𝓂, parameters, verbose = verbose)
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
 
     filter_free = filter == :filter_free
 
-    if !filter_free initial_state = DEFAULT_INITIAL_STATE end
+    parameters = MacroModelling.parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    has_break_points = parameters isa BreakPointType && !isempty(parameters)
 
     solve!(𝓂, 
             parameters = parameters isa BreakPointType ? nothing : parameters, 
@@ -1899,7 +1903,7 @@ function plot_model_estimates!(𝓂::ℳ,
                            
                            :data => data,
                            :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
-                           :break_points => parameters isa BreakPointType ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
+                           :break_points => has_break_points ? break_point_label(parameters, data_periods = axiskeys(data, 2)) : "none",
                            :algorithm => algorithm,
                            :filter => filter,
                            :filter_free_shocks => filter_free_shocks,

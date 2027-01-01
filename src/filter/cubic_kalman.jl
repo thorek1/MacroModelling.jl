@@ -1432,6 +1432,7 @@ function cubic_kalman_estimates(systems::Vector{<:NamedTuple},
                                 measurement_error,
                                 workspaces::workspaces;
                                 state_shifts::Vector{Tuple{Matrix{Float64},Vector{Float64}}} = Tuple{Matrix{Float64},Vector{Float64}}[],
+                                start::Function = tuple,
                                 initial_covariance = :theoretical,
                                 opts::CalculationOptions = merge_calculation_options())
     sys = systems[1]
@@ -1478,6 +1479,8 @@ function cubic_kalman_estimates(systems::Vector{<:NamedTuple},
     elseif initial_covariance !== :theoretical
         throw(ArgumentError("Unsupported cubic_kalman initial_covariance: $initial_covariance"))
     end
+
+    z::Vector{Float64}, Σ::Matrix{Float64} = start(z, Σ)
 
     Pp = zeros(Float64, sys.nz, sys.nz)
     Tm = similar(Pp)

@@ -1051,13 +1051,15 @@ end
 
 # Filtered or smoothed variables, shocks, and standard deviations. With break points there is one
 # system per regime and `state_shifts[k] = (𝒯, 𝒹)` maps the state at the end of regime k - 1 to
-# deviations from the steady state of regime k.
+# deviations from the steady state of regime k. `start` changes the mean and covariance from which
+# the filter starts.
 function quadratic_kalman_estimates(systems::Vector{<:NamedTuple},
                                     regimes::Vector{UnitRange{Int}},
                                     data::Matrix{Float64},
                                     measurement_error,
                                     workspaces::workspaces;
                                     state_shifts::Vector{Tuple{Matrix{Float64},Vector{Float64}}} = Tuple{Matrix{Float64},Vector{Float64}}[],
+                                    start::Function = tuple,
                                     initial_covariance = :theoretical,
                                     smooth::Bool = false,
                                     opts::CalculationOptions = merge_calculation_options())
@@ -1079,7 +1081,6 @@ function quadratic_kalman_estimates(systems::Vector{<:NamedTuple},
     end
 
     z = (Matrix{Float64}(ℒ.I(sys.nz)) - sys.𝒜) \ sys.c
-    initial_mean = copy(z)
     g0, Λ = quadratic_kalman_affine_G(sys)
     Pz = sys.P * [Matrix{Float64}(ℒ.I(sys.nr)) zeros(Float64, sys.nr, sys.nz - sys.nr)]
     Σ, _ = quadratic_kalman_initial_covariance(sys, z, g0, Λ, Pz;
@@ -1094,6 +1095,9 @@ function quadratic_kalman_estimates(systems::Vector{<:NamedTuple},
     elseif initial_covariance !== :theoretical
         throw(ArgumentError("Unsupported quadratic_kalman initial_covariance: $initial_covariance"))
     end
+
+    initial_mean::Vector{Float64}, Σ::Matrix{Float64} = start(z, Σ)
+    z = copy(initial_mean)
 
     Pp = zeros(Float64, sys.nz, sys.nz)
     Tm = similar(Pp)

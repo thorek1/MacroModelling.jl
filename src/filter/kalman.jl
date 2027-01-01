@@ -68,12 +68,12 @@ function calculate_loglikelihood(::Val{:kalman},
             get_initial_covariance(Val(initial_covariance), A, 𝐁, lyap_ws, opts = opts)
     end
 
-    # Initial mean for the Kalman recursion. `state` is the deviation from
-    # the steady state at which the filter is initialised; pre-edit this was
-    # implicitly zero, and that remains the default (state[1] = zeros(nVars)
-    # for :first_order). A non-zero state[1] reflects a user-supplied
-    # initial_state at the get_loglikelihood level.
-    u₀ = state[1][observables_and_states]
+    # Initial mean for the Kalman recursion: the prediction for the first period
+    # from `state`, the deviation from the steady state before the first period.
+    # It is zero by default (state[1] = zeros(nVars) for :first_order). A
+    # non-zero state[1] reflects a user-supplied initial_state at the
+    # get_loglikelihood level.
+    u₀ = A * state[1][observables_and_states]
 
     return run_kalman_iterations(A, 𝐁, C, P, data_in_deviations, kalman_ws, u₀, presample_periods = presample_periods, verbose = opts.verbose, on_failure_loglikelihood = on_failure_loglikelihood, measurement_error = measurement_error)
     # timer = timer,
@@ -125,7 +125,7 @@ function calculate_loglikelihood_with_missing(::Val{:kalman},
         convert(Matrix{S}, initial_covariance) :
         get_initial_covariance(Val(initial_covariance), A, 𝐁, lyap_ws, opts = opts)
 
-    u₀ = state[1][observables_and_states]
+    u₀ = A * state[1][observables_and_states]
 
     return run_kalman_iterations_missing(A, 𝐁, C, P, data_in_deviations,
                                           obs_idx_per_t, kalman_ws, u₀,

@@ -117,6 +117,10 @@ function break_point_period(label, data_periods)::Int
 end
 
 
+# The functions for break points also work without any.
+const NO_BREAK_POINTS = Dict{Int, Vector{Pair{Symbol, Float64}}}()
+
+
 # Break points as (period, parameter values) pairs in chronological order. The first entry is
 # always period 0, i.e. the parameters which apply before the first break point.
 @unstable function parse_break_points(break_points::BreakPointType; data_periods = Int[])

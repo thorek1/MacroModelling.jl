@@ -15,13 +15,8 @@ function normalize_estimation_options(filter::Symbol,
                                         algorithm::Symbol,
                                         shock_decomposition::Bool,
                                         warmup_iterations::Int,
-                                        filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}},
-                                        initial_state::Union{Vector{Vector{Float64}},Vector{Float64}})
+                                        filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}})
     filter_free = !isnothing(filter_free_shocks)
-
-    if !filter_free && !is_default_initial_state(initial_state)
-        @info "`initial_state` is only used together with `filter_free_shocks`. Ignoring input." maxlog = DEFAULT_MAXLOG
-    end
 
     filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_filtering_options(filter_free ? :inversion : filter, !filter_free && smooth, algorithm, shock_decomposition, warmup_iterations)
 
@@ -122,7 +117,7 @@ end
         adjust_initial_state(initial_state, algorithm, nVars, is_pruned(algorithm) ? -state_components(steady_state)[2] : zeros(nVars), NSSS)
     else
         @assert !isempty(initial_state) && all(v -> length(v) == nVars, initial_state) "Each vector in initial_state must have length equal to the total number of variables ($nVars, see `show(model)`), got lengths $(length.(initial_state))."
-        is_pruned(algorithm) ? merge_initial_state(steady_state, initial_state, promote_type(eltype(NSSS), eltype(initial_state[1]))) : initial_state[1]
+        is_pruned(algorithm) ? merge_initial_state(state_components(steady_state), initial_state, promote_type(eltype(NSSS), eltype(initial_state[1]))) : initial_state[1]
     end
 
     return algorithm == :first_order ? [state] : state

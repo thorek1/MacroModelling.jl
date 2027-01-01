@@ -75,11 +75,11 @@ end
 
         # The shocks of the inversion filter reproduce the data and its decomposition
         @testset "inversion filter shocks" begin
-            for marginal_contribution in (pruning ? [false, true] : [false])
-                plot_model_estimates(𝓂, data; algorithm, marginal_contribution, filter = :inversion, show_plots = false)
+            for marginal_contribution in (pruning ? [false, true] : [false]), initial_state in values(states)
+                plot_model_estimates(𝓂, data; algorithm, marginal_contribution, initial_state, filter = :inversion, show_plots = false)
                 inversion = active_plots[end]
 
-                plot_model_estimates(𝓂, data, get_estimated_shocks(𝓂, data; algorithm, filter = :inversion, smooth = false); algorithm, marginal_contribution, show_plots = false)
+                plot_model_estimates(𝓂, data, get_estimated_shocks(𝓂, data; algorithm, initial_state, filter = :inversion, smooth = false); algorithm, marginal_contribution, initial_state, show_plots = false)
                 filter_free = active_plots[end]
 
                 @test isapprox(filter_free[:variables_to_plot], inversion[:variables_to_plot], rtol = 1e-6)
@@ -266,6 +266,27 @@ end
         for algorithm in [:first_order, :pruned_second_order, :pruned_third_order]
             @test !isempty(plot_shock_decomposition(𝓂, data, shocks, [0.01, 0.02]; algorithm, show_plots = false))
         end
+    end
+
+    @testset "initial state of the Kalman filter" begin
+        initial_state = NSSS .* 1.02
+
+        # the decomposition has the same components with and without the initial state
+        plot_model_estimates(𝓂, data, initial_state = initial_state, show_plots = false)
+        decomposition = only(active_plots)[:decomposition]
+
+        plot_model_estimates(𝓂, data, show_plots = false)
+        plot_model_estimates!(𝓂, data, initial_state = initial_state, show_plots = false)
+
+        default, given = active_plots
+
+        @test given[:initial_state] == initial_state
+        @test given[:break_points] == "none"
+        @test isnothing(given[:steady_state_path])
+        @test size(decomposition) == size(default[:decomposition])
+        @test given[:variables_to_plot] .+ NSSS ≈ collect(get_estimated_variables(𝓂, data, initial_state = initial_state))
+        @test !isapprox(given[:variables_to_plot], default[:variables_to_plot], rtol = 1e-3)
+        @test length(given[:forecast_data][1, :]) == length(default[:forecast_data][1, :])
     end
 
     @testset "invalid inputs" begin

@@ -12,6 +12,7 @@ const DEFAULT_PRESAMPLE_PERIODS = 0
 # ── Filter registry ──────────────────────────────────────────────────────────
 # Each particle-filter variant is its own `filter` value, so the filter is fully
 # identified by a single symbol (no separate "which particle filter" argument).
+const HIGHER_ORDER_KALMAN_FILTERS = (:quadratic_kalman, :cubic_kalman, :ivashchenko_kalman)
 const PARTICLE_FILTERS = (:bootstrap_particle, :auxiliary_particle, :tempered_particle, :guided_particle)
 # The quadratic and cubic Kalman filters apply to the pruned second- and
 # third-order solutions. Ivashchenko's filter is a separate Gaussian

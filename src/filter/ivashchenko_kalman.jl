@@ -1540,8 +1540,6 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
         return ll
     end
     return ll, (; initialization_tape, input_means, input_covariances, moment_tapes,
-                initial_mean = Vector{scalar_type}(initial_mean),
-                initial_covariance = copy(input_covariances[1]),
                 predicted_means, predicted_covariances, post_means, post_covariances,
                 output_means, output_covariances, transitions, shock_loadings,
                 innovations, inverse_innovation_covariances, gains, cross_covariances,
@@ -1993,7 +1991,7 @@ function ivashchenko_filter_pullback(sys, tape, solution_matrices, scale;
                                      final_covariance_bar::AbstractMatrix{<:Real} = zeros(sys.nPast, sys.nPast),
                                      lyapunov_algorithm::Symbol = :doubling)
     nT = length(tape.post_means)
-    scalar_type = eltype(tape.post_means[1])
+    scalar_type = eltype(eltype(tape.post_means))
     mean_bar = Vector{scalar_type}(final_mean_bar)
     covariance_bar = Matrix{scalar_type}(final_covariance_bar)
     data_bar = zeros(scalar_type, size(tape.data))

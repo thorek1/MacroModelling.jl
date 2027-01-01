@@ -239,7 +239,7 @@ If occasionally binding constraints are present in the model, they are not taken
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
 - $ALGORITHM®
@@ -350,7 +350,7 @@ And data, 4×2×40 Array{Float64, 3}:
                                     sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
 
     @assert filter != :filter_free || algorithm ∉ (:second_order, :third_order) "The shock decomposition is not available for `algorithm = :$(algorithm)`. Choose `:first_order`, `:pruned_second_order`, or `:pruned_third_order`."
 
@@ -358,6 +358,8 @@ And data, 4×2×40 Array{Float64, 3}:
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
         marginal_contribution = false
     end
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
 
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
@@ -380,7 +382,7 @@ And data, 4×2×40 Array{Float64, 3}:
 
         ensure_name_display_constants!(𝓂)
 
-        axis2 = vcat(𝓂.constants.post_complete_parameters.exo_axis_with_subscript, pruning && !marginal_contribution ? [:Nonlinearities] : Symbol[], :Break_points, :Initial_values)
+        axis2 = vcat(𝓂.constants.post_complete_parameters.exo_axis_with_subscript, pruning && !marginal_contribution ? [:Nonlinearities] : Symbol[], isempty(parameters) ? Symbol[] : [:Break_points], :Initial_values)
 
         return KeyedArray(estimates.decomposition[:, 1:end-1, :];  Variables = 𝓂.constants.post_complete_parameters.var_axis, Shocks = axis2, Periods = 1:size(estimates.variables, 2))
     end
@@ -472,7 +474,7 @@ If occasionally binding constraints are present in the model, they are not taken
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -561,7 +563,9 @@ And data, 1×40 Matrix{Float64}:
                             sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
 
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
@@ -661,7 +665,7 @@ If occasionally binding constraints are present in the model, they are not taken
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -755,7 +759,9 @@ And data, 4×40 Matrix{Float64}:
                                 sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                 lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
 
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
@@ -857,7 +863,7 @@ docstrings of `get_estimated_variables` and `get_estimated_shocks` for details.
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -1003,6 +1009,7 @@ If occasionally binding constraints are present in the model, they are not taken
 # Keyword Arguments
 - $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 - $DATA_IN_LEVELS®
@@ -1054,6 +1061,7 @@ And data, 4×40 Matrix{Float64}:
 """
 @unstable function get_estimated_variable_standard_deviations(𝓂::ℳ,
                                                     data::KeyedArray{D};
+                                                    initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
                                                     parameters::Union{ParameterType, BreakPointType} = nothing,
                                                     steady_state_function::SteadyStateFunctionType = missing,
                                                     algorithm::Symbol = DEFAULT_ALGORITHM,
@@ -1099,10 +1107,13 @@ And data, 4×40 Matrix{Float64}:
         error("`get_estimated_variable_standard_deviations` needs a filter that reports estimation uncertainty; `algorithm = :$(algorithm)` fell back to the inversion filter, which identifies the state exactly. Select a particle filter explicitly.")
     end
 
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
     if parameters isa BreakPointType
         estimates = filter_data_with_break_points(𝓂, data, parameters;
                                                     algorithm = algorithm,
                                                     filter = filter,
+                                                    initial_state = initial_state,
                                                     steady_state_function = steady_state_function,
                                                     data_in_levels = data_in_levels,
                                                     warmup_iterations = 0,
@@ -4779,6 +4790,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 - `parameter_values` [Type: `Vector`]: Parameter values.
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 # Keyword Arguments
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
@@ -4786,7 +4798,6 @@ If occasionally binding constraints are present in the model, they are not taken
 - $WARMUP_ITERATIONS®
 - `presample_periods` [Default: `0`, Type: `Int`]: periods at the beginning of the retained data sample for which the loglikelihood is discarded. Values above the retained sample length are clamped down automatically with an informational message.
 - $INITIAL_COVARIANCE®
-- $INITIAL_STATE®
 - $ON_FAILURE_LOGLIKELIHOOD®
 - $RESCUE_SHOCKS®
 - `ivashchenko_gaussian_closure` [Default: `:exact`, Type: `Symbol`]: Gaussian covariance closure used by `filter = :ivashchenko_kalman`. `:linearized` retains the exact nonlinear mean and effective Jacobian covariance; `:diagonal` additionally retains second-order curvature variances while discarding their cross-covariances.
@@ -4927,6 +4938,32 @@ function get_loglikelihood(𝓂::ℳ,
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
     if !use_workspaces; 𝓂.workspaces = fresh_workspaces(orig_ws); end
+
+    # These filters start from their ergodic distribution. The method for break points moves it to `initial_state`, here without any break point.
+    if filter ∈ HIGHER_ORDER_KALMAN_FILTERS && !is_default_initial_state(initial_state)
+        llh_given_state = get_loglikelihood(𝓂, data, reshape(parameter_values, :, 1), initial_state;
+                                            break_points = Int[],
+                                            steady_state_function = steady_state_function,
+                                            algorithm = algorithm,
+                                            filter = filter,
+                                            on_failure_loglikelihood = on_failure_loglikelihood,
+                                            warmup_iterations = warmup_iterations,
+                                            presample_periods = presample_periods,
+                                            initial_covariance = initial_covariance,
+                                            filter_algorithm = filter_algorithm,
+                                            measurement_error = measurement_error,
+                                            ivashchenko_gaussian_closure = ivashchenko_gaussian_closure,
+                                            tol = tol,
+                                            quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                                            lyapunov_algorithm = lyapunov_algorithm,
+                                            sylvester_algorithm = sylvester_algorithm,
+                                            verbose = verbose,
+                                            rescue_shocks = rescue_shocks)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        return llh_given_state
+    end
 
     sylv²::Symbol = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1]
     sylv³::Symbol = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ?
