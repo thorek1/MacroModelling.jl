@@ -244,6 +244,11 @@ Random.seed!(1)
     @test_throws AssertionError plot_solution_error(FS2000, :k, equations = 1000)
     @test_throws AssertionError plot_solution_error(FS2000, :k, equations = :not_a_variable)
 
+    # One dot per solution at its relevant steady state, also where the solution is exact
+    plot_solution_error(FS2000, :k, equations = 1)
+    dots = plot_solution_error!(FS2000, :k, equations = 1, algorithm = :second_order)
+    @test count(s -> s[:seriestype] == :scatter && any(isfinite, s[:x]), dots[1].subplots[1].series_list) == 2
+
     plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
 
     plot_solution_error!(FS2000, :y, equations = :y)
