@@ -391,26 +391,28 @@ end
 
 plotly_color(color, alpha) = StatsPlots.Plots.rgba_string(StatsPlots.Plots.plot_color(color, alpha))
 
-# Plotly arranges the entries of its own legend by their width. It cannot be given a
-# number of columns or a centred title, so the legend is drawn from shapes and texts
-# in the legend panel, laid out like the one of GR. Rows are filled first.
-function plotly_legend!(annotations, shapes, sp, figure_size)
-    # bars come with a second, invisible series which has the same label
-    entries = [series for series in sp.series_list if StatsPlots.Plots.should_add_to_legend(series)]
+const LEGEND_GAP = 10 # pixels kept free above and below the legend box
 
-    figure_width, figure_height = figure_size
-    paper_height = figure_height - 40 # Plots.jl adds a top and bottom margin of 20px each
+# bars come with a second, invisible series which has the same label
+legend_entries(sp) = [series for series in sp.series_list if StatsPlots.Plots.should_add_to_legend(series)]
 
-    font = StatsPlots.Plots.plotly_font(StatsPlots.Plots.legendfont(sp))
+legend_panel_of(sp) = sp[:framestyle] == :none && !isempty(legend_entries(sp))
 
-    labels = [string(series[:label]) for series in entries]
+# Size of the legend box in pixels, as GR draws it
+function legend_dimensions(sp, figure_width)
+    labels = [string(series[:label]) for series in legend_entries(sp)]
     title = sp[:legend_title] === nothing ? "" : string(sp[:legend_title])
+
+    # Plotly font sizes are in pixels, as in `plotly_font` of Plots.jl
+    legend_font = StatsPlots.Plots.legendfont(sp)
+    font = Dict{Symbol,Any}(:family => legend_font.family, :size => round(Int, 1.4 * legend_font.pointsize),
+                            :color => StatsPlots.Plots.rgba_string(legend_font.color))
 
     symbol_width, padding, row_height = 30, 12, 1.4 * font[:size]
     text_width(text) = 0.58 * font[:size] * length(text)
 
-    n_columns = sp[:legend_column] isa Integer && sp[:legend_column] >= 0 ? max(sp[:legend_column], 1) : length(entries)
-    n_columns = min(n_columns, length(entries))
+    n_columns = sp[:legend_column] isa Integer && sp[:legend_column] >= 0 ? max(sp[:legend_column], 1) : length(labels)
+    n_columns = min(n_columns, length(labels))
 
     column_widths(n) = [maximum(symbol_width + padding + text_width(l) for l in labels[c:n:end]) for c in 1:n]
 
@@ -419,14 +421,78 @@ function plotly_legend!(annotations, shapes, sp, figure_size)
     end
 
     widths = column_widths(n_columns)
-    n_rows = cld(length(entries), n_columns) + !isempty(title)
+    n_rows = cld(length(labels), n_columns) + !isempty(title)
 
     box_width = max(sum(widths), text_width(title) + 2 * padding) + padding
     box_height = n_rows * row_height + 6
 
+    return (; labels, title, font, symbol_width, row_height, n_columns, widths, box_width, box_height)
+end
+
+# the subplots of a panel of the figure, which can be a grid itself
+panel_subplots(panel::StatsPlots.Plots.Subplot) = [panel]
+panel_subplots(panel::StatsPlots.Plots.GridLayout) = reduce(vcat, [panel_subplots(inner) for inner in vec(panel.grid)])
+panel_subplots(panel) = StatsPlots.Plots.Subplot[]
+
+# Plots.jl reserves less room for the x-axis labels than Plotly needs
+function legend_offset(p)
+    is_plotly_backend() || return 0
+
+    return any(sp -> !legend_panel_of(sp) && sp[:xaxis][:guide] != "", p.subplots) ? PLOTLY_XGUIDE_OVERSHOOT : 0
+end
+
+const PLOTLY_XGUIDE_OVERSHOOT = 16
+
+# The height of the legend panel follows the number of rows of the legend, so that the
+# distance between the legend box and the plots is the same for all figures. The other
+# panels share the remaining height in the same proportions as before.
+function fit_legend_panel!(p)
+    # the figure title is a panel of its own, above the grid of the other panels
+    grid = p[:plot_title] == "" ? p.layout : p.layout.grid[2, 1]
+
+    grid isa StatsPlots.Plots.GridLayout || return p
+
+    index = findfirst(panel -> any(legend_panel_of, panel_subplots(panel)), vec(grid.grid))
+
+    index === nothing && return p
+
+    figure_width, figure_height = p[:size]
+
+    grid_height = figure_height * (p[:plot_title] == "" ? 1 : 1 - p[:plot_titlevspan])
+
+    legend_subplot = first(filter(legend_panel_of, panel_subplots(grid.grid[index])))
+
+    panel_height = legend_dimensions(legend_subplot, figure_width).box_height + 2 * LEGEND_GAP + legend_offset(p)
+
+    heights = [height.value for height in grid.heights]
+    others = sum(heights) - heights[index]
+
+    new_height = panel_height / grid_height
+
+    heights .*= (1 - new_height) / others
+    heights[index] = new_height
+
+    for (i, height) in enumerate(heights)
+        grid.heights[i] = typeof(grid.heights[i])(height)
+    end
+
+    return p
+end
+
+# Plotly arranges the entries of its own legend by their width. It cannot be given a
+# number of columns or a centred title, so the legend is drawn from shapes and texts
+# in the legend panel, laid out like the one of GR. Rows are filled first.
+function plotly_legend!(annotations, shapes, sp, figure_size, offset)
+    entries = legend_entries(sp)
+
+    figure_width, figure_height = figure_size
+    paper_height = figure_height - 40 # Plots.jl adds a top and bottom margin of 20px each
+
+    (; labels, title, font, symbol_width, row_height, n_columns, widths, box_width, box_height) = legend_dimensions(sp, figure_width)
+
     x_left, y_bottom, width, height = StatsPlots.Plots.bbox_to_pcts(StatsPlots.Plots.bbox(sp), figure_width * StatsPlots.Plots.px, figure_height * StatsPlots.Plots.px)
-    # slightly above the middle of the panel, away from the title of a table below it
-    x_center, y_center = x_left + width / 2, y_bottom + height / 2 + 6 / paper_height
+    # moved down by the room which the x-axis labels above take
+    x_center, y_center = x_left + width / 2, y_bottom + height / 2 - offset / 2 / paper_height
 
     # positions in pixels relative to the top left corner of the box
     x_paper(x) = x_center + (x - box_width / 2) / figure_width
@@ -493,6 +559,8 @@ end
 # - the right axis (% deviation from the steady state) is put on top of the left one,
 # - the legend is drawn in the place of the legend panel.
 function finalize_figure!(p)
+    fit_legend_panel!(p)
+
     if !is_plotly_backend() return p end
 
     StatsPlots.Plots.prepare_output(p)
@@ -518,7 +586,7 @@ function finalize_figure!(p)
         end
     end
 
-    legend_panels = [sp for sp in p.subplots if sp[:framestyle] == :none && any(StatsPlots.Plots.should_add_to_legend, sp.series_list)]
+    legend_panels = filter(legend_panel_of, p.subplots)
 
     if !isempty(legend_panels)
         # the layout replaces the texts of the figure, so the panel titles are kept
@@ -526,7 +594,7 @@ function finalize_figure!(p)
         shapes = Any[]
 
         for sp in legend_panels
-            plotly_legend!(annotations, shapes, sp, p[:size])
+            plotly_legend!(annotations, shapes, sp, p[:size], legend_offset(p))
         end
 
         layout[:annotations] = annotations

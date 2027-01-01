@@ -34,6 +34,21 @@ import PlotlyJS
                 @test any(t -> get(t, :yaxis, "") == "y$(twin[:subplot_index])", traces_of(p))
             end
 
+            # the legend box is below the plots above it
+            if legend
+                figure_width, figure_height = p[:size]
+                top = layout[:shapes][1][:y0]
+
+                for sp in p.subplots
+                    sp[:framestyle] == :none && continue
+
+                    bottom = StatsPlots.Plots.bbox_to_pcts(StatsPlots.Plots.plotarea(sp), figure_width * StatsPlots.Plots.px, figure_height * StatsPlots.Plots.px)[2]
+
+                    # tables are below the legend
+                    bottom > top - 0.2 && @test bottom > top
+                end
+            end
+
             if bars
                 fills = [t[:fill] for t in traces_of(p) if haskey(t, :fill)]
                 @test !isempty(fills) && all(==("toself"), fills)
@@ -53,6 +68,8 @@ import PlotlyJS
 
         check_figures(plot_irf!(FS2000, shocks = :e_a, parameters = :alp => 0.4, show_plots = false), legend = true)
         check_figures(plot_irf!(FS2000, shocks = :e_m, plot_type = :stack, show_plots = false), legend = true, bars = true)
+        check_figures(plot_irf(FS2000, shocks = :e_a, show_plots = false), legend = false)
+        check_figures(plot_irf!(FS2000, shocks = :e_a, parameters = :alp => 0.4, plot_attributes = Dict(:size => (1200, 800)), show_plots = false), legend = true)
         check_figures(plot_simulation(FS2000, periods = 10, show_plots = false), legend = false)
         check_figures(plot_fevd(FS2000, show_plots = false), legend = true, bars = true)
         check_figures(plot_solution(FS2000, :k, show_plots = false), legend = true)
