@@ -5104,7 +5104,7 @@ function equation_title(numbers::Vector{Int}, text::String)::String
 
     rest = lstrip(chop(title, head = length(line), tail = 0))
 
-    return line * "\n" * (length(rest) > EQUATION_TITLE_LINE ? first(rest, EQUATION_TITLE_LINE - 1) * "…" : rest)
+    return line * (is_plotly_backend() ? "<br>" : "\n") * (length(rest) > EQUATION_TITLE_LINE ? first(rest, EQUATION_TITLE_LINE - 1) * "…" : rest)
 end
 
 # Text of an equation of `𝓂.equations.dynamic` with the names of the rename dictionary.
@@ -5451,6 +5451,11 @@ function plot_solution_error_from_container(;
                                         save_plots_path::String,
                                         plots_per_page::Int,
                                         plot_attributes::Dict)
+    # Plotly needs more room between the rows for the x labels and the titles of two lines.
+    if is_plotly_backend()
+        plot_attributes = merge(Dict(:top_margin => 7 * StatsPlots.Plots.mm, :bottom_margin => 8 * StatsPlots.Plots.mm), plot_attributes)
+    end
+
     _, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
 
     pal = build_extended_palette(attributes_redux)
