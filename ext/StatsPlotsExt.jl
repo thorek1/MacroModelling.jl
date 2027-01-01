@@ -4866,7 +4866,7 @@ By default (`dimensionless = true`) the error is free of units (Judd, 1992): it 
 
 The plots show the logarithm to base 10 of the absolute value: -2 is an error of 1 %, -4 one of 0.01 %. Errors below $(EXACT_SOLUTION_ERROR) are rounding errors and shown at this value. A sharp dip marks a state where the error changes its sign.
 
-A dot shows the error of each solution at its relevant steady state, at $(EXACT_SOLUTION_ERROR) where the solution is exact there. Dots at the same point are drawn inside each other. For the chosen state in case of pruned solutions see [`plot_solution`](@ref).
+A dot shows the error of each solution at its relevant steady state, at $(EXACT_SOLUTION_ERROR) where the solution is exact there. For the chosen state in case of pruned solutions see [`plot_solution`](@ref).
 
 If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`. The errors then contain the risk that a constraint binds in the next period, which the piecewise solution does not take into account. With `ignore_obc = true` the errors are those of the equations with the constraints, under a solution that ignores them.
 
@@ -5225,9 +5225,9 @@ function plot_solution_error_from_container(;
                 StatsPlots.plot!(state_values[order], log_error[order], color = pal[mod1(i, length(pal))], label = "")
             end
 
-            # Dots on top of all lines, each smaller than the one before: dots at the same point remain visible.
-            for (k, (i, state_values, log_error)) in enumerate(series)
-                StatsPlots.scatter!(state_values[end:end], log_error[end:end], color = pal[mod1(i, length(pal))], markersize = 4 + 2 * (length(series) - k), label = "")
+            # Dots on top of all lines
+            for (i, state_values, log_error) in series
+                StatsPlots.scatter!(state_values[end:end], log_error[end:end], color = pal[mod1(i, length(pal))], label = "")
             end
 
             push!(pp, Pl)
