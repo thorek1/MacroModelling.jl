@@ -225,7 +225,7 @@ Random.seed!(1)
 
 
     # The largest error and one plot per selected equation
-    @test length(plot_solution_error(FS2000, :k, plots_per_page = 1, equations = "P[1]")) == 1 + count(eq -> occursin("P[1]", string(eq)), get_dynamic_equations(FS2000))
+    @test length(plot_solution_error(FS2000, :k, plots_per_page = 1, equations = "P[1]")) == 3 + count(eq -> occursin("P[1]", string(eq)), get_dynamic_equations(FS2000))
 
     plot_solution_error(FS2000, :k)
 
@@ -257,6 +257,9 @@ Random.seed!(1)
     plot_solution_error!(FS2000, :k, error_type = :risk, algorithm = :second_order)
 
     @test_throws AssertionError plot_solution_error(FS2000, :k, error_type = :both)
+
+    # Panels of the largest, mean and median error before those of the equations
+    @test length(plot_solution_error(FS2000, :k, equations = 1:2, plots_per_page = 1)) == 5
 
     plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
 

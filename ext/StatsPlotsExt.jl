@@ -4858,7 +4858,7 @@ end
 $(SIGNATURES)
 Plot the approximation error of the solution of the model around the relevant steady state (see [`plot_solution`](@ref) for the solution itself).
 
-A perturbation solution solves the equations of the model exactly only close to the non-stochastic steady state. Each plot shows for one equation how far the solution is from solving it, against the past value of the chosen state (defined in `state`). All other (non-chosen) states remain in the relevant steady state and there are no shocks in the present period. The first plot shows the largest error of the selected equations.
+A perturbation solution solves the equations of the model exactly only close to the non-stochastic steady state. Each plot shows for one equation how far the solution is from solving it, against the past value of the chosen state (defined in `state`). All other (non-chosen) states remain in the relevant steady state and there are no shocks in the present period. The first three plots show the largest, the mean and the median error over the equations which have a plot of their own (if there are several equations).
 
 The present variables and those of the next period follow from the solution. The residual of an equation is what is left of it (written as an expression that is equal to 0), with the expectation over the shocks of the next period taken by numerical integration (see `quadrature_nodes`).
 
@@ -5165,6 +5165,20 @@ function plot_solution_error!(𝓂::ℳ,
 end
 
 
+# Largest (`:largest`), mean or median absolute error over the equations (rows) for each state.
+function summarise_errors(errors::AbstractMatrix{Float64}, statistic::Symbol)::Vector{Float64}
+    statistic == :largest && return vec(maximum(abs, errors, dims = 1))
+    statistic == :mean && return vec(sum(abs, errors, dims = 1)) ./ size(errors, 1)
+
+    return map(eachcol(errors)) do column
+        any(isnan, column) && return NaN
+        sorted = sort(abs.(column))
+        n = length(sorted)
+        (sorted[(n + 1) ÷ 2] + sorted[n ÷ 2 + 1]) / 2
+    end
+end
+
+
 # Generate the plots from the container of `plot_solution_error`
 function plot_solution_error_from_container(;
                                         show_plots::Bool,
@@ -5190,13 +5204,14 @@ function plot_solution_error_from_container(;
     for state_name in state_names
         runs = [(i, run) for (i, run) in enumerate(solution_error_active_plot_container) if run[:state_name] == state_name]
 
-        # One plot per equation, and one of the largest error (`nothing`) if there are several equations.
-        texts = Union{Nothing,String}[]
+        # One plot per equation, and plots of the largest, mean and median error if there are several equations.
+        equation_panels = String[]
         for (_, run) in runs
-            union!(texts, run[:equation_texts][run[:shown]])
+            union!(equation_panels, run[:equation_texts][run[:shown]])
         end
+        panels = Union{Symbol,String}[equation_panels;]
         if any(length(run[:equation_texts]) > 1 for (_, run) in runs)
-            pushfirst!(texts, nothing)
+            prepend!(panels, [:largest, :mean, :median])
         end
 
         state_string = replace_indices_in_symbol(Symbol(state_name))
@@ -5207,25 +5222,29 @@ function plot_solution_error_from_container(;
         pp = []
         pane = 1
 
-        for (k, text) in enumerate(texts)
-            numbers = [n for (_, run) in runs for (n, t) in zip(run[:equation_numbers], run[:equation_texts]) if t == text] |> unique
+        for (k, panel) in enumerate(panels)
+            numbers = [n for (_, run) in runs for (n, t) in zip(run[:equation_numbers], run[:equation_texts]) if t == panel] |> unique
 
-            y_labels = if isnothing(text)
+            y_labels = if panel isa Symbol
                 [run[:dimensionless] ? "log₁₀ error" : "log₁₀ residual" for (_, run) in runs]
             else
-                [run[:error_labels][findfirst(==(text), run[:equation_texts])] for (_, run) in runs if text in run[:equation_texts]]
+                [run[:error_labels][findfirst(==(panel), run[:equation_texts])] for (_, run) in runs if panel in run[:equation_texts]]
             end
             y_label = allequal(y_labels) ? first(y_labels) : "log₁₀ error"
 
-            Pl = StatsPlots.plot(title = isnothing(text) ? "Largest error" : equation_title(numbers, text), xlabel = state_string * "₍₋₁₎", ylabel = y_label)
+            title = panel == :largest ? "Largest error" : panel == :mean ? "Mean error" : panel == :median ? "Median error" : equation_title(numbers, panel)
+
+            Pl = StatsPlots.plot(title = title, xlabel = state_string * "₍₋₁₎", ylabel = y_label)
 
             series = Tuple{Int,Vector{Float64},Vector{Float64}}[]
 
             for (i, run) in runs
-                error = if isnothing(text)
-                    vec(maximum(abs, run[:errors], dims = 1))
+                error = if panel isa Symbol
+                    # Over the equations which have a plot of their own
+                    rows = findall(in(equation_panels), run[:equation_texts])
+                    summarise_errors(run[:errors][isempty(rows) ? Colon() : rows, :], panel)
                 else
-                    row = findfirst(==(text), run[:equation_texts])
+                    row = findfirst(==(panel), run[:equation_texts])
                     isnothing(row) && continue
                     run[:errors][row, :]
                 end
@@ -5248,12 +5267,12 @@ function plot_solution_error_from_container(;
 
             push!(pp, Pl)
 
-            if k % plots_per_page == 0 || k == length(texts)
+            if k % plots_per_page == 0 || k == length(panels)
                 pane = assemble_and_emit_page!(
                     return_plots, pp, legend_plot,
                     annotate_diff_input, diffdict,
                     attributes, attributes_redux,
-                    pane, length(texts), plots_per_page,
+                    pane, length(panels), plots_per_page,
                     show_plots, save_plots, save_plots_path, save_plots_name, save_plots_format,
                     solution_error_active_plot_container[1][:model_name];
                     title_extra = (length(state_names) > 1 ? " State: " * state_string : "") * type_string,
