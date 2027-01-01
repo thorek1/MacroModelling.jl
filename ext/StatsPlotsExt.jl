@@ -3,7 +3,7 @@ module StatsPlotsExt
 using MacroModelling
 
 import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_estimation_options, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType, solution_errors, dynamic_equation_variables, parse_filter_term, expr_contains, invalidate_cache_validity!, fresh_workspaces
-import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_EQUATION_SELECTION, DEFAULT_QUADRATURE_NODES, DEFAULT_DIMENSIONLESS_FLAG, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
+import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_EQUATION_SELECTION, DEFAULT_QUADRATURE_NODES, DEFAULT_DIMENSIONLESS_FLAG, DEFAULT_DECOMPOSITION_FLAG, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
 import LaTeXStrings
@@ -4866,6 +4866,8 @@ By default (`dimensionless = true`) the error is free of units (Judd, 1992): it 
 
 The plots show the logarithm to base 10 of the absolute value: -2 is an error of 1 %, -4 one of 0.01 %. Errors below $(EXACT_SOLUTION_ERROR) are rounding errors and shown at this value. A sharp dip marks a state where the error changes its sign.
 
+With `decomposition = true` each error is split into two parts which add up to it. The approximation error is the error without risk: there are no shocks in the next period and the solution is used without its risk terms. The error due to risk is the rest. The plots then show the errors with their sign and not as logarithm (positive: the variable named on the y-axis is too high, or the residual is positive), and no plot of the largest error. With one solution in the plot the two parts are stacked bars and the total is a line. With several solutions the total is a solid, the approximation error a dashed, and the error due to risk a dotted line. For second and third order solutions this is not available with occasionally binding constraints enforced.
+
 A dot shows the error of each solution at its relevant steady state, at $(EXACT_SOLUTION_ERROR) where the solution is exact there. For the chosen state in case of pruned solutions see [`plot_solution`](@ref).
 
 If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`. The errors then contain the risk that a constraint binds in the next period, which the piecewise solution does not take into account. With `ignore_obc = true` the errors are those of the equations with the constraints, under a solution that ignores them.
@@ -4877,6 +4879,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 - `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
 - $ALGORITHM®
 - `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
+- `decomposition` [Default: `false`, Type: `Bool`]: split the error into the approximation error and the error due to risk (see [`plot_solution_error`](@ref)).
 - `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
 - `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
 - $PARAMETERS®
@@ -4956,6 +4959,7 @@ Errors of the same equation are shown in the same plot, also if the equation is 
 - `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `:all`, equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
 - $ALGORITHM®
 - `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
+- `decomposition` [Default: `false`, Type: `Bool`]: split the error into the approximation error and the error due to risk (see [`plot_solution_error`](@ref)).
 - `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
 - `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
 - $PARAMETERS®
@@ -5017,6 +5021,7 @@ function plot_solution_error!(𝓂::ℳ,
                         σ::Union{Int64,Float64} = DEFAULT_SIGMA_RANGE,
                         quadrature_nodes::Union{Symbol,Int} = DEFAULT_QUADRATURE_NODES,
                         dimensionless::Bool = DEFAULT_DIMENSIONLESS_FLAG,
+                        decomposition::Bool = DEFAULT_DECOMPOSITION_FLAG,
                         parameters::ParameterType = nothing,
                         steady_state_function::SteadyStateFunctionType = missing,
                         ignore_obc::Bool = DEFAULT_IGNORE_OBC,
@@ -5091,7 +5096,12 @@ function plot_solution_error!(𝓂::ℳ,
         end
     end
 
-    errors = solution_errors(𝓂, algorithm, past_states, dimensionless = dimensionless, ignore_obc = ignore_obc, quadrature_nodes = quadrature_nodes, opts = opts)[equation_numbers, :]
+    @assert all(run -> run[:decomposition] == decomposition, solution_error_active_plot_container) "Use the same `decomposition` for all solutions in a plot."
+
+    errors_of(risk) = solution_errors(𝓂, algorithm, past_states, dimensionless = dimensionless, risk = risk, ignore_obc = ignore_obc, quadrature_nodes = quadrature_nodes, opts = opts)[equation_numbers, :]
+
+    approximation_errors = decomposition ? errors_of(false) : nothing
+    errors = errors_of(true)
 
     n_missing = count(i -> any(isnan, errors[:, i]), axes(errors, 2))
 
@@ -5099,7 +5109,9 @@ function plot_solution_error!(𝓂::ℳ,
         @warn "The error cannot be computed for $n_missing of $(size(errors, 2)) values of $(replace_indices_in_symbol(state)), because there is no solution or an equation cannot be evaluated. They are missing in the plots."
     end
 
-    shown = equations == :all ? [any(>(EXACT_SOLUTION_ERROR), row) for row in eachrow(errors)] : trues(length(equation_numbers))
+    exceeds_rounding(e) = abs(e) > EXACT_SOLUTION_ERROR
+
+    shown = equations == :all ? [any(exceeds_rounding, errors[i, :]) || (decomposition && any(exceeds_rounding, approximation_errors[i, :])) for i in axes(errors, 1)] : trues(length(equation_numbers))
 
     processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
 
@@ -5107,13 +5119,18 @@ function plot_solution_error!(𝓂::ℳ,
     error_labels = if dimensionless
         variables, relative = dynamic_equation_variables(𝓂, 𝓂.caches.non_stochastic_steady_state)
         map(equation_numbers) do i
-            isempty(variables[i]) && return "log₁₀ error"
+            isempty(variables[i]) && return "error"
             v = first(variables[i])
             name = replace_indices_in_symbol(apply_custom_name(T.var[v], Dict(processed_rename_dictionary)))
-            relative[v] ? "log₁₀ |Δ$name / $name|" : "log₁₀ |Δ$name|"
+            relative[v] ? "Δ$name / $name" : "Δ$name"
         end
     else
-        fill("log₁₀ residual", length(equation_numbers))
+        fill("residual", length(equation_numbers))
+    end
+
+    # The plots without decomposition show the logarithm of the absolute value.
+    if !decomposition
+        error_labels = map(label -> startswith(label, "Δ") ? "log₁₀ |$label|" : "log₁₀ $label", error_labels)
     end
 
     push!(solution_error_active_plot_container,
@@ -5136,6 +5153,8 @@ function plot_solution_error!(𝓂::ℳ,
                  :equation_texts => [equation_text(𝓂.equations.dynamic[i], Dict(processed_rename_dictionary)) for i in equation_numbers],
                  :shown => shown,
                  :errors => errors,
+                 :decomposition => decomposition,
+                 :approximation_errors => approximation_errors,
                  :algorithm_label => SOLUTION_LABELS[algorithm][1],
                  :ss_label => SOLUTION_LABELS[algorithm][2],
                  :rename_dictionary => processed_rename_dictionary))
@@ -5150,6 +5169,44 @@ function plot_solution_error!(𝓂::ℳ,
                                          save_plots_path = save_plots_path,
                                          plots_per_page = plots_per_page,
                                          plot_attributes = plot_attributes)
+end
+
+
+# Errors of one equation split into approximation and risk, added to the current plot.
+# `runs` holds the number of the run, the run, and the row of the equation in its errors.
+function plot_error_decomposition!(runs::Vector, single_run::Bool, pal)
+    for (i, run, row) in runs
+        total = run[:errors][row, :]
+        approximation = run[:approximation_errors][row, :]
+        risk = total - approximation
+
+        state_values = run[:state_values]
+        # The last value is the relevant steady state.
+        order = filter(j -> j < length(state_values) || !isnan(total[j]), sortperm(state_values))
+
+        color = pal[mod1(i, length(pal))]
+
+        if single_run
+            bars = 3:5:length(state_values) - 1
+
+            StatsPlots.groupedbar!(state_values[bars], [approximation[bars] risk[bars]],
+                                    bar_position = :stack,
+                                    bar_width = 4 * (state_values[2] - state_values[1]),
+                                    linewidth = 0,
+                                    color = [pal[2] pal[3]],
+                                    label = "")
+        else
+            StatsPlots.plot!(state_values[order], approximation[order], color = color, linestyle = :dash, label = "")
+            StatsPlots.plot!(state_values[order], risk[order], color = color, linestyle = :dot, label = "")
+        end
+
+        StatsPlots.plot!(state_values[order], total[order], color = color, label = "")
+    end
+
+    # Dots on top of all lines
+    for (i, run, row) in runs
+        StatsPlots.scatter!(run[:state_values][end:end], run[:errors][row, end:end], color = pal[mod1(i, length(pal))], label = "")
+    end
 end
 
 
@@ -5171,6 +5228,19 @@ function plot_solution_error_from_container(;
         compared_keys = [:run_id, :state, :parameters, :rename_dictionary, :σ, :equations, :quadrature_nodes, :dimensionless],
         further_inputs = [:σ => "State range (σ)", :equations => "Equations", :quadrature_nodes => "Quadrature nodes", :dimensionless => "Dimensionless"])
 
+    if solution_error_active_plot_container[1][:decomposition]
+        if length(solution_error_active_plot_container) == 1
+            for (part, fill_color) in (("Approximation", pal[2]), ("Risk", pal[3]))
+                StatsPlots.scatter!(legend_plot, [NaN], [NaN], color = fill_color, markershape = :rect, markerstrokewidth = 0, label = part)
+            end
+            StatsPlots.plot!(legend_plot, [NaN], [NaN], color = pal[1], label = "Total")
+        else
+            for (part, style) in (("Total", :solid), ("Approximation", :dash), ("Risk", :dot))
+                StatsPlots.plot!(legend_plot, [NaN], [NaN], color = :black, linestyle = style, label = part)
+            end
+        end
+    end
+
     return_plots = []
 
     state_names = unique(run[:state_name] for run in solution_error_active_plot_container)
@@ -5183,7 +5253,9 @@ function plot_solution_error_from_container(;
         for (_, run) in runs
             union!(texts, run[:equation_texts][run[:shown]])
         end
-        if any(length(run[:equation_texts]) > 1 for (_, run) in runs)
+        decomposition = first(runs)[2][:decomposition]
+
+        if !decomposition && any(length(run[:equation_texts]) > 1 for (_, run) in runs)
             pushfirst!(texts, nothing)
         end
 
@@ -5199,35 +5271,39 @@ function plot_solution_error_from_container(;
             else
                 [run[:error_labels][findfirst(==(text), run[:equation_texts])] for (_, run) in runs if text in run[:equation_texts]]
             end
-            y_label = allequal(y_labels) ? first(y_labels) : "log₁₀ error"
+            y_label = allequal(y_labels) ? first(y_labels) : decomposition ? "error" : "log₁₀ error"
 
             Pl = StatsPlots.plot(title = isnothing(text) ? "Largest error" : equation_title(numbers, text), xlabel = state_string * "₍₋₁₎", ylabel = y_label)
 
-            series = Tuple{Int,Vector{Float64},Vector{Float64}}[]
+            if decomposition
+                plot_error_decomposition!([(i, run, findfirst(==(text), run[:equation_texts])) for (i, run) in runs if text in run[:equation_texts]], length(runs) == 1, pal)
+            else
+                series = Tuple{Int,Vector{Float64},Vector{Float64}}[]
 
-            for (i, run) in runs
-                error = if isnothing(text)
-                    vec(maximum(run[:errors], dims = 1))
-                else
-                    row = findfirst(==(text), run[:equation_texts])
-                    isnothing(row) && continue
-                    run[:errors][row, :]
+                for (i, run) in runs
+                    error = if isnothing(text)
+                        vec(maximum(abs, run[:errors], dims = 1))
+                    else
+                        row = findfirst(==(text), run[:equation_texts])
+                        isnothing(row) && continue
+                        run[:errors][row, :]
+                    end
+
+                    push!(series, (i, run[:state_values], log10.(max.(abs.(error), EXACT_SOLUTION_ERROR))))
                 end
 
-                push!(series, (i, run[:state_values], log10.(max.(error, EXACT_SOLUTION_ERROR))))
-            end
+                for (i, state_values, log_error) in series
+                    # The last value is the relevant steady state. The line goes through it, also where
+                    # the solution is exact there.
+                    order = filter(j -> j < length(state_values) || !isnan(log_error[j]), sortperm(state_values))
 
-            for (i, state_values, log_error) in series
-                # The last value is the relevant steady state. The line goes through it, also where
-                # the solution is exact there.
-                order = filter(j -> j < length(state_values) || !isnan(log_error[j]), sortperm(state_values))
+                    StatsPlots.plot!(state_values[order], log_error[order], color = pal[mod1(i, length(pal))], label = "")
+                end
 
-                StatsPlots.plot!(state_values[order], log_error[order], color = pal[mod1(i, length(pal))], label = "")
-            end
-
-            # Dots on top of all lines
-            for (i, state_values, log_error) in series
-                StatsPlots.scatter!(state_values[end:end], log_error[end:end], color = pal[mod1(i, length(pal))], label = "")
+                # Dots on top of all lines
+                for (i, state_values, log_error) in series
+                    StatsPlots.scatter!(state_values[end:end], log_error[end:end], color = pal[mod1(i, length(pal))], label = "")
+                end
             end
 
             push!(pp, Pl)

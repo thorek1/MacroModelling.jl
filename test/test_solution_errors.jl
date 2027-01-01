@@ -77,19 +77,19 @@ import LinearAlgebra as ℒ
             marginal_utility = sum(w * β / p(:c, 2) * (α * exp(p(:z, 2)) * k^(α - 1) + 1 - δ) for (w, p) in zip(weights, paths))
 
             @test isapprox(residuals[:, i],
-                            abs.([1 / c - marginal_utility,
-                                    c + k - (1 - δ) * k₋₁ - q,
-                                    q - exp(z) * k₋₁^α,
-                                    z]), rtol = 1e-6, atol = 1e-13)
+                            [1 / c - marginal_utility,
+                                c + k - (1 - δ) * k₋₁ - q,
+                                q - exp(z) * k₋₁^α,
+                                z], rtol = 1e-6, atol = 1e-13)
 
             # Consumption with which the Euler equation holds, capital with which the resource
             # constraint holds, and output with which the production function holds
             @test isapprox(errors[:, i],
-                            abs.([1 / marginal_utility / c - 1,
-                                    ((1 - δ) * k₋₁ + q - c) / k - 1,
-                                    exp(z) * k₋₁^α / q - 1,
-                                    z]), rtol = 1e-6, atol = 1e-13)
-            @test errors[1, i] > 1e-11
+                            [1 - 1 / marginal_utility / c,
+                                1 - ((1 - δ) * k₋₁ + q - c) / k,
+                                1 - exp(z) * k₋₁^α / q,
+                                z], rtol = 1e-6, atol = 1e-13)
+            @test abs(errors[1, i]) > 1e-11
         end
     end
 
@@ -97,10 +97,49 @@ import LinearAlgebra as ℒ
         # Without risk the error is of one order more than the solution.
         for (algorithm, order) in ((:first_order, 1), (:second_order, 2), (:third_order, 3))
             solve!(RBC_errors, algorithm = algorithm, dynamics = true, parameters = :std_z => 1e-8)
-            errors = maximum(solution_errors(RBC_errors, algorithm, past_states(algorithm, [0.2, 0.4])), dims = 1)
+            errors = maximum(abs, solution_errors(RBC_errors, algorithm, past_states(algorithm, [0.2, 0.4])), dims = 1)
             @test isapprox(log2(errors[2] / errors[1]), order + 1, atol = 0.15)
         end
         solve!(RBC_errors, parameters = :std_z => 0.01)
+    end
+
+    @testset "Approximation error and risk" begin
+        solve!(RBC_errors, algorithm = :first_order, dynamics = true)
+
+        std_z, ρ, δ, α, β = RBC_errors.parameter_values
+        SS = get_steady_state(RBC_errors, derivatives = false)
+        cˢ, kˢ, qˢ = SS(:c), SS(:k), SS(:q)
+
+        # Without risk there are no shocks in the next period. At first order the solution
+        # has no risk terms.
+        state = (get_variables(RBC_errors) .== "k") * 0.3
+        path = get_irf(RBC_errors, initial_state = state + collect(SS), levels = true, periods = 2, shocks = :none)[:,:,1]
+        k₋₁ = kˢ + 0.3
+        c, c₁, k, q, z₁ = path(:c, 1), path(:c, 2), path(:k, 1), path(:q, 1), path(:z, 2)
+        c_implied = c₁ / (β * (α * exp(z₁) * k^(α - 1) + 1 - δ))
+
+        approximation = solution_errors(RBC_errors, :first_order, [state], risk = false)
+
+        @test isapprox(approximation[:, 1], [1 - c_implied / c, 1 - ((1 - δ) * k₋₁ + q - c) / k, 1 - k₋₁^α / q, 0], rtol = 1e-6, atol = 1e-13)
+        @test abs(solution_errors(RBC_errors, :first_order, [zero(state)])[1]) > 1e-8
+
+        # The approximation error is zero at the non-stochastic steady state and of one order
+        # more than the solution away from it.
+        for (algorithm, order) in ((:first_order, 1), (:second_order, 2), (:pruned_second_order, 2), (:third_order, 3), (:pruned_third_order, 3))
+            solve!(RBC_errors, algorithm = algorithm, dynamics = true)
+
+            capital = get_variables(RBC_errors) .== "k"
+            states = map([0.0, 0.2, 0.4]) do x
+                algorithm == :pruned_second_order ? [capital * x, zero(capital) * 0.0] :
+                algorithm == :pruned_third_order ? [capital * x, zero(capital) * 0.0, zero(capital) * 0.0] :
+                capital * x
+            end
+
+            approximation = solution_errors(RBC_errors, algorithm, states, risk = false)
+
+            @test maximum(abs, approximation[:, 1]) < 1e-12
+            @test isapprox(log2(maximum(abs, approximation[:, 3]) / maximum(abs, approximation[:, 2])), order + 1, atol = 0.15)
+        end
     end
 
     @testset "Occasionally binding constraint" begin
@@ -117,8 +156,12 @@ import LinearAlgebra as ℒ
         enforced = solution_errors(m, :first_order, states, quadrature_nodes = 3)
         ignored = solution_errors(m, :first_order, states, quadrature_nodes = 3, ignore_obc = true)
 
-        @test all(<(1e-10), enforced[constraint, :])
-        @test ignored[constraint, 1] < 1e-10
-        @test ignored[constraint, 2] > 1e-4
+        @test all(e -> abs(e) < 1e-10, enforced[constraint, :])
+        @test abs(ignored[constraint, 1]) < 1e-10
+        @test abs(ignored[constraint, 2]) > 1e-4
+        # No risk terms at first order, hence the split works. Not at higher order.
+        @test abs(solution_errors(m, :first_order, states, risk = false)[constraint, 2]) < 1e-10
+        solve!(m, algorithm = :second_order, dynamics = true)
+        @test_throws AssertionError solution_errors(m, :second_order, states, risk = false)
     end
 end

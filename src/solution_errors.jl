@@ -13,6 +13,10 @@
 # 1992) is the relative change of one variable of the present period with which
 # the equation holds, with the variables of the next period unchanged. For an
 # Euler equation and consumption it is the error in consumption units.
+#
+# The error has two parts. The approximation error is the error without risk: no
+# shocks in the next period and a solution without its risk terms. The error due
+# to risk is the rest.
 
 # Largest number of nodes of the product rule that `:auto` selects.
 const LARGEST_AUTOMATIC_QUADRATURE = 729
@@ -132,16 +136,18 @@ end
 
 
 """
-    solution_errors(𝓂, algorithm, past_states; dimensionless, ignore_obc, quadrature_nodes)
+    solution_errors(𝓂, algorithm, past_states; dimensionless, risk, ignore_obc, quadrature_nodes)
 
 Errors of the dynamic equations (rows, in the order of `get_dynamic_equations`) under
 the perturbation solution, for each of `past_states` (columns). The states are in the
 format of the state update of `algorithm`: deviations from the non-stochastic steady
 state, one vector per order for pruned solutions. There are no shocks in the present
-period. The errors are absolute values. With `dimensionless = true` the error of an
-equation is the relative change of one of its variables of the present period (see
-`dynamic_equation_variables`) with which the equation holds, otherwise it is the
-residual of the equation. Errors are `NaN` if there is no solution, an equation cannot
+period. With `dimensionless = true` the error of an equation is how far one of its
+variables of the present period is above the value with which the equation holds,
+relative to its value (see `dynamic_equation_variables`). Otherwise it is the residual
+of the equation. With `risk = false` there are no shocks in the next period and the
+solution is used without its risk terms: this is the approximation error. The rest of
+the error with `risk = true` is due to risk. Errors are `NaN` if there is no solution, an equation cannot
 be evaluated, or no change of a variable makes it hold. The model must be solved for
 `algorithm`.
 """
@@ -149,6 +155,7 @@ be evaluated, or no change of a variable makes it hold. The model must be solved
                                     algorithm::Symbol,
                                     past_states::Vector;
                                     dimensionless::Bool = DEFAULT_DIMENSIONLESS_FLAG,
+                                    risk::Bool = true,
                                     ignore_obc::Bool = DEFAULT_IGNORE_OBC,
                                     quadrature_nodes::Union{Symbol,Int} = DEFAULT_QUADRATURE_NODES,
                                     opts::CalculationOptions = merge_calculation_options())::Matrix{Float64}
@@ -159,15 +166,17 @@ be evaluated, or no change of a variable makes it hold. The model must be solved
 
     _, enforce_obc = process_ignore_obc_flag(ignore_obc, 𝓂)
 
+    @assert risk || !enforce_obc || algorithm == :first_order "The error cannot be split into approximation and risk for higher order solutions with occasionally binding constraints enforced. Use `ignore_obc = true` or `algorithm = :first_order`."
+
     # The state update returns the new state and whether it is a solution.
     update = if enforce_obc
         piecewise_obc_state_update(𝓂, algorithm)
     else
-        state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
+        state_update = risk ? first(parse_algorithm_to_state_update(algorithm, 𝓂)) : risk_free_state_update(𝓂, algorithm)
         (states, shocks) -> (state_update(states, shocks), true)
     end
 
-    nodes, weights = normal_quadrature(T.nExo, quadrature_nodes)
+    nodes, weights = risk ? normal_quadrature(T.nExo, quadrature_nodes) : (zeros(T.nExo, 1), [1.0])
 
     variables, relative = dimensionless ? dynamic_equation_variables(𝓂, SS_and_pars) : (nothing, Bool[])
 
@@ -181,6 +190,36 @@ be evaluated, or no change of a variable makes it hold. The model must be solved
                                     weights,
                                     variables,
                                     relative)
+end
+
+
+# State update of `algorithm` without the risk terms of the solution: the terms in the
+# perturbation parameter, which is the constant after the states. The first order
+# solution has no such terms.
+@unstable function risk_free_state_update(𝓂::ℳ, algorithm::Symbol)
+    algorithm == :first_order && return first(parse_algorithm_to_state_update(algorithm, 𝓂))
+
+    T = 𝓂.constants.post_model_macro
+    past_idx = T.past_not_future_and_mixed_idx
+    nPast = T.nPast_not_future_and_mixed
+
+    S₁ = 𝓂.caches.first_order_solution_matrix
+    𝐒₁ = [S₁[:,1:nPast] zeros(T.nVars) S₁[:,nPast+1:end]]
+
+    # Zero for the products of the augmented state which contain the perturbation parameter
+    without_σ = ones(nPast + 1 + T.nExo)
+    without_σ[nPast + 1] = 0
+
+    𝐒₂ = 𝓂.caches.second_order_solution .* (compressed_kron²_power(without_σ) .> 0)'
+
+    algorithm == :second_order && return second_order_state_update_function(𝐒₁, 𝐒₂, past_idx)
+    algorithm == :pruned_second_order && return pruned_second_order_state_update_function(𝐒₁, 𝐒₂, past_idx, T.nVars)
+
+    𝐒₃ = 𝓂.caches.third_order_solution .* (compressed_kron³_power(without_σ) .> 0)'
+
+    algorithm == :third_order && return third_order_state_update_function(𝐒₁, 𝐒₂, 𝐒₃, past_idx)
+
+    return pruned_third_order_state_update_function(𝐒₁, 𝐒₂, 𝐒₃, past_idx, T.nVars)
 end
 
 
@@ -236,15 +275,15 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
 
         expectation!(expected, present)
 
-        errors[:, i] = isnothing(variables) ? abs.(expected) : relative_changes(expectation!, expected, present, variables, relative)
+        errors[:, i] = isnothing(variables) ? expected : relative_changes(expectation!, expected, present, variables, relative)
     end
 
     return errors
 end
 
 
-# For every equation the size of the change of one of its variables of the present period
-# with which the expected value of the equation is zero, relative to the value of the
+# For every equation how far one of its variables of the present period is above the value
+# with which the expected value of the equation is zero, relative to the size of the
 # variable if `relative` marks it. The next variable of the equation is taken if there is
 # no such change of the first one.
 @unstable function relative_changes(expectation!::Function,
@@ -261,7 +300,7 @@ end
             changed = [variables[i][k] for i in group]
             sizes = [relative[v] && !iszero(present[v]) ? abs(present[v]) : 1.0 for v in changed]
 
-            errors[group] = abs.(implied_changes(expectation!, residual, present, group, changed, sizes)) ./ sizes
+            errors[group] = -implied_changes(expectation!, residual, present, group, changed, sizes) ./ sizes
         end
     end
 
