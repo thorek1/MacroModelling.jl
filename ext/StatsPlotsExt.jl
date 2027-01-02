@@ -792,19 +792,10 @@ function annotate_tol_diff!(annotate_diff_input, container)
     end
 end
 
-# Legend entries for the steady state lines of a comparison with break points: the black
-# line is the steady state before the first break, the dotted line of a run steps with it.
-function add_steady_state_legend!(pl, runs, annotate_diff_input, plt_lab_switch::Bool, pal)
-    runs_with_breaks = findall(k -> !isnothing(k[:steady_state_path]), runs)
-
-    isempty(runs_with_breaks) && return
-
-    StatsPlots.plot!(pl, [NaN], label = "Steady state before breaks", color = :black)
-
-    for i in runs_with_breaks
-        run_label = plt_lab_switch ? runs[i][:label] : annotate_diff_input[2][2][i]
-
-        StatsPlots.plot!(pl, [NaN], label = "Steady state $run_label", linestyle = :dot, color = pal[mod1(i, length(pal))])
+# Legend entry for the steady state line of a comparison with break points
+function add_steady_state_legend!(pl, runs)
+    if any(k -> !isnothing(k[:steady_state_path]), runs)
+        StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
     end
 end
 
@@ -2447,7 +2438,7 @@ function plot_model_estimates!(𝓂::ℳ,
         add_data_std_band_legend!(legend_plot, haskey(diffdict, :data) || haskey(diffdict, :presample_periods) ? :gray : data_color)
     end
 
-    add_steady_state_legend!(legend_plot, model_estimates_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
+    add_steady_state_legend!(legend_plot, model_estimates_active_plot_container)
 
     sort!(joint_shocks, by = normalize_superscript)
     sort!(joint_variables, by = normalize_superscript)
@@ -3285,27 +3276,32 @@ function standard_subplot(::Val{:compare},
                         xrotation = xrotation,
                         label = "")
 
+    # with break points the steady state is a line which steps, and which starts at the
+    # steady state before the first break
+    break_runs = findall(!isnothing, steady_state_paths)
+
     if (same_ss || has_data)
         for ss in steady_state
+            any(i -> isapprox(first(filter(!isnan, steady_state_paths[i])), ss), break_runs) && continue
+
             StatsPlots.hline!([ss], 
                             color = :black, 
                             label = "")
         end
-    else
+    elseif isempty(break_runs)
         StatsPlots.hline!([0], 
                         color = :black, 
                         label = "")
     end
 
-    for (i, path) in enumerate(steady_state_paths)
-        if !isnothing(path)
-            StatsPlots.plot!(xvals[1:length(path)],
-                            (same_ss || has_data) ? path : path .- steady_state[i],
-                            seriestype = :steppost,
-                            linestyle = :dot, # dashed lines are forecasts
-                            color = pal[mod1(i, length(pal))],
-                            label = "")
-        end
+    for i in break_runs
+        path = steady_state_paths[i]
+
+        StatsPlots.plot!(xvals[1:length(path)],
+                        (same_ss || has_data) ? path : path .- steady_state[i],
+                        seriestype = :steppost,
+                        color = :black,
+                        label = "")
     end
 
     lo, hi = StatsPlots.ylims(p)
@@ -3878,7 +3874,7 @@ function plot_irf!(𝓂::ℳ;
     end
 
     if plot_type == :compare
-        add_steady_state_legend!(legend_plot, irf_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
+        add_steady_state_legend!(legend_plot, irf_active_plot_container)
     end
     
     sort!(joint_shocks, by = normalize_superscript)
@@ -6340,7 +6336,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
     end
 
     if plot_type == :compare
-        add_steady_state_legend!(legend_plot, conditional_forecast_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
+        add_steady_state_legend!(legend_plot, conditional_forecast_active_plot_container)
     end
 
     sort!(joint_variables, by = normalize_superscript)

@@ -168,9 +168,7 @@ using DelimitedFiles: readdlm
         @test any(subplot -> subplot[:title] == "Relevant Input Differences", comparison[1].subplots)
         # the legend explains the steady state lines
         labels = [string(series[:label]) for series in comparison[1].series_list]
-        @test "Steady state before breaks" in labels
-        @test "Steady state 2" in labels
-        @test !("Steady state 1" in labels) # the first run has no break points
+        @test count(==("Steady state"), labels) == 1
         @test length(plot_irf!(𝓂, parameters = Dict(0 => :α => 0.48, 5 => :α => 0.5), show_plots = false)) == 1
         @test length(plot_irf!(𝓂, parameters = break_points, shock_size = 2, plot_type = :stack, show_plots = false)) == 1
         @test length(plot_simulation(𝓂, parameters = break_points, show_plots = false)) == 1
@@ -581,7 +579,7 @@ end
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shocks = :eps_z, shock_decomposition = true, options...))
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = false, presample_periods = 3, options...))
         comparison = plot_model_estimates!(𝓂, data; forecast_periods = 5, options...)
-        @test "Steady state 1" in [string(series[:label]) for series in comparison[1].series_list]
+        @test "Steady state" in [string(series[:label]) for series in comparison[1].series_list]
 
         # given shocks instead of a filter, and the band of the measurement error around the data
         @test !isempty(plot_model_estimates(𝓂, data, shocks, 0.01; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...))
