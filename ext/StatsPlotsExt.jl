@@ -801,10 +801,44 @@ function annotate_tol_diff!(annotate_diff_input, container)
     end
 end
 
-# Legend entry for the steady state line of a comparison with break points
-function add_steady_state_legend!(pl, runs)
-    if any(k -> !isnothing(k[:steady_state_path]), runs)
+# Lines are equal if they agree in the periods which both have
+function same_steady_state(a::AbstractVecOrMat, b::AbstractVecOrMat)
+    size(a, 1) == size(b, 1) || return false
+
+    periods = min(size(a, 2), size(b, 2))
+
+    return isapprox(view(a, :, 1:periods), view(b, :, 1:periods), nans = true)
+end
+
+# Runs whose steady state line is drawn: those with break points, and those whose steady
+# state is not the one before the first break of any of these
+function steady_state_line_runs(paths::AbstractVector, steady_states::AbstractVector)
+    starts = [path[:, findfirst(isfinite, view(path, 1, :))] for path in paths if !isnothing(path)]
+
+    return findall(i -> !isnothing(paths[i]) || !any(start -> same_steady_state(start, steady_states[i]), starts), eachindex(paths))
+end
+
+# Legend entries for the steady state lines of a comparison with break points. Where the
+# lines differ between the runs, each run has one in its colour.
+function add_steady_state_legend!(pl, runs, annotate_diff_input, plt_lab_switch::Bool, pal)
+    paths = [isnothing(k[:steady_state_path]) ? nothing : reshape(k[:steady_state_path], size(k[:steady_state_path], 1), :) for k in runs]
+
+    all(isnothing, paths) && return
+
+    steady_states = [k[:reference_steady_state] for k in runs]
+
+    line_runs = steady_state_line_runs(paths, steady_states)
+
+    lines = [something(paths[i], repeat(steady_states[i], 1, 1)) for i in line_runs]
+
+    if all(line -> same_steady_state(line, lines[1]), lines)
         StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
+    else
+        for i in line_runs
+            run_label = plt_lab_switch ? runs[i][:label] : annotate_diff_input[2][2][i]
+
+            StatsPlots.plot!(pl, [NaN], label = "Steady state $run_label", linestyle = :dashdot, color = pal[mod1(i, length(pal))])
+        end
     end
 end
 
@@ -2447,7 +2481,7 @@ function plot_model_estimates!(𝓂::ℳ,
         add_data_std_band_legend!(legend_plot, haskey(diffdict, :data) || haskey(diffdict, :presample_periods) ? :gray : data_color)
     end
 
-    add_steady_state_legend!(legend_plot, model_estimates_active_plot_container)
+    add_steady_state_legend!(legend_plot, model_estimates_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
 
     sort!(joint_shocks, by = normalize_superscript)
     sort!(joint_variables, by = normalize_superscript)
@@ -3285,32 +3319,33 @@ function standard_subplot(::Val{:compare},
                         xrotation = xrotation,
                         label = "")
 
-    # with break points the steady state is a line which steps, and which starts at the
-    # steady state before the first break
-    break_runs = findall(!isnothing, steady_state_paths)
-
-    if (same_ss || has_data)
-        for ss in steady_state
-            any(i -> isapprox(first(filter(!isnan, steady_state_paths[i])), ss), break_runs) && continue
-
+    if all(isnothing, steady_state_paths)
+        for ss in ((same_ss || has_data) ? steady_state : [0])
             StatsPlots.hline!([ss], 
                             color = :black, 
                             label = "")
         end
-    elseif isempty(break_runs)
-        StatsPlots.hline!([0], 
-                        color = :black, 
-                        label = "")
-    end
+    else
+        # with break points the steady state is a line which steps. Runs with different
+        # lines each have one in their colour.
+        paths = [isnothing(path) ? nothing : permutedims((same_ss || has_data) ? path : path .- ss) for (path, ss) in zip(steady_state_paths, steady_state)]
+        levels = [[(same_ss || has_data) ? ss : zero(ss)] for ss in steady_state]
 
-    for i in break_runs
-        path = steady_state_paths[i]
+        line_runs = Base.filter(i -> !isnan(steady_state[i]), steady_state_line_runs(paths, levels))
 
-        StatsPlots.plot!(xvals[1:length(path)],
-                        (same_ss || has_data) ? path : path .- steady_state[i],
-                        seriestype = :steppost,
-                        color = :black,
-                        label = "")
+        lines = [something(paths[i], permutedims(levels[i])) for i in line_runs]
+
+        shared = all(line -> same_steady_state(line, lines[1]), lines)
+
+        for i in line_runs
+            style = shared ? (color = :black,) : (color = pal[mod1(i, length(pal))], linestyle = :dashdot)
+
+            if isnothing(paths[i])
+                StatsPlots.hline!(levels[i]; label = "", style...)
+            else
+                StatsPlots.plot!(xvals[1:length(paths[i])], vec(paths[i]); seriestype = :steppost, label = "", style...)
+            end
+        end
     end
 
     lo, hi = StatsPlots.ylims(p)
@@ -3883,7 +3918,7 @@ function plot_irf!(𝓂::ℳ;
     end
 
     if plot_type == :compare
-        add_steady_state_legend!(legend_plot, irf_active_plot_container)
+        add_steady_state_legend!(legend_plot, irf_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
     end
     
     sort!(joint_shocks, by = normalize_superscript)
@@ -6826,7 +6861,7 @@ function plot_conditional_forecast!(𝓂::ℳ,
     end
 
     if plot_type == :compare
-        add_steady_state_legend!(legend_plot, conditional_forecast_active_plot_container)
+        add_steady_state_legend!(legend_plot, conditional_forecast_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
     end
 
     sort!(joint_variables, by = normalize_superscript)

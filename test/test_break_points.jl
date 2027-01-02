@@ -169,6 +169,11 @@ using DelimitedFiles: readdlm
         # the legend explains the steady state lines
         labels = [string(series[:label]) for series in comparison[1].series_list]
         @test count(==("Steady state"), labels) == 1
+        # runs with different steady state lines each have one in their colour
+        two_breaks = plot_irf!(𝓂, parameters = Dict(10 => :α => 0.48), show_plots = false)
+        labels = [string(series[:label]) for series in two_breaks[1].series_list]
+        @test "Steady state 2" in labels && "Steady state 3" in labels
+        @test !("Steady state" in labels)
         @test length(plot_irf!(𝓂, parameters = Dict(0 => :α => 0.48, 5 => :α => 0.5), show_plots = false)) == 1
         @test length(plot_irf!(𝓂, parameters = break_points, shock_size = 2, plot_type = :stack, show_plots = false)) == 1
         @test length(plot_simulation(𝓂, parameters = break_points, show_plots = false)) == 1
