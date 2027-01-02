@@ -224,6 +224,50 @@ Random.seed!(1)
     plot_solution!(Smets_Wouters_2007, :y, algorithm = :second_order, variables = [:y, :k, :c])
 
 
+    # The largest error and one plot per selected equation
+    @test length(plot_solution_error(FS2000, :k, plots_per_page = 1, equations = "P[1]")) == 3 + count(eq -> occursin("P[1]", string(eq)), get_dynamic_equations(FS2000))
+
+    plot_solution_error(FS2000, :k)
+
+    plot_solution_error!(FS2000, :k, algorithm = :second_order)
+
+    plot_solution_error!(FS2000, :k, algorithm = :second_order, dimensionless = false)
+
+    plot_solution_error!(FS2000, :k, algorithm = :pruned_third_order, parameters = :alp => 0.36, label = "alp = 0.36", caching = false, use_workspaces = false)
+
+    # One equation: no plot of the largest error
+    @test length(plot_solution_error(FS2000, "k", equations = 1, quadrature_nodes = 3, rename_dictionary = Dict(:k => "Capital", :c => "Consumption"))) == 1
+
+    @test length(plot_solution_error!(FS2000, :y, equations = 1:2, σ = 1)) == 2
+
+    @test_throws AssertionError plot_solution_error(FS2000, :c)
+    @test_throws AssertionError plot_solution_error(FS2000, :k, equations = 1000)
+    @test_throws AssertionError plot_solution_error(FS2000, :k, equations = :not_a_variable)
+
+    # One dot per solution at its relevant steady state, also where the solution is exact
+    plot_solution_error(FS2000, :k, equations = 1)
+    dots = plot_solution_error!(FS2000, :k, equations = 1, algorithm = :second_order)
+    @test count(s -> s[:seriestype] == :scatter && any(isfinite, s[:x]), dots[1].subplots[1].series_list) == 2
+
+    # The parts of the error can be added to the total
+    plot_solution_error(FS2000, :k)
+
+    plot_solution_error!(FS2000, :k, error_type = :approximation)
+
+    plot_solution_error!(FS2000, :k, error_type = :risk, algorithm = :second_order)
+
+    @test_throws AssertionError plot_solution_error(FS2000, :k, error_type = :both)
+
+    # Panels of the largest, mean and median error before those of the equations
+    @test length(plot_solution_error(FS2000, :k, equations = 1:2, plots_per_page = 1)) == 5
+
+    plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
+
+    # y is in no equation with expectations
+    @test_throws AssertionError plot_solution_error!(FS2000, :y, equations = :y)
+    plot_solution_error!(FS2000, :y, equations = :y, euler_errors = false)
+
+
     # tol-only and tol-varying tests (struct and NamedTuple formulations)
     plot_model_estimates(Smets_Wouters_2007, data,
         tol = Tolerances(nsss = NsssTolerances(acceptance_tol = 1e-10)))

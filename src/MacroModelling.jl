@@ -159,6 +159,7 @@ include("pruned_third_order_moments.jl")
 include("./steady_state/stochastic_steady_state.jl")
 include("piecewise_perturbation.jl")
 include("impulse_response_function.jl")
+include("solution_errors.jl")
 
 include("./algorithms/preconditioner.jl")
 include("./algorithms/sylvester.jl")
@@ -179,10 +180,10 @@ include("./filter/filter_free.jl")
 
 export @model, @parameters, solve!
 
-export plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_solution, plot_simulation, plot_girf #, plot
+export plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_solution, plot_solution_error, plot_simulation, plot_girf #, plot
 export plot_conditional_forecast, plot_conditional_variance_decomposition, plot_forecast_error_variance_decomposition, plot_fevd, plot_model_estimates, plot_shock_decomposition
 export plotlyjs_backend, gr_backend
-export plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!
+export plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!, plot_solution_error!
 
 export Normal, Beta, Cauchy, Gamma, InverseGamma
 
@@ -191,6 +192,7 @@ export get_conditional_forecast
 export get_solution, get_first_order_solution, get_perturbation_solution, get_second_order_solution, get_third_order_solution
 export get_steady_state, get_SS, get_ss, get_non_stochastic_steady_state, get_stochastic_steady_state, get_SSS, steady_state, SS, SSS, ss, sss
 export get_non_stochastic_steady_state_residuals, get_residuals, check_residuals
+export get_solution_error
 export get_moments, get_statistics, get_covariance, get_standard_deviation, get_variance, get_var, get_std, get_stdev, get_cov, var, std, stdev, cov, get_mean #, mean
 export get_autocorrelation, get_correlation, get_variance_decomposition, get_corr, get_autocorr, get_var_decomp, corr, autocorr
 export get_fevd, fevd, get_forecast_error_variance_decomposition, get_conditional_variance_decomposition
@@ -220,6 +222,7 @@ function plot_conditional_forecast  end
 function plot_model_estimates   end
 function plot_shock_decomposition   end
 function plot_solution  end
+function plot_solution_error  end
 function plot_conditional_variance_decomposition    end
 function plot_forecast_error_variance_decomposition end
 function plot_fevd  end
@@ -235,6 +238,7 @@ function plot_simulation!    end
 function plot_conditional_forecast!  end
 function plot_model_estimates!   end
 function plot_solution!  end
+function plot_solution_error!  end
 
 for f in (:plot_irf, :plot_solution, :plot_conditional_forecast, :plot_conditional_variance_decomposition, :plot_model_estimates)
     text = "`$f` requires the package `StatsPlots`: run `import StatsPlots` before the first plot (install it once with `using Pkg; Pkg.add(\"StatsPlots\")`). `?$f` shows all options once `StatsPlots` is loaded."
