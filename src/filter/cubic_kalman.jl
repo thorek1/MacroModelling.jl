@@ -323,7 +323,7 @@ function cubic_derived_matrices(S1, S2, Pm, nPast::Int, nExo::Int, na::Int)
     for i in 1:nPast, j in 1:i
         Wq[:, pair_index(i, j)] = (i == j ? 1 : 2) .* B2[:, pair_index(i, j)]
     end
-    Wl_t = [zeros(Tv, nPast, nPast) for _ in 1:ntail]
+    Wl_t = Matrix{Tv}[zeros(Tv, nPast, nPast) for _ in 1:ntail]
     for t in 1:ntail, k in 1:nPast
         Wl_t[t][:, k] = 2 .* B2[:, pair_index(k, nPast + t)]
     end
@@ -519,7 +519,7 @@ Preallocated buffers for `cubic_kalman_step!`. The step is called
 period, and it is entirely allocation-bound — it does a few hundred flops but
 allocated ~13 kB per call before these buffers existed.
 """
-function cubic_kalman_workspace(sys, Tv = eltype(sys.S1))
+function cubic_kalman_workspace(sys, ::Type{Tv} = eltype(sys.S1)) where Tv
     (; nr, nPast, na, ntail) = sys
     nP2 = nPast * nPast
     nq11, nq111 = sys.nq11, sys.nq111
@@ -855,7 +855,7 @@ function cubic_kalman_cotangents(sys)
     T = eltype(sys.S1)
     (; S1 = zeros(T, size(sys.S1)), S2 = zeros(T, size(sys.S2)), S3 = zeros(T, size(sys.S3)),
        M = zeros(T, size(sys.M)), mc = zeros(T, length(sys.mc)), V = zeros(T, size(sys.V)),
-       Wq = zeros(T, size(sys.Wq)), Wl_t = [zeros(T, size(w)) for w in sys.Wl_t],
+       Wq = zeros(T, size(sys.Wq)), Wl_t = Matrix{T}[zeros(T, size(w)) for w in sys.Wl_t],
        Bc = zeros(T, size(sys.Bc)), M2 = zeros(T, size(sys.M2)), M3 = zeros(T, size(sys.M3)),
        S2k2 = zeros(T, size(sys.S2k2)), S2k12 = zeros(T, size(sys.S2k12)),
        S3k3 = zeros(T, size(sys.S3k3)))
