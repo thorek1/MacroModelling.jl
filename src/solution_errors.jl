@@ -26,10 +26,9 @@
 # Largest number of nodes of the product rule that `:auto` selects.
 const LARGEST_AUTOMATIC_QUADRATURE = 729
 
-# Largest probability of next period shocks at which the equations may have no solution or
-# cannot be evaluated. This happens for extreme shocks, where the perturbation solution is
-# far off.
-const LARGEST_UNSOLVED_WEIGHT = 1e-2
+# Largest probability of next period shocks at which an equation cannot be evaluated. This
+# happens for extreme shocks, where the perturbation solution is far off.
+const LARGEST_LEFT_OUT_WEIGHT = 1e-2
 
 
 """
@@ -466,9 +465,7 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
             state = shift_state(state, present - state_levels(state, NSSS))
         end
 
-        unsolved_weight = 0.0
-
-        for (node, weight, next_level) in zip(nodes, weights, next_levels)
+        for (node, next_level) in zip(nodes, next_levels)
             next_state, solved = update(state, node)
             solved || break
 
@@ -481,11 +478,10 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
             # of the perturbation solution are used.
             if !solve_static!(next_level, present, node)
                 next_level .= state_levels(next_state, NSSS)
-                unsolved_weight += weight
             end
         end
 
-        solved && unsolved_weight <= LARGEST_UNSOLVED_WEIGHT || continue
+        solved || continue
 
         expectation!(out, present_levels) = begin
             fill!(out, 0.0)
@@ -504,7 +500,7 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
             end
 
             for k in eachindex(out)
-                out[k] = 1 - evaluated_weight[k] <= LARGEST_UNSOLVED_WEIGHT ? out[k] / evaluated_weight[k] : NaN
+                out[k] = 1 - evaluated_weight[k] <= LARGEST_LEFT_OUT_WEIGHT ? out[k] / evaluated_weight[k] : NaN
             end
 
             return out
@@ -649,7 +645,7 @@ The model is simulated with the solution of `algorithm`, starting from the non-s
 - $PARAMETERS®
 - $ALGORITHM®
 - `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to compute the errors (see [`plot_solution_error`](@ref)). With `:all` these are the equations with expectations, or all equations with `euler_errors = false`, without those which the solution solves exactly.
-- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations.
+- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations. Where these equations have no solution for the shocks of the next period, the values of the solution are used.
 - `dimensionless` [Default: `true`, Type: `Bool`]: errors that are free of units (the relative change of one variable with which the equation holds). With `false`, residuals of the equations.
 - `error_type` [Default: `:total`, Type: `Symbol`]: `:total`, `:approximation` (the error without risk), or `:risk` (the rest of the total error).
 - `periods` [Default: `1000`, Type: `Int`]: number of simulated states at which the errors are computed.
