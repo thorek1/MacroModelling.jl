@@ -26,9 +26,10 @@
 # Largest number of nodes of the product rule that `:auto` selects.
 const LARGEST_AUTOMATIC_QUADRATURE = 729
 
-# Largest probability of shocks at which the equations without expectations may have no
-# solution in the next period.
-const LARGEST_UNSOLVED_WEIGHT = 1e-6
+# Largest probability of next period shocks at which the equations may have no solution or
+# cannot be evaluated. This happens for extreme shocks, where the perturbation solution is
+# far off.
+const LARGEST_UNSOLVED_WEIGHT = 1e-2
 
 
 """
@@ -416,6 +417,7 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
     residuals = zeros(n_equations)
     expected = zeros(n_equations)
     next_levels = [similar(NSSS) for _ in nodes]
+    evaluated_weight = zeros(n_equations)
     no_shocks = zeros(length(nodes[1]))
     static_rows, static_columns = static
 
@@ -454,12 +456,22 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
 
         expectation!(out, present_levels) = begin
             fill!(out, 0.0)
+            fill!(evaluated_weight, 0.0)
 
             for (next_level, weight) in zip(next_levels, weights)
                 equations!(residuals, parameters, next_level, present_levels, past, no_shocks)
 
-                # out += weight * residuals
-                ℒ.axpy!(weight, residuals, out)
+                # Shocks at which an equation cannot be evaluated are left out.
+                for k in eachindex(out)
+                    isfinite(residuals[k]) || continue
+
+                    out[k] += weight * residuals[k]
+                    evaluated_weight[k] += weight
+                end
+            end
+
+            for k in eachindex(out)
+                out[k] = 1 - evaluated_weight[k] <= LARGEST_UNSOLVED_WEIGHT ? out[k] / evaluated_weight[k] : NaN
             end
 
             return out
