@@ -74,6 +74,8 @@ import PlotlyJS
         check_figures(plot_fevd(FS2000, show_plots = false), legend = true, bars = true)
         check_figures(plot_solution(FS2000, :k, show_plots = false), legend = true)
         check_figures(plot_conditional_forecast(FS2000, conditions, show_plots = false), legend = true)
+        check_figures(plot_solution_error(FS2000, :k, show_plots = false), legend = true)
+        check_figures(plot_solution_error!(FS2000, :k, algorithm = :second_order, show_plots = false), legend = true)
         check_figures(plot_model_estimates(FS2000, data_dates, show_plots = false), legend = true)
         check_figures(plot_model_estimates!(FS2000, data_dates, parameters = :alp => 0.3, show_plots = false), legend = true)
         check_figures(plot_shock_decomposition(FS2000, data, show_plots = false), legend = true, bars = true)

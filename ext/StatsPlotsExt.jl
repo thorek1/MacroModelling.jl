@@ -2,8 +2,8 @@ module StatsPlotsExt
 
 using MacroModelling
 
-import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®, filter_data_with_break_points, break_point_steady_states, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType, normalize_estimation_options
-import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS
+import MacroModelling: ParameterType, ℳ, Symbol_input, String_input, Tolerances, NsssTolerances, SolverTolerances, merge_calculation_options, MODEL®, DATA®, PARAMETERS®, ALGORITHM®, FILTER®, VARIABLES®, SMOOTH®, SHOW_PLOTS®, SAVE_PLOTS®, SAVE_PLOTS_NAME®, SAVE_PLOTS_FORMAT®, SAVE_PLOTS_PATH®, PLOTS_PER_PAGE®, MAX_ELEMENTS_PER_LEGENDS_ROW®, EXTRA_LEGEND_SPACE®, PLOT_ATTRIBUTES®, QME®, SYLVESTER®, LYAPUNOV®, TOLERANCES®, VERBOSE®, DATA_IN_LEVELS®, PERIODS®, SHOCKS®, SHOCK_SIZE®, NEGATIVE_SHOCK®, GENERALISED_IRF®, GENERALISED_IRF_WARMUP_ITERATIONS®, CONDITIONS_IN_LEVELS®, GENERALISED_IRF_DRAWS®, INITIAL_STATE®, IGNORE_OBC®, CONDITIONS®, SHOCK_CONDITIONS®, LEVELS®, LABEL®, RENAME_DICTIONARY®, STEADY_STATE_FUNCTION®, parse_shocks_input_to_index, parse_variables_input_to_index, replace_indices, replace_indices_special, filter_data_with_model, get_relevant_steady_states, replace_indices_in_symbol, parse_algorithm_to_state_update, girf, display_names, normalize_shocks_input, compute_irf_responses, compute_break_point_responses, parse_break_points, BreakPointType, PARAMETERS_OR_BREAK_POINTS®, PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®, filter_data_with_break_points, break_point_steady_states, process_ignore_obc_flag, adjust_generalised_irf_flag, process_shocks_input, normalize_presample_periods, trim_informative_sample, adjust_initial_state, SteadyStateFunctionType, normalize_estimation_options, solution_errors, dynamic_equation_variables, solution_error_equations, summarise_errors, parse_filter_term, expr_contains, invalidate_cache_validity!, fresh_workspaces
+import MacroModelling: DEFAULT_CACHING, DEFAULT_USE_WORKSPACES, DEFAULT_ALGORITHM, DEFAULT_FILTER_SELECTOR, DEFAULT_WARMUP_ITERATIONS, DEFAULT_VARIABLE_SELECTION, DEFAULT_SHOCK_SELECTION, DEFAULT_PRESAMPLE_PERIODS, DEFAULT_DATA_IN_LEVELS, DEFAULT_SHOCK_DECOMPOSITION_SELECTOR, DEFAULT_SMOOTH_SELECTOR, DEFAULT_LABEL, DEFAULT_SHOW_PLOTS, DEFAULT_SAVE_PLOTS, DEFAULT_SAVE_PLOTS_FORMAT, DEFAULT_SAVE_PLOTS_PATH, DEFAULT_PLOTS_PER_PAGE_SMALL, DEFAULT_TRANSPARENCY, DEFAULT_MAX_ELEMENTS_PER_LEGEND_ROW, DEFAULT_EXTRA_LEGEND_SPACE, DEFAULT_VERBOSE, DEFAULT_QME_ALGORITHM, DEFAULT_SYLVESTER_SELECTOR, DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR, DEFAULT_LYAPUNOV_ALGORITHM, DEFAULT_PLOT_ATTRIBUTES, DEFAULT_ARGS_AND_KWARGS_NAMES, DEFAULT_PLOTS_PER_PAGE_LARGE, DEFAULT_VARIABLES_EXCLUDING_AUX_AND_OBC, DEFAULT_PERIODS, DEFAULT_SHOCK_SIZE, DEFAULT_NEGATIVE_SHOCK, DEFAULT_GENERALISED_IRF, DEFAULT_GENERALISED_IRF_WARMUP, DEFAULT_GENERALISED_IRF_DRAWS, DEFAULT_INITIAL_STATE, DEFAULT_IGNORE_OBC, DEFAULT_PLOT_TYPE, DEFAULT_CONDITIONS_IN_LEVELS, DEFAULT_SIGMA_RANGE, DEFAULT_FONT_SIZE, DEFAULT_FORECAST_PERIODS, DEFAULT_EQUATION_SELECTION, DEFAULT_QUADRATURE_NODES, DEFAULT_DIMENSIONLESS_FLAG, DEFAULT_ERROR_TYPE, DEFAULT_EULER_ERRORS_FLAG, EXACT_SOLUTION_ERROR
 import DocStringExtensions: FIELDS, SIGNATURES, TYPEDEF, TYPEDSIGNATURES, TYPEDFIELDS
 import Random
 import LaTeXStrings
@@ -12,6 +12,7 @@ const irf_active_plot_container = Dict[]
 const conditional_forecast_active_plot_container = Dict[]
 const model_estimates_active_plot_container = Dict[]
 const solution_active_plot_container = Dict[]
+const solution_error_active_plot_container = Dict[]
 
 import StatsPlots
 import Showoff
@@ -21,9 +22,9 @@ import NLopt
 import Dates
 using DispatchDoctor
 
-import MacroModelling: plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_simulation, plot_solution, plot_girf, plot_conditional_forecast, plot_conditional_variance_decomposition, plot_forecast_error_variance_decomposition, plot_fevd, plot_model_estimates, plot_shock_decomposition, plotlyjs_backend, gr_backend, get_irf
+import MacroModelling: plot_irfs, plot_irf, plot_IRF, plot_simulations, plot_simulation, plot_solution, plot_solution_error, plot_girf, plot_conditional_forecast, plot_conditional_variance_decomposition, plot_forecast_error_variance_decomposition, plot_fevd, plot_model_estimates, plot_shock_decomposition, plotlyjs_backend, gr_backend, get_irf
 
-import MacroModelling: plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!
+import MacroModelling: plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simulations!, plot_simulation!, plot_conditional_forecast!, plot_model_estimates!, plot_solution!, plot_solution_error!
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -32,6 +33,14 @@ import MacroModelling: plot_irfs!, plot_irf!, plot_IRF!, plot_girf!, plot_simula
 
 const HIGHER_ORDER_ALGORITHMS = (:second_order, :pruned_second_order, :third_order, :pruned_third_order)
 const THIRD_ORDER_ALGORITHMS  = (:third_order, :pruned_third_order)
+
+# Names of the solution and of its relevant steady state in the legend
+const SOLUTION_LABELS = Dict(
+    :first_order            => ["1st order perturbation",           "Non-stochastic Steady State"],
+    :second_order           => ["2nd order perturbation",           "Stochastic Steady State (2nd order)"],
+    :pruned_second_order    => ["Pruned 2nd order perturbation",    "Stochastic Steady State (Pruned 2nd order)"],
+    :third_order            => ["3rd order perturbation",           "Stochastic Steady State (3rd order)"],
+    :pruned_third_order     => ["Pruned 3rd order perturbation",    "Stochastic Steady State (Pruned 3rd order)"])
 
 const TOL_DISPLAY_NAMES = Dict{Symbol,String}(
     :tol => "Tolerance",
@@ -4742,52 +4751,29 @@ function plot_solution(𝓂::ℳ,
 end
 
 
-# Helper function to generate plots from the solution container
-function plot_solution_from_container(;
-                                        show_plots::Bool = DEFAULT_SHOW_PLOTS,
-                                        save_plots::Bool = DEFAULT_SAVE_PLOTS,
-                                        save_plots_format::Symbol = DEFAULT_SAVE_PLOTS_FORMAT,
-                                        save_plots_name::Union{String, Symbol} = "solution",
-                                        save_plots_path::String = DEFAULT_SAVE_PLOTS_PATH,
-                                        plots_per_page::Int = DEFAULT_PLOTS_PER_PAGE_SMALL,
-                                        plot_attributes::Dict = Dict())
-    
-    if length(solution_active_plot_container) == 0
-        @warn "No solution data to plot. Call plot_solution first."
-        return []
-    end
-    
-    # Get first container element for model info
-    first_container = solution_active_plot_container[1]
-    model_name = first_container[:model_name]
-    
-    # Collect all unique states from containers
-    joint_states = OrderedSet{String}()
-    for container in solution_active_plot_container
-        push!(joint_states, string(apply_custom_name.(container[:state], Ref(Dict(container[:rename_dictionary])))))
-    end
-    
-    gr_back, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
-    
-    pal = build_extended_palette(attributes_redux)
-    
+# Compare the runs in the container of `plot_solution` or `plot_solution_error`. Returns the
+# differences, their annotation, the legend, and whether to show the table with the differences.
+# `further_inputs` are pairs of a key of the runs and its name in the annotation.
+function compare_solution_runs(container::Vector{Dict}, pal;
+                                duplicate_keys::Vector{Symbol},
+                                compared_keys::Union{Nothing,Vector{Symbol}} = nothing,
+                                further_inputs::Vector{Pair{Symbol,String}} = Pair{Symbol,String}[])
     # Create comparison of containers to detect differences
     # Keep relevant keys for comparison: model_name, state, parameters, algorithm, ignore_obc, label
     # Only compare if there are multiple containers
     diffdict = Dict{Symbol,Any}()
     
-    if length(solution_active_plot_container) > 1
-        check_and_remove_duplicate!(solution_active_plot_container,
-            [:parameters, :model_name, :algorithm, :ignore_obc, :tol])
+    if length(container) > 1
+        check_and_remove_duplicate!(container, duplicate_keys)
 
-        if length(solution_active_plot_container) == 0
-            diffdict[:label] = [solution_active_plot_container[1][:label]]
+        if length(container) == 0
+            diffdict[:label] = [container[1][:label]]
         else
-            diffdict = compute_diffdict(solution_active_plot_container, keys(solution_active_plot_container[end]))
+            diffdict = compute_diffdict(container, isnothing(compared_keys) ? keys(container[end]) : compared_keys)
         end
     else
         # For single container, create a diffdict with just the label
-        diffdict[:label] = [solution_active_plot_container[1][:label]]
+        diffdict[:label] = [container[1][:label]]
     end
     
     # Build annotation for relevant input differences
@@ -4821,21 +4807,27 @@ function plot_solution_from_container(;
         push!(annotate_diff_input, "Ignore OBC" => reduce(vcat, diffdict[:ignore_obc]))
     end
 
-    annotate_tol_diff!(annotate_diff_input, solution_active_plot_container)
+    for (key, name) in further_inputs
+        if haskey(diffdict, key)
+            push!(annotate_diff_input, name => reduce(vcat, diffdict[key]))
+        end
+    end
+
+    annotate_tol_diff!(annotate_diff_input, container)
 
     # Determine legend labels based on what differs
     # If more than one input differs (besides label), use custom labels from diffdict
-    len_diff = length(solution_active_plot_container)
+    len_diff = length(container)
     
-    any_custom_label = any([i != v[:label] for (i,v) in enumerate(solution_active_plot_container)])
+    any_custom_label = any([i != v[:label] for (i,v) in enumerate(container)])
 
     # Create legend with 2 columns so dynamics and steady state entries are side by side
     legend_plot = StatsPlots.plot(framestyle = :none, legend = :inside, legend_columns = 2) 
-    plt_lab_switch = should_use_label_switch(annotate_diff_input, solution_active_plot_container)
+    plt_lab_switch = should_use_label_switch(annotate_diff_input, container)
     if plt_lab_switch
         # Multiple differences - use custom labels or plot labels
-        for (i, container) in enumerate(solution_active_plot_container)
-            label_text = container[:label] isa String ? container[:label] : string(container[:label])
+        for (i, run) in enumerate(container)
+            label_text = run[:label] isa String ? run[:label] : string(run[:label])
             
             StatsPlots.plot!([NaN], 
                             color = pal[mod1(i, length(pal))],
@@ -4851,15 +4843,15 @@ function plot_solution_from_container(;
         legend_title_dynamics = any_custom_label ? nothing : length(annotate_diff_input) > 1 ? annotate_diff_input[2][1] : nothing
         legend_title_ss = legend_title_dynamics
         
-        for (i, container) in enumerate(solution_active_plot_container)
+        for (i, run) in enumerate(container)
             # For single difference, use the value of that difference as the label
             label_text = if any_custom_label
-                container[:label] isa String ? container[:label] : string(container[:label])
+                run[:label] isa String ? run[:label] : string(run[:label])
             elseif length(annotate_diff_input) > 1
                 val = annotate_diff_input[2][2][i]
                 val isa String ? val : String(Symbol(val))
             else
-                container[:algorithm_label]
+                run[:algorithm_label]
             end
             
             StatsPlots.plot!([NaN], 
@@ -4869,12 +4861,12 @@ function plot_solution_from_container(;
 
             # For single difference, use the value of that difference as the label
             label_text = if any_custom_label
-                (container[:label] isa String ? container[:label] : string(container[:label])) * " (relevant SS)"
+                (run[:label] isa String ? run[:label] : string(run[:label])) * " (relevant SS)"
             elseif length(annotate_diff_input) > 1
                 val = annotate_diff_input[2][2][i]
                 (val isa String ? val : String(Symbol(val))) * " (relevant SS)"
             else
-                container[:ss_label]
+                run[:ss_label]
             end
             
             StatsPlots.scatter!([NaN], 
@@ -4883,7 +4875,44 @@ function plot_solution_from_container(;
                                 label = label_text)
         end
     end
+
+    return diffdict, annotate_diff_input, legend_plot, plt_lab_switch || (any_custom_label && len_diff > 1)
+end
+
+
+# Helper function to generate plots from the solution container
+function plot_solution_from_container(;
+                                        show_plots::Bool = DEFAULT_SHOW_PLOTS,
+                                        save_plots::Bool = DEFAULT_SAVE_PLOTS,
+                                        save_plots_format::Symbol = DEFAULT_SAVE_PLOTS_FORMAT,
+                                        save_plots_name::Union{String, Symbol} = "solution",
+                                        save_plots_path::String = DEFAULT_SAVE_PLOTS_PATH,
+                                        plots_per_page::Int = DEFAULT_PLOTS_PER_PAGE_SMALL,
+                                        plot_attributes::Dict = Dict())
     
+    if length(solution_active_plot_container) == 0
+        @warn "No solution data to plot. Call plot_solution first."
+        return []
+    end
+    
+    # Get first container element for model info
+    first_container = solution_active_plot_container[1]
+    model_name = first_container[:model_name]
+    
+    # Collect all unique states from containers
+    joint_states = OrderedSet{String}()
+    for container in solution_active_plot_container
+        push!(joint_states, string(apply_custom_name.(container[:state], Ref(Dict(container[:rename_dictionary])))))
+    end
+    
+    gr_back, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
+    
+    pal = build_extended_palette(attributes_redux)
+    
+    # Compare the runs. Only compare if there are multiple containers
+    diffdict, annotate_diff_input, legend_plot, show_diff_table = compare_solution_runs(solution_active_plot_container, pal,
+        duplicate_keys = [:parameters, :model_name, :algorithm, :ignore_obc, :tol])
+
     # Collect all variables to plot across all containers
     all_vars = OrderedSet{String}()
     for container in solution_active_plot_container
@@ -5028,7 +5057,7 @@ function plot_solution_from_container(;
                     solution_active_plot_container[1][:model_name];
                     title_extra = state_string,
                     filename_extra = string(state_name),
-                    show_diff_table = plt_lab_switch || (any_custom_label && len_diff > 1),
+                    show_diff_table = show_diff_table,
                 )
             end
         end
@@ -5047,7 +5076,7 @@ function plot_solution_from_container(;
                 solution_active_plot_container[1][:model_name];
                 title_extra = state_string,
                 filename_extra = string(state_name),
-                show_diff_table = plt_lab_switch || (any_custom_label && len_diff > 1),
+                show_diff_table = show_diff_table,
                 is_tail = true,
             )
         end
@@ -5275,12 +5304,6 @@ function plot_solution!(𝓂::ℳ,
     end
 
     # Store data in container
-    labels = Dict(  :first_order            => ["1st order perturbation",           "Non-stochastic Steady State"],
-                    :second_order           => ["2nd order perturbation",           "Stochastic Steady State (2nd order)"],
-                    :pruned_second_order    => ["Pruned 2nd order perturbation",    "Stochastic Steady State (Pruned 2nd order)"],
-                    :third_order            => ["3rd order perturbation",           "Stochastic Steady State (3rd order)"],
-                    :pruned_third_order     => ["Pruned 3rd order perturbation",    "Stochastic Steady State (Pruned 3rd order)"])
-
     args_and_kwargs = Dict(:run_id => length(solution_active_plot_container) + 1,
                            :model_name => 𝓂.model_name,
                            :label => label,
@@ -5296,8 +5319,8 @@ function plot_solution!(𝓂::ℳ,
                            :has_impact => has_impact,
                            :vars_to_plot => vars_to_plot,
                            :full_SS_current => full_SS_current[indexin(sort(vcat(state, vars_to_plot)), 𝓂.constants.post_model_macro.var)],
-                           :algorithm_label => labels[algorithm][1],
-                           :ss_label => labels[algorithm][2],
+                           :algorithm_label => SOLUTION_LABELS[algorithm][1],
+                           :ss_label => SOLUTION_LABELS[algorithm][2],
                            :rename_dictionary => processed_rename_dictionary)
 
     push!(solution_active_plot_container, args_and_kwargs)
@@ -5313,6 +5336,473 @@ function plot_solution!(𝓂::ℳ,
                                          save_plots_path = save_plots_path,
                                          plots_per_page = plots_per_page,
                                          plot_attributes = plot_attributes)
+end
+
+
+
+# Equations in the plot titles have at most two lines of this length.
+const EQUATION_TITLE_LINE = 34
+
+# Title with the number (if there is only one) and the text of an equation, cut after two lines
+function equation_title(numbers::Vector{Int}, text::String)::String
+    title = (length(numbers) == 1 ? "($(only(numbers))) " : "") * text
+
+    length(title) <= EQUATION_TITLE_LINE && return title
+
+    line = first(title, EQUATION_TITLE_LINE)
+    space = findlast(' ', line)
+    line = isnothing(space) ? line : line[1:prevind(line, space)]
+
+    rest = lstrip(chop(title, head = length(line), tail = 0))
+
+    return line * (is_plotly_backend() ? "<br>" : "\n") * (length(rest) > EQUATION_TITLE_LINE ? first(rest, EQUATION_TITLE_LINE - 1) * "…" : rest)
+end
+
+# Text of an equation of `𝓂.equations.dynamic` with the names of the rename dictionary.
+function equation_text(equation::Expr, rename_dictionary::AbstractDict)::String
+    timings = Dict("₍₁₎" => "[1]", "₍₀₎" => "[0]", "₍₋₁₎" => "[-1]", "₍ₓ₎" => "[x]", "₍ₛₛ₎" => "[ss]")
+
+    rename(x) = x
+    rename(x::Expr) = Expr(x.head, rename.(x.args)...)
+    function rename(x::Symbol)
+        m = match(r"^(.*)(₍.*₎)$", string(x))
+        isnothing(m) && return Symbol(replace_indices_in_symbol(x))
+        name = apply_custom_name(Symbol(m.captures[1]), rename_dictionary)
+        return Symbol(replace_indices_in_symbol(name), timings[m.captures[2]])
+    end
+
+    # Names that are not valid identifiers print as `var"k[0]"`.
+    return replace(string(rename(equation)), r"var\"([^\"]*)\"" => s"\1")
+end
+
+# Positions of the selected equations in `get_dynamic_equations(𝓂)`.
+"""
+$(SIGNATURES)
+Plot the approximation error of the solution of the model around the relevant steady state (see [`plot_solution`](@ref) for the solution itself).
+
+A perturbation solution solves the equations of the model exactly only close to the non-stochastic steady state. Each plot shows for one equation how far the solution is from solving it, against the past value of the chosen state (defined in `state`). All other (non-chosen) states remain in the relevant steady state and there are no shocks in the present period. The first three plots show the largest, the mean and the median error over the equations which have a plot of their own (if there are several equations).
+
+By default (`euler_errors = true`) the plots show Euler errors: the errors of the equations with expectations. The solution gives as many variables as there are such equations, as a policy function, and all other variables of the present and the next period follow exactly from the equations without expectations (for example capital from the resource constraint). At extreme shocks of the next period these equations can have no solution. The values of the solution are used there. With `euler_errors = false` all variables come from the solution, which then solves the equations without expectations only approximately as well, and these are shown too.
+
+The present variables and those of the next period follow from the solution. The residual of an equation is what is left of it (written as an expression that is equal to 0), with the expectation over the shocks of the next period taken by numerical integration (see `quadrature_nodes`).
+
+By default (`dimensionless = true`) the error is free of units (Judd, 1992): it is the relative change of one variable of the present period with which the equation holds, with the variables of the next period unchanged. This variable is the one with the largest effect on the equation at the steady state and is named on the y-axis. For an Euler equation in consumption it is the usual error in consumption units. An error of 0.01 says that this variable is off by 1 %. For variables that are 0 in the steady state (and for the auxiliary variables of occasionally binding constraints) the change is in levels. With `dimensionless = false` the plots show the residuals in the units of the equations.
+
+The plots show the logarithm to base 10 of the absolute value: -2 is an error of 1 %, -4 one of 0.01 %. Errors below $(EXACT_SOLUTION_ERROR) are rounding errors and shown at this value. A sharp dip marks a state where the error changes its sign.
+
+The total error (`error_type = :total`) has two parts. The approximation error (`error_type = :approximation`) is the error without risk: there are no shocks in the next period and the solution is used without its risk terms. The error due to risk (`error_type = :risk`) is the rest. Add parts to a plot with [`plot_solution_error!`](@ref). The parts have a sign and add up to the total, while the plots show absolute values. For second and third order solutions the parts are not available with occasionally binding constraints enforced.
+
+A dot shows the error of each solution at its relevant steady state, at $(EXACT_SOLUTION_ERROR) where the solution is exact there. For the chosen state in case of pruned solutions see [`plot_solution`](@ref).
+
+If the model contains occasionally binding constraints and `ignore_obc = false` they are enforced with a piecewise perturbation solution of the order of `algorithm`. The errors then contain the risk that a constraint binds in the next period, which the piecewise solution does not take into account. With `ignore_obc = true` the errors are those of the equations with the constraints, under a solution that ignores them.
+
+# Arguments
+- $MODEL®
+- `state` [Type: `Union{Symbol,String}`]: state variable to be shown on x-axis.
+# Keyword Arguments
+- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `euler_errors = true` a variable or shock selects only equations with expectations. With `:all`, these are the equations with expectations (all equations with `euler_errors = false`), and equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
+- $ALGORITHM®
+- `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
+- `error_type` [Default: `:total`, Type: `Symbol`]: part of the error to show. `:total`, `:approximation` (the error without risk), or `:risk` (the rest of the total error). See [`plot_solution_error`](@ref).
+- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations, and show only those equations.
+- `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
+- `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
+- $PARAMETERS®
+- $STEADY_STATE_FUNCTION®
+- $IGNORE_OBC®
+- $SHOW_PLOTS®
+- $SAVE_PLOTS®
+- $SAVE_PLOTS_FORMAT®
+- $SAVE_PLOTS_PATH®
+- $(SAVE_PLOTS_NAME®("solution_error"))
+- `plots_per_page` [Default: `6`, Type: `Int`]: how many plots to show per page
+- $PLOT_ATTRIBUTES®
+- $RENAME_DICTIONARY®
+- `label` [Default: `1`, Type: `Union{Real, String, Symbol}`]: label to attribute to this function call in the plots.
+- $QME®
+- $SYLVESTER®
+- $LYAPUNOV®
+- $TOLERANCES®
+- $VERBOSE®
+
+# Returns
+- `Vector{Plot}` of individual plots
+
+# Examples
+```julia
+using MacroModelling, StatsPlots
+
+@model RBC_CME begin
+    y[0]=A[0]*k[-1]^alpha
+    1/c[0]=beta*1/c[1]*(alpha*A[1]*k[0]^(alpha-1)+(1-delta))
+    1/c[0]=beta*1/c[1]*(R[0]/Pi[+1])
+    R[0] * beta =(Pi[0]/Pibar)^phi_pi
+    A[0]*k[-1]^alpha=c[0]+k[0]-(1-delta*z_delta[0])*k[-1]
+    z_delta[0] = 1 - rho_z_delta + rho_z_delta * z_delta[-1] + std_z_delta * delta_eps[x]
+    A[0] = 1 - rhoz + rhoz * A[-1]  + std_eps * eps_z[x]
+end
+
+@parameters RBC_CME begin
+    alpha = .157
+    beta = .999
+    delta = .0226
+    Pibar = 1.0008
+    phi_pi = 1.5
+    rhoz = .9
+    std_eps = .0068
+    rho_z_delta = .9
+    std_z_delta = .005
+end
+
+plot_solution_error(RBC_CME, :k)
+
+# only the equations with consumption in the next period
+plot_solution_error(RBC_CME, :k, equations = "c[1]")
+```
+"""
+function plot_solution_error(𝓂::ℳ,
+                        state::Union{Symbol,String};
+                        label::Union{Real, String, Symbol} = DEFAULT_LABEL,
+                        kwargs...)
+    # Start from an empty container, then plot as `plot_solution_error!` does.
+    empty!(solution_error_active_plot_container)
+
+    return plot_solution_error!(𝓂, state; label = label, kwargs...)
+end
+
+
+"""
+$(SIGNATURES)
+Add the approximation error of another solution to the previous plot of [`plot_solution_error`](@ref), for example of another solution algorithm, other parameters, or another model. See [`plot_solution_error`](@ref) for the definition of the error.
+
+Errors of the same equation are shown in the same plot, also if the equation is part of different models.
+
+# Arguments
+- $MODEL®
+- `state` [Type: `Union{Symbol,String}`]: state variable to be shown on x-axis.
+# Keyword Arguments
+- `equations` [Default: `:all`, Type: `Union{Symbol, String, Int, AbstractVector{Int}}`]: equations for which to show the errors. Numbers are the positions in the output of [`get_dynamic_equations`](@ref). A variable or shock selects the equations that contain it, with a time index only those with this timing (e.g. `:c` or `"c[1]"`). With `euler_errors = true` a variable or shock selects only equations with expectations. With `:all`, these are the equations with expectations (all equations with `euler_errors = false`), and equations that the solution solves exactly (errors below $(EXACT_SOLUTION_ERROR) at all states) are not shown.
+- $ALGORITHM®
+- `σ` [Default: `2`, Type: `Union{Int64,Float64}`]: defines the range of the state variable around the (non) stochastic steady state in standard deviations. E.g. a value of 2 means that the errors are plotted for values of the state variable of the (non) stochastic steady state +/- 2 standard deviations.
+- `error_type` [Default: `:total`, Type: `Symbol`]: part of the error to show. `:total`, `:approximation` (the error without risk), or `:risk` (the rest of the total error). See [`plot_solution_error`](@ref).
+- `euler_errors` [Default: `true`, Type: `Bool`]: compute the variables which the equations without expectations determine exactly, so that the whole error is in the equations with expectations, and show only those equations.
+- `dimensionless` [Default: `true`, Type: `Bool`]: show errors that are free of units (the relative change of one variable with which the equation holds). With `false`, show the residuals of the equations (see [`plot_solution_error`](@ref)).
+- `quadrature_nodes` [Default: `:auto`, Type: `Union{Symbol, Int}`]: number of Gauss-Hermite nodes per shock for the expectation over the shocks of the next period. The number of evaluations is `quadrature_nodes` to the power of the number of shocks. With `:auto` this number is at most 729 for up to 6 shocks (3 to 15 nodes per shock), and for more shocks (`n`) a rule with `2n² + 1` nodes is used, which is exact for polynomials of degree 5.
+- $PARAMETERS®
+- $STEADY_STATE_FUNCTION®
+- $IGNORE_OBC®
+- $SHOW_PLOTS®
+- $SAVE_PLOTS®
+- $SAVE_PLOTS_FORMAT®
+- $SAVE_PLOTS_PATH®
+- $(SAVE_PLOTS_NAME®("solution_error"))
+- `plots_per_page` [Default: `6`, Type: `Int`]: how many plots to show per page
+- $PLOT_ATTRIBUTES®
+- $RENAME_DICTIONARY®
+- $LABEL®
+- $QME®
+- $SYLVESTER®
+- $LYAPUNOV®
+- $TOLERANCES®
+- $VERBOSE®
+
+# Returns
+- `Vector{Plot}` of individual plots
+
+# Examples
+```julia
+using MacroModelling, StatsPlots
+
+@model RBC_CME begin
+    y[0]=A[0]*k[-1]^alpha
+    1/c[0]=beta*1/c[1]*(alpha*A[1]*k[0]^(alpha-1)+(1-delta))
+    1/c[0]=beta*1/c[1]*(R[0]/Pi[+1])
+    R[0] * beta =(Pi[0]/Pibar)^phi_pi
+    A[0]*k[-1]^alpha=c[0]+k[0]-(1-delta*z_delta[0])*k[-1]
+    z_delta[0] = 1 - rho_z_delta + rho_z_delta * z_delta[-1] + std_z_delta * delta_eps[x]
+    A[0] = 1 - rhoz + rhoz * A[-1]  + std_eps * eps_z[x]
+end
+
+@parameters RBC_CME begin
+    alpha = .157
+    beta = .999
+    delta = .0226
+    Pibar = 1.0008
+    phi_pi = 1.5
+    rhoz = .9
+    std_eps = .0068
+    rho_z_delta = .9
+    std_z_delta = .005
+end
+
+plot_solution_error(RBC_CME, :k)
+
+plot_solution_error!(RBC_CME, :k, algorithm = :second_order)
+```
+"""
+function plot_solution_error!(𝓂::ℳ,
+                        state::Union{Symbol,String};
+                        equations::Union{Symbol,String,Int,AbstractVector{Int}} = DEFAULT_EQUATION_SELECTION,
+                        algorithm::Symbol = DEFAULT_ALGORITHM,
+                        σ::Union{Int64,Float64} = DEFAULT_SIGMA_RANGE,
+                        quadrature_nodes::Union{Symbol,Int} = DEFAULT_QUADRATURE_NODES,
+                        dimensionless::Bool = DEFAULT_DIMENSIONLESS_FLAG,
+                        error_type::Symbol = DEFAULT_ERROR_TYPE,
+                        euler_errors::Bool = DEFAULT_EULER_ERRORS_FLAG,
+                        parameters::ParameterType = nothing,
+                        steady_state_function::SteadyStateFunctionType = missing,
+                        ignore_obc::Bool = DEFAULT_IGNORE_OBC,
+                        label::Union{Real, String, Symbol} = length(solution_error_active_plot_container) + 1,
+                        show_plots::Bool = DEFAULT_SHOW_PLOTS,
+                        save_plots::Bool = DEFAULT_SAVE_PLOTS,
+                        save_plots_format::Symbol = DEFAULT_SAVE_PLOTS_FORMAT,
+                        save_plots_name::Union{String, Symbol} = "solution_error",
+                        save_plots_path::String = DEFAULT_SAVE_PLOTS_PATH,
+                        plots_per_page::Int = DEFAULT_PLOTS_PER_PAGE_SMALL,
+                        rename_dictionary::AbstractDict{<:Union{Symbol, String}, <:Union{Symbol, String}} = Dict{Symbol, String}(),
+                        plot_attributes::Dict = Dict(),
+                        verbose::Bool = DEFAULT_VERBOSE,
+                        tol::Tolerances = Tolerances(),
+                        quadratic_matrix_equation_algorithm::Symbol = DEFAULT_QME_ALGORITHM,
+                        sylvester_algorithm::Union{Symbol,Vector{Symbol},Tuple{Symbol,Vararg{Symbol}}} = DEFAULT_SYLVESTER_SELECTOR(𝓂),
+                        lyapunov_algorithm::Symbol = DEFAULT_LYAPUNOV_ALGORITHM,
+                        caching::Bool = DEFAULT_CACHING,
+                        use_workspaces::Bool = DEFAULT_USE_WORKSPACES)
+    if !caching invalidate_cache_validity!(𝓂) end
+    orig_ws = 𝓂.workspaces
+    if !use_workspaces 𝓂.workspaces = fresh_workspaces(orig_ws) end
+
+    opts = merge_calculation_options(tol = tol, verbose = verbose,
+                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                        sylvester_algorithm² = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1],
+                        sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
+                        lyapunov_algorithm = lyapunov_algorithm)
+
+    warn_irrelevant_tol(tol, algorithm; needs_covariance = true)
+
+    T = 𝓂.constants.post_model_macro
+
+    state = state isa Symbol ? state : state |> Meta.parse |> replace_indices
+
+    @assert state ∈ T.past_not_future_and_mixed "Invalid state. Choose one from:"*repr(replace_indices_in_symbol.(T.past_not_future_and_mixed))
+
+    @assert haskey(SOLUTION_LABELS, algorithm) "Invalid algorithm. Choose one of: :third_order, :pruned_third_order, :second_order, :pruned_second_order, :first_order"
+
+    @assert error_type ∈ [:total, :approximation, :risk] "Invalid error type. Choose one of: :total, :approximation, :risk"
+
+    equation_numbers = solution_error_equations(equations, euler_errors, 𝓂)
+
+    ignore_obc, _ = process_ignore_obc_flag(ignore_obc, 𝓂)
+
+    solve!(𝓂, opts = opts, algorithm = algorithm, dynamics = true, parameters = parameters, steady_state_function = steady_state_function)
+
+    standard_deviation = get_moments(𝓂,
+                            derivatives = false,
+                            non_stochastic_steady_state = false,
+                            variables = state,
+                            quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                            sylvester_algorithm = sylvester_algorithm,
+                            lyapunov_algorithm = lyapunov_algorithm,
+                            tol = tol,
+                            verbose = verbose,
+                            caching = caching,
+                            use_workspaces = use_workspaces)[:standard_deviation] |> only
+
+    relevant_SS, _, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
+
+    state_selector = state .== T.var
+
+    # The last value is the relevant steady state.
+    state_deviations = [collect(range(-standard_deviation, standard_deviation, 100)) * σ; 0.0]
+
+    past_states = map(state_deviations) do x
+        if algorithm == :pruned_second_order
+            [state_selector * x, -SSS_delta]
+        elseif algorithm == :pruned_third_order
+            [state_selector * x, -SSS_delta, zero(SSS_delta)]
+        else
+            state_selector * x - SSS_delta
+        end
+    end
+
+    errors_of(risk) = solution_errors(𝓂, algorithm, past_states, euler_errors = euler_errors, dimensionless = dimensionless, risk = risk, ignore_obc = ignore_obc, quadrature_nodes = quadrature_nodes, opts = opts)[equation_numbers, :]
+
+    errors = error_type == :total ? errors_of(true) :
+                error_type == :approximation ? errors_of(false) :
+                    errors_of(true) - errors_of(false)
+
+    n_missing = count(i -> any(isnan, errors[:, i]), axes(errors, 2))
+
+    if n_missing > 0
+        @warn "The error cannot be computed for $n_missing of $(size(errors, 2)) values of $(replace_indices_in_symbol(state)), because there is no solution or an equation cannot be evaluated. They are missing in the plots."
+    end
+
+    shown = equations == :all ? [any(e -> abs(e) > EXACT_SOLUTION_ERROR, row) for row in eachrow(errors)] : trues(length(equation_numbers))
+
+    processed_rename_dictionary = process_rename_dictionary(rename_dictionary, 𝓂)
+
+    # Labels of the y-axes of the equations
+    error_labels = if dimensionless
+        variables, relative = dynamic_equation_variables(𝓂, 𝓂.caches.non_stochastic_steady_state)
+        map(equation_numbers) do i
+            isempty(variables[i]) && return "log₁₀ error"
+            v = first(variables[i])
+            name = replace_indices_in_symbol(apply_custom_name(T.var[v], Dict(processed_rename_dictionary)))
+            relative[v] ? "log₁₀ |Δ$name / $name|" : "log₁₀ |Δ$name|"
+        end
+    else
+        fill("log₁₀ residual", length(equation_numbers))
+    end
+
+    push!(solution_error_active_plot_container,
+            Dict(:run_id => length(solution_error_active_plot_container) + 1,
+                 :model_name => 𝓂.model_name,
+                 :label => label,
+                 :state => state,
+                 :state_name => string(apply_custom_name(state, Dict(processed_rename_dictionary))),
+                 :state_values => relevant_SS[findfirst(state_selector)] .+ state_deviations,
+                 :equations => string(equations),
+                 :algorithm => algorithm,
+                 :σ => σ,
+                 :quadrature_nodes => quadrature_nodes,
+                 :dimensionless => dimensionless,
+                 :error_labels => error_labels,
+                 :parameters => Dict(𝓂.constants.post_complete_parameters.parameters .=> 𝓂.parameter_values),
+                 :ignore_obc => ignore_obc,
+                 :tol => tol_to_dict(tol, algorithm; needs_covariance = true),
+                 :equation_numbers => equation_numbers,
+                 :equation_texts => [equation_text(𝓂.equations.dynamic[i], Dict(processed_rename_dictionary)) for i in equation_numbers],
+                 :shown => shown,
+                 :errors => errors,
+                 :error_type => error_type,
+                 :euler_errors => euler_errors,
+                 :algorithm_label => SOLUTION_LABELS[algorithm][1],
+                 :ss_label => SOLUTION_LABELS[algorithm][2],
+                 :rename_dictionary => processed_rename_dictionary))
+
+    if !use_workspaces 𝓂.workspaces = orig_ws end
+
+    return plot_solution_error_from_container(;
+                                         show_plots = show_plots,
+                                         save_plots = save_plots,
+                                         save_plots_format = save_plots_format,
+                                         save_plots_name = save_plots_name,
+                                         save_plots_path = save_plots_path,
+                                         plots_per_page = plots_per_page,
+                                         plot_attributes = plot_attributes)
+end
+
+
+# Generate the plots from the container of `plot_solution_error`
+function plot_solution_error_from_container(;
+                                        show_plots::Bool,
+                                        save_plots::Bool,
+                                        save_plots_format::Symbol,
+                                        save_plots_name::Union{String, Symbol},
+                                        save_plots_path::String,
+                                        plots_per_page::Int,
+                                        plot_attributes::Dict)
+    # Plotly needs more room between the rows for the x labels and the titles of two lines.
+    if is_plotly_backend()
+        plot_attributes = merge(Dict(:top_margin => 7 * StatsPlots.Plots.mm, :bottom_margin => 8 * StatsPlots.Plots.mm), plot_attributes)
+    end
+
+    _, attributes, attributes_redux = setup_plot_attributes(plot_attributes)
+
+    pal = build_extended_palette(attributes_redux)
+
+    diffdict, annotate_diff_input, legend_plot, show_diff_table = compare_solution_runs(solution_error_active_plot_container, pal,
+        duplicate_keys = [:parameters, :model_name, :algorithm, :ignore_obc, :tol, :state, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type, :euler_errors],
+        compared_keys = [:run_id, :state, :parameters, :rename_dictionary, :σ, :equations, :quadrature_nodes, :dimensionless, :error_type, :euler_errors],
+        further_inputs = [:σ => "State range (σ)", :equations => "Equations", :quadrature_nodes => "Quadrature nodes", :dimensionless => "Dimensionless", :error_type => "Error type", :euler_errors => "Euler errors"])
+
+    return_plots = []
+
+    state_names = unique(run[:state_name] for run in solution_error_active_plot_container)
+
+    for state_name in state_names
+        runs = [(i, run) for (i, run) in enumerate(solution_error_active_plot_container) if run[:state_name] == state_name]
+
+        # One plot per equation, and plots of the largest, mean and median error if there are several equations.
+        equation_panels = String[]
+        for (_, run) in runs
+            union!(equation_panels, run[:equation_texts][run[:shown]])
+        end
+        panels = Union{Symbol,String}[equation_panels;]
+        if any(length(run[:equation_texts]) > 1 for (_, run) in runs)
+            prepend!(panels, [:largest, :mean, :median])
+        end
+
+        state_string = replace_indices_in_symbol(Symbol(state_name))
+
+        # A part of the error is named in the title if all lines of the plot show it.
+        error_types = unique(run[:error_type] for (_, run) in runs)
+        type_string = error_types == [:approximation] ? " Approximation error" : error_types == [:risk] ? " Error due to risk" : ""
+        pp = []
+        pane = 1
+
+        for (k, panel) in enumerate(panels)
+            numbers = [n for (_, run) in runs for (n, t) in zip(run[:equation_numbers], run[:equation_texts]) if t == panel] |> unique
+
+            y_labels = if panel isa Symbol
+                [run[:dimensionless] ? "log₁₀ error" : "log₁₀ residual" for (_, run) in runs]
+            else
+                [run[:error_labels][findfirst(==(panel), run[:equation_texts])] for (_, run) in runs if panel in run[:equation_texts]]
+            end
+            y_label = allequal(y_labels) ? first(y_labels) : "log₁₀ error"
+
+            title = panel == :largest ? "Largest error" : panel == :mean ? "Mean error" : panel == :median ? "Median error" : equation_title(numbers, panel)
+
+            Pl = StatsPlots.plot(title = title, xlabel = state_string * "₍₋₁₎", ylabel = y_label)
+
+            series = Tuple{Int,Vector{Float64},Vector{Float64}}[]
+
+            for (i, run) in runs
+                error = if panel isa Symbol
+                    # Over the equations which have a plot of their own
+                    rows = findall(in(equation_panels), run[:equation_texts])
+                    summarise_errors(run[:errors][isempty(rows) ? Colon() : rows, :], panel)
+                else
+                    row = findfirst(==(panel), run[:equation_texts])
+                    isnothing(row) && continue
+                    run[:errors][row, :]
+                end
+
+                push!(series, (i, run[:state_values], log10.(max.(abs.(error), EXACT_SOLUTION_ERROR))))
+            end
+
+            for (i, state_values, log_error) in series
+                # The last value is the relevant steady state. The line goes through it, also where
+                # the solution is exact there.
+                order = filter(j -> j < length(state_values) || !isnan(log_error[j]), sortperm(state_values))
+
+                StatsPlots.plot!(state_values[order], log_error[order], color = pal[mod1(i, length(pal))], label = "")
+            end
+
+            # Dots on top of all lines
+            for (i, state_values, log_error) in series
+                StatsPlots.scatter!(state_values[end:end], log_error[end:end], color = pal[mod1(i, length(pal))], label = "")
+            end
+
+            push!(pp, Pl)
+
+            if k % plots_per_page == 0 || k == length(panels)
+                pane = assemble_and_emit_page!(
+                    return_plots, pp, legend_plot,
+                    annotate_diff_input, diffdict,
+                    attributes, attributes_redux,
+                    pane, length(panels), plots_per_page,
+                    show_plots, save_plots, save_plots_path, save_plots_name, save_plots_format,
+                    solution_error_active_plot_container[1][:model_name];
+                    title_extra = (length(state_names) > 1 ? " State: " * state_string : "") * type_string,
+                    filename_extra = state_string,
+                    show_diff_table = show_diff_table,
+                )
+            end
+        end
+    end
+
+    return return_plots
 end
 
 
