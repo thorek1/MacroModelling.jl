@@ -166,16 +166,27 @@ using DelimitedFiles: readdlm
         # break points with several values are in a table, so that the legend stays small
         @test !any(series -> contains(string(series[:label]), '\n'), comparison[1].series_list)
         @test any(subplot -> subplot[:title] == "Relevant Input Differences", comparison[1].subplots)
-        # the legend explains the steady state lines
+        # the run without break points has a flat steady state, so each run has its line
         labels = [string(series[:label]) for series in comparison[1].series_list]
-        @test count(==("Steady state"), labels) == 1
+        @test "Steady state 1" in labels && "Steady state 2" in labels
+        @test !("Steady state" in labels)
+        # break points which leave the steady state as it is: one line for both runs
+        plot_irf(𝓂, show_plots = false)
+        same_steady_state = plot_irf!(𝓂, parameters = Dict(5 => :std_z => 0.02), show_plots = false)
+        @test count(==("Steady state"), [string(series[:label]) for series in same_steady_state[1].series_list]) == 1
         # runs with different steady state lines each have one in their colour
+        plot_irf(𝓂, parameters = break_points, show_plots = false)
         two_breaks = plot_irf!(𝓂, parameters = Dict(10 => :α => 0.48), show_plots = false)
         labels = [string(series[:label]) for series in two_breaks[1].series_list]
-        @test "Steady state 2" in labels && "Steady state 3" in labels
+        @test "Steady state 1" in labels && "Steady state 2" in labels
         @test !("Steady state" in labels)
         @test length(plot_irf!(𝓂, parameters = Dict(0 => :α => 0.48, 5 => :α => 0.5), show_plots = false)) == 1
-        @test length(plot_irf!(𝓂, parameters = break_points, shock_size = 2, plot_type = :stack, show_plots = false)) == 1
+        plot_irf(𝓂, show_plots = false)
+        stacked = plot_irf!(𝓂, parameters = break_points, plot_type = :stack, show_plots = false)
+        @test "Steady state 2" in [string(series[:label]) for series in stacked[1].series_list]
+        # a line which steps has two points per period after the first
+        periods = 40 + 15 # horizon and last break point
+        @test any(series -> length(series[:y]) == 2 * periods - 1, stacked[1].subplots[1].series_list)
         @test length(plot_simulation(𝓂, parameters = break_points, show_plots = false)) == 1
     end
 end
@@ -581,12 +592,16 @@ end
         options = (algorithm = algorithm, show_plots = false)
 
         decomposition = plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...)
-        # the bars start at the steady state before the breaks, which the legend says
-        @test "Steady state before breaks" in [string(series[:label]) for series in decomposition[1].series_list]
+        # the bars start at the steady state before the breaks, and the steady state steps
+        labels = [string(series[:label]) for series in decomposition[1].series_list]
+        @test "Steady state before breaks" in labels && "Steady state" in labels
+        consumption = first(subplot for subplot in decomposition[1].subplots if subplot[:title] == "c")
+        periods = size(data, 2) + 5
+        @test any(series -> length(series[:y]) == 2 * periods - 1, consumption.series_list)
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shocks = :eps_z, shock_decomposition = true, options...))
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = false, presample_periods = 3, options...))
         comparison = plot_model_estimates!(𝓂, data; forecast_periods = 5, options...)
-        @test "Steady state" in [string(series[:label]) for series in comparison[1].series_list]
+        @test "Steady state 2" in [string(series[:label]) for series in comparison[1].series_list]
 
         # given shocks instead of a filter, and the band of the measurement error around the data
         @test !isempty(plot_model_estimates(𝓂, data, shocks, 0.01; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...))
