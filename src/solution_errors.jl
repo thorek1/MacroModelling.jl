@@ -108,7 +108,12 @@ expectation_equations(𝓂::ℳ)::Vector{Int} = findall(equation -> any(s -> end
         name, pattern = parse_filter_term(equations)
         selected = findall(equation -> expr_contains(equation, name, pattern), dynamic)
         @assert !isempty(selected) "No equation contains $equations. Use `get_dynamic_equations` to list the equations."
-        return selected
+        euler_errors || return selected
+
+        # Equations without expectations are solved exactly for Euler errors.
+        with_expectations = intersect(selected, expectation_equations(𝓂))
+        @assert !isempty(with_expectations) "No equation with expectations contains $equations. Use `euler_errors = false`."
+        return with_expectations
     end
 
     selected = unique(vcat(equations))

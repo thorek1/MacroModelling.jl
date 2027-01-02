@@ -263,7 +263,9 @@ Random.seed!(1)
 
     plot_solution_error(Smets_Wouters_2007, :y, equations = "xi[1]")
 
-    plot_solution_error!(FS2000, :y, equations = :y)
+    # y is in no equation with expectations
+    @test_throws AssertionError plot_solution_error!(FS2000, :y, equations = :y)
+    plot_solution_error!(FS2000, :y, equations = :y, euler_errors = false)
 
 
     # tol-only and tol-varying tests (struct and NamedTuple formulations)
