@@ -166,7 +166,8 @@ end
 
 
 # Solves the equations `rows` for the variables `columns` of `levels` by Newton's method.
-# The jacobian is computed again only if the convergence is slow.
+# The jacobian is computed again only if the convergence is slow. Returns `false` and
+# leaves `levels` unspecified if there is no convergence.
 @unstable function solve_static_equations!(levels::Vector{Float64},
                                             equations!::Function,
                                             parameters::Vector{Float64},
@@ -177,29 +178,41 @@ end
                                             residuals::Vector{Float64})::Bool
     isempty(rows) && return true
 
-    values(x) = begin
-        levels[columns] = x
+    # Residuals of the equations `rows` at the values `x` of the variables `columns`.
+    function values!(out, x)
+        levels[columns] .= x
         equations!(residuals, parameters, levels, levels, past, shocks)
-        residuals[rows]
+
+        return @views out .= residuals[rows]
     end
 
     x = levels[columns]
-    f = values(x)
+    f = values!(similar(x), x)
+    shifted = similar(x)
+    trial = similar(x)
+    step = similar(x)
+    jacobian = zeros(length(rows), length(columns))
     factor = nothing
     new_jacobian = false
+    converged = false
 
-    for _ in 1:100
+    for _ in 1:50
         all(isfinite, f) || return false
-        all(iszero, f) && break
+
+        if all(iszero, f)
+            converged = true
+            break
+        end
 
         if isnothing(factor)
-            jacobian = zeros(length(rows), length(columns))
+            shifted .= x
 
             for j in eachindex(columns)
-                shifted = copy(x)
                 h = 1e-7 * max(abs(x[j]), 1.0)
-                shifted[j] += h
-                jacobian[:, j] = (values(shifted) - f) / h
+                shifted[j] = x[j] + h
+                column = values!(view(jacobian, :, j), shifted)
+                column .= (column .- f) ./ h
+                shifted[j] = x[j]
             end
 
             factor = ℒ.lu(jacobian, check = false)
@@ -207,38 +220,51 @@ end
             new_jacobian = true
         end
 
-        step = factor \ f
+        ℒ.ldiv!(step, factor, f)
 
-        if all(j -> abs(step[j]) <= 1e-10 * max(abs(x[j]), 1.0), eachindex(step))
-            x -= step
+        if is_negligible(step, x)
+            x .-= step
+            converged = true
             break
         end
 
-        trial = values(x - step)
+        trial .= x .- step
+        value = values!(similar(x), trial)
 
-        if all(isfinite, trial) && ℒ.norm(trial) < ℒ.norm(f) / 2
-            x -= step
-            f = trial
+        if all(isfinite, value) && ℒ.norm(value) < ℒ.norm(f) / 2
+            x .= trial
+            f = value
             new_jacobian = false
         elseif new_jacobian
             # Take a shorter step.
-            fraction = 0.5
+            fraction = 1.0
 
-            while !(all(isfinite, trial) && ℒ.norm(trial) < ℒ.norm(f))
-                fraction > 1e-8 || return false
-                trial = values(x - fraction * step)
+            while !(all(isfinite, value) && ℒ.norm(value) < ℒ.norm(f))
+                fraction > 1e-3 || return false
                 fraction /= 2
+                trial .= x .- fraction .* step
+                values!(value, trial)
             end
 
-            x -= 2 * fraction * step
-            f = values(x)
+            x .= trial
+            f = value
             factor = nothing
         else
             factor = nothing
         end
     end
 
-    levels[columns] = x
+    levels[columns] .= x
+
+    return converged
+end
+
+
+# Whether the step of Newton's method is too small to change the values `x`.
+function is_negligible(step::Vector{Float64}, x::Vector{Float64})::Bool
+    for (s, v) in zip(step, x)
+        abs(s) <= 1e-10 * max(abs(v), 1.0) || return false
+    end
 
     return true
 end
@@ -431,7 +457,11 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
         present = state_levels(state, NSSS)
 
         if !isempty(static_rows)
-            solve_static!(present, past, no_shocks) || continue
+            if !solve_static!(present, past, no_shocks)
+                # Start again from the values of the previous period.
+                present[static_columns] .= view(past, static_columns)
+                solve_static!(present, past, no_shocks) || continue
+            end
             # The next period starts from the exact values.
             state = shift_state(state, present - state_levels(state, NSSS))
         end
@@ -443,9 +473,12 @@ state_levels(states::Vector{Vector{Float64}}, NSSS::Vector{Float64}) = sum(state
             solved || break
 
             next_level .= state_levels(next_state, NSSS)
+            # Newton's method starts from the values of this period: the perturbation solution
+            # can be far off for extreme shocks.
+            next_level[static_columns] .= view(present, static_columns)
 
-            # Where there is no solution of the equations without expectations (for extreme
-            # shocks) the values of the perturbation solution are used.
+            # Where there is no solution of the equations without expectations the values
+            # of the perturbation solution are used.
             if !solve_static!(next_level, present, node)
                 next_level .= state_levels(next_state, NSSS)
                 unsolved_weight += weight
