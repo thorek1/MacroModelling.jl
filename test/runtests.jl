@@ -65,6 +65,7 @@ elseif test_set == "basic"
     include("test_symbolic_engine.jl")
     include("test_parser_edge_cases.jl")
     include("test_nsss_solver.jl")
+    include("test_break_points.jl")
     include("test_piecewise_obc.jl")
     include("test_solution_errors.jl")
     include("test_basic.jl")
@@ -90,6 +91,7 @@ elseif test_set == "higher_order_filters"
     include("test_cubic_kalman.jl")
     include("test_particle_filter.jl")
     include("test_particle_filter_sw07.jl")
+    include("test_break_points_filters.jl")
 elseif test_set == "particle_filter"
     # Keep the focused local test-set name as a compatibility alias; CI runs
     # these tests together with the higher-order filters above.

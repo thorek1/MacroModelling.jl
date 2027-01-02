@@ -228,6 +228,8 @@ In case of pruned second and pruned third order perturbation algorithms the deco
 
 Setting `marginal_contribution = true` (only meaningful for `:pruned_second_order` and `:pruned_third_order`) instead replaces the separate `Nonlinearities` column by an Aumann–Shapley allocation of the incremental response above the zero-shock path, using the path-integral identity with Gauss–Legendre quadrature. Equivalently, each shock's column carries its standalone effect plus its marginal-contribution share of the cross-shock interaction, while `Initial_values` remains separate. The implementation starts from the low-order Gauss–Legendre rule (`2 * nᵉ` propagations at second order, `3 * nᵉ` at third order) and incrementally reruns with up to 7 nodes when the relative Shapley-efficiency closure error exceeds `1e-3`. For first-order solutions the option has no effect (silent fallback).
 
+With break points in `parameters` the decomposition is in deviations from the relevant steady state before the first break point and additionally contains the term `Break_points`: the path of the model without shocks. The contribution of a shock is the difference between the paths with and without this shock.
+
 If occasionally binding constraints are present in the model, they are not taken into account here. 
 
 # Arguments
@@ -235,9 +237,9 @@ If occasionally binding constraints are present in the model, they are not taken
 - $DATA®
 - $FILTER_FREE_SHOCKS®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
 - $ALGORITHM®
@@ -310,7 +312,7 @@ And data, 4×2×40 Array{Float64, 3}:
                                 data::KeyedArray{D};
                                 filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
                                 initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
-                                parameters::ParameterType = nothing,
+                                parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM,
                                 filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -348,13 +350,41 @@ And data, 4×2×40 Array{Float64, 3}:
                                     sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                     lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, pruning, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
 
     @assert filter != :filter_free || algorithm ∉ (:second_order, :third_order) "The shock decomposition is not available for `algorithm = :$(algorithm)`. Choose `:first_order`, `:pruned_second_order`, or `:pruned_third_order`."
 
     if marginal_contribution && !pruning
         @info "`marginal_contribution = true` is only meaningful for pruned higher-order solutions (`:pruned_second_order`, `:pruned_third_order`). Setting `marginal_contribution = false` for `algorithm = $(algorithm)`." maxlog = 3
         marginal_contribution = false
+    end
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    if parameters isa BreakPointType
+        estimates = filter_data_with_break_points(𝓂, data, parameters;
+                                                    algorithm = algorithm,
+                                                    filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
+                                                    steady_state_function = steady_state_function,
+                                                    data_in_levels = data_in_levels,
+                                                    warmup_iterations = warmup_iterations,
+                                                    smooth = smooth,
+                                                    initial_covariance = initial_covariance,
+                                                    measurement_error = measurement_error,
+                                                    shock_decomposition = true,
+                                                    marginal_contribution = marginal_contribution,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
+                                                    opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        ensure_name_display_constants!(𝓂)
+
+        axis2 = vcat(𝓂.constants.post_complete_parameters.exo_axis_with_subscript, pruning && !marginal_contribution ? [:Nonlinearities] : Symbol[], isempty(parameters) ? Symbol[] : [:Break_points], :Initial_values)
+
+        return KeyedArray(estimates.decomposition[:, 1:end-1, :];  Variables = 𝓂.constants.post_complete_parameters.var_axis, Shocks = axis2, Periods = 1:size(estimates.variables, 2))
     end
 
     solve!(𝓂, 
@@ -442,9 +472,9 @@ If occasionally binding constraints are present in the model, they are not taken
 - $DATA®
 - $FILTER_FREE_SHOCKS®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -496,7 +526,7 @@ And data, 1×40 Matrix{Float64}:
                             data::KeyedArray{D};
                             filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
                             initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
-                            parameters::ParameterType = nothing,
+                            parameters::Union{ParameterType, BreakPointType} = nothing,
                             steady_state_function::SteadyStateFunctionType = missing,
                             algorithm::Symbol = DEFAULT_ALGORITHM, 
                             filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -533,7 +563,33 @@ And data, 1×40 Matrix{Float64}:
                             sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                             lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    if parameters isa BreakPointType
+        estimates = filter_data_with_break_points(𝓂, data, parameters;
+                                                    algorithm = algorithm,
+                                                    filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
+                                                    steady_state_function = steady_state_function,
+                                                    data_in_levels = data_in_levels,
+                                                    warmup_iterations = warmup_iterations,
+                                                    smooth = smooth,
+                                                    initial_covariance = initial_covariance,
+                                                    measurement_error = measurement_error,
+                                                    shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
+                                                    opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        ensure_name_display_constants!(𝓂)
+
+        return KeyedArray(estimates.shocks;  Shocks = 𝓂.constants.post_complete_parameters.exo_axis_with_subscript, Periods = 1:size(estimates.shocks, 2))
+    end
 
     solve!(𝓂, 
             parameters = parameters,
@@ -607,9 +663,9 @@ If occasionally binding constraints are present in the model, they are not taken
 - $DATA®
 - $FILTER_FREE_SHOCKS®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -665,7 +721,7 @@ And data, 4×40 Matrix{Float64}:
                                 data::KeyedArray{D};
                                 filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
                                 initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
-                                parameters::ParameterType = nothing,
+                                parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 algorithm::Symbol = DEFAULT_ALGORITHM, 
                                 filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -703,7 +759,33 @@ And data, 4×40 Matrix{Float64}:
                                 sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                 lyapunov_algorithm = lyapunov_algorithm)
 
-    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks, initial_state)
+    filter, smooth, algorithm, _, _, warmup_iterations = normalize_estimation_options(filter, smooth, algorithm, false, warmup_iterations, filter_free_shocks)
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    if parameters isa BreakPointType
+        estimates = filter_data_with_break_points(𝓂, data, parameters;
+                                                    algorithm = algorithm,
+                                                    filter = filter,
+                                                    filter_free_shocks = filter_free_shocks,
+                                                    initial_state = initial_state,
+                                                    steady_state_function = steady_state_function,
+                                                    data_in_levels = data_in_levels,
+                                                    warmup_iterations = warmup_iterations,
+                                                    smooth = smooth,
+                                                    initial_covariance = initial_covariance,
+                                                    measurement_error = measurement_error,
+                                                    shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
+                                                    opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        ensure_name_display_constants!(𝓂)
+
+        return KeyedArray(levels ? estimates.variables + estimates.steady_states : estimates.variables;  Variables = 𝓂.constants.post_complete_parameters.var_axis, Periods = 1:size(estimates.variables, 2))
+    end
 
     solve!(𝓂, 
             parameters = parameters,
@@ -779,9 +861,9 @@ docstrings of `get_estimated_variables` and `get_estimated_shocks` for details.
 - $FILTER_FREE_SHOCKS®
 
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
-- $FILTER_FREE_INITIAL_STATE®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 $PARTICLE_FILTER_KEYWORDS®
@@ -838,7 +920,7 @@ And data, 5×40 Matrix{Float64}:
                              data::KeyedArray{D};
                              filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}} = nothing,
                              initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
-                             parameters::ParameterType = nothing,
+                             parameters::Union{ParameterType, BreakPointType} = nothing,
                              steady_state_function::SteadyStateFunctionType = missing,
                              algorithm::Symbol = DEFAULT_ALGORITHM,
                              filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -925,8 +1007,9 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 # Keyword Arguments
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS_OF_SAMPLE®
 - $STEADY_STATE_FUNCTION®
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 - $ALGORITHM®
 - $FILTER®
 - $DATA_IN_LEVELS®
@@ -978,7 +1061,8 @@ And data, 4×40 Matrix{Float64}:
 """
 @unstable function get_estimated_variable_standard_deviations(𝓂::ℳ,
                                                     data::KeyedArray{D};
-                                                    parameters::ParameterType = nothing,
+                                                    initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = DEFAULT_INITIAL_STATE,
+                                                    parameters::Union{ParameterType, BreakPointType} = nothing,
                                                     steady_state_function::SteadyStateFunctionType = missing,
                                                     algorithm::Symbol = DEFAULT_ALGORITHM,
                                                     filter::Symbol = DEFAULT_FILTER_SELECTOR(algorithm),
@@ -1021,6 +1105,31 @@ And data, 4×40 Matrix{Float64}:
 
     if filter == :inversion
         error("`get_estimated_variable_standard_deviations` needs a filter that reports estimation uncertainty; `algorithm = :$(algorithm)` fell back to the inversion filter, which identifies the state exactly. Select a particle filter explicitly.")
+    end
+
+    parameters = parameters_for_initial_state(𝓂, parameters, initial_state, filter; steady_state_function, algorithm, opts)
+
+    if parameters isa BreakPointType
+        estimates = filter_data_with_break_points(𝓂, data, parameters;
+                                                    algorithm = algorithm,
+                                                    filter = filter,
+                                                    initial_state = initial_state,
+                                                    steady_state_function = steady_state_function,
+                                                    data_in_levels = data_in_levels,
+                                                    warmup_iterations = 0,
+                                                    smooth = smooth,
+                                                    initial_covariance = initial_covariance,
+                                                    measurement_error = measurement_error,
+                                                    shock_decomposition = false,
+                                                    marginal_contribution = false,
+                                                    particle_options = (; n_particles, particle_resampling, particle_resampling_threshold, particle_initial_state_scaling, particle_rng, particle_target_ratio, particle_mh_steps, particle_max_stages, particle_mh_scale),
+                                                    opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        ensure_name_display_constants!(𝓂)
+
+        return KeyedArray(estimates.standard_deviations;  Standard_deviations = 𝓂.constants.post_complete_parameters.var_axis, Periods = 1:size(estimates.standard_deviations, 2))
     end
 
     solve!(𝓂, 
@@ -1078,6 +1187,21 @@ end
 
 
 
+# Names of the selected variables and of all shocks
+@unstable function conditional_forecast_axis(var_idx, 𝓂::ℳ)
+    axis1 = [𝓂.constants.post_model_macro.var[var_idx]; 𝓂.constants.post_model_macro.exo]
+
+    if any(x -> contains(string(x), "◖"), axis1)
+        axis1 = display_name_strings(axis1)
+        axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] = axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] .* "₍ₓ₎"
+    else
+        axis1 = [𝓂.constants.post_model_macro.var[var_idx]; map(x->Symbol(string(x) * "₍ₓ₎"), 𝓂.constants.post_model_macro.exo)]
+    end
+
+    return axis1
+end
+
+
 """
 $(SIGNATURES)
 Return the conditional forecast given restrictions on endogenous variables and shocks (optional). A conditional forecast answers questions such as: how does the economy evolve if inflation follows a given path? By default, the values represent absolute deviations from the relevant steady state (see `levels` for details). The non-stochastic steady state (NSSS) is relevant for first order solutions and the stochastic steady state for higher order solutions. A constrained minimisation problem is solved to find the combination of shocks with the smallest squared magnitude fulfilling the conditions.
@@ -1091,7 +1215,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $SHOCK_CONDITIONS®
 - $INITIAL_STATE®
 - `periods` [Default: `40`, Type: `Int`]: the total number of periods is the sum of the argument provided here and the maximum of periods of the shocks or conditions argument.
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - $CONDITIONS_IN_LEVELS®
@@ -1185,7 +1309,7 @@ The same can be achieved with the other input formats:
                                 shocks::Union{Matrix{Union{Nothing,Float64}}, SparseMatrixCSC{Float64}, KeyedArray{Union{Nothing,Float64}}, KeyedArray{Float64}, Nothing} = nothing, 
                                 initial_state::Union{Vector{Vector{Float64}},Vector{Float64}} = default_initial_state(),
                                 periods::Int = DEFAULT_PERIODS, 
-                                parameters::ParameterType = nothing,
+                                parameters::Union{ParameterType, BreakPointType} = nothing,
                                 steady_state_function::SteadyStateFunctionType = missing,
                                 variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                                 conditions_in_levels::Bool = DEFAULT_CONDITIONS_IN_LEVELS,
@@ -1213,7 +1337,9 @@ The same can be achieved with the other input formats:
                                 sylvester_algorithm³ = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ? DEFAULT_THIRD_ORDER_SYLVESTER_SELECTOR(𝓂) : sylvester_algorithm[2],
                                 lyapunov_algorithm = lyapunov_algorithm)
 
-    periods += max(size(conditions,2), shocks isa Nothing ? 1 : size(shocks,2)) # isa Nothing needed otherwise JET tests fail
+    last_break_point = parameters isa BreakPointType ? parse_break_points(parameters)[end][1] : 0
+
+    periods += max(size(conditions,2), shocks isa Nothing ? 1 : size(shocks,2), last_break_point) # isa Nothing needed otherwise JET tests fail
 
     if conditions isa SparseMatrixCSC{Float64}
         @assert length(𝓂.constants.post_model_macro.var) == size(conditions,1) "Number of rows of condition argument and number of model variables must match. Input to conditions has " * repr(size(conditions,1)) * " rows but the model has " * repr(length(𝓂.constants.post_model_macro.var)) * " variables (including auxiliary variables): " * repr(𝓂.constants.post_model_macro.var)
@@ -1271,6 +1397,31 @@ The same can be achieved with the other input formats:
         shocks = Matrix{Union{Nothing,Number}}(nothing,length(𝓂.constants.post_model_macro.exo),periods)
     end
 
+    if parameters isa BreakPointType
+        deviations, implied_shocks, steady_states = conditional_forecast_with_break_points(𝓂,
+                                        convert(Matrix{Union{Nothing,Float64}}, conditions),
+                                        convert(Matrix{Union{Nothing,Float64}}, shocks),
+                                        parameters,
+                                        initial_state;
+                                        algorithm = algorithm,
+                                        steady_state_function = steady_state_function,
+                                        opts = opts,
+                                        conditions_in_levels = conditions_in_levels,
+                                        verbose = verbose,
+                                        rescue_shocks = rescue_shocks,
+                                        tol = tol,
+                                        quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                                        sylvester_algorithm = sylvester_algorithm,
+                                        lyapunov_algorithm = lyapunov_algorithm,
+                                        conditional_forecast_solver = conditional_forecast_solver)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        var_idx = parse_variables_input_to_index(variables, 𝓂) |> sort
+
+        return KeyedArray([(levels ? deviations + steady_states : deviations)[var_idx,:]; implied_shocks];  Variables_and_shocks = conditional_forecast_axis(var_idx, 𝓂), Periods = 1:periods)
+    end
+
     solve!(𝓂, 
             parameters = parameters,
             steady_state_function = steady_state_function, 
@@ -1317,25 +1468,27 @@ The same can be achieved with the other input formats:
 
         ensure_conditional_forecast_constants!(𝓂.constants; third_order = !isnothing(S₃))
 
-        # Use Lagrange-Newton algorithm to find shocks
-        x, matched = find_shocks_conditional_forecast(Val(conditional_forecast_solver),
-                                                      initial_state,
-                                                      Float64[shocks[:,1]...],
-                                                      Float64[conditions[cond_var_idx,1]...],
-                                                      cond_var_idx,
-                                                      free_shock_idx,
-                                                      state_update,
-                                                      Ŝ₁,
-                                                      S₂,
-                                                      S₃,
-                                                      𝓂.constants,
-                                                      𝓂.workspaces.find_shocks;
-                                                      verbose = verbose,
-                                                      rescue_shocks = rescue_shocks)
+        if length(cond_var_idx) > 0
+            # Use Lagrange-Newton algorithm to find shocks
+            x, matched = find_shocks_conditional_forecast(Val(conditional_forecast_solver),
+                                                          initial_state,
+                                                          Float64[shocks[:,1]...],
+                                                          Float64[conditions[cond_var_idx,1]...],
+                                                          cond_var_idx,
+                                                          free_shock_idx,
+                                                          state_update,
+                                                          Ŝ₁,
+                                                          S₂,
+                                                          S₃,
+                                                          𝓂.constants,
+                                                          𝓂.workspaces.find_shocks;
+                                                          verbose = verbose,
+                                                          rescue_shocks = rescue_shocks)
 
-        @assert matched "Numerical stabiltiy issues for restrictions in period 1."
+            @assert matched "Numerical stabiltiy issues for restrictions in period 1."
     
-        shocks[free_shock_idx,1] .= x
+            shocks[free_shock_idx,1] .= x
+        end
                 
         initial_state = state_update(initial_state, Float64[shocks[:,1]...])
 
@@ -1445,14 +1598,7 @@ The same can be achieved with the other input formats:
         end
     end
 
-    axis1 = [𝓂.constants.post_model_macro.var[var_idx]; 𝓂.constants.post_model_macro.exo]
-
-    if any(x -> contains(string(x), "◖"), axis1)
-        axis1 = display_name_strings(axis1)
-        axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] = axis1[end-length(𝓂.constants.post_model_macro.exo)+1:end] .* "₍ₓ₎"
-    else
-        axis1 = [𝓂.constants.post_model_macro.var[var_idx]; map(x->Symbol(string(x) * "₍ₓ₎"), 𝓂.constants.post_model_macro.exo)]
-    end
+    axis1 = conditional_forecast_axis(var_idx, 𝓂)
 
     if !use_workspaces; 𝓂.workspaces = orig_ws; end
 
@@ -1760,7 +1906,7 @@ If the model contains occasionally binding constraints and `ignore_obc = false` 
 # Keyword Arguments
 - $PERIODS®
 - $ALGORITHM®
-- $PARAMETERS®
+- $PARAMETERS_OR_BREAK_POINTS®
 - $STEADY_STATE_FUNCTION®
 - $(VARIABLES®(DEFAULT_VARIABLE_SELECTION))
 - $SHOCKS®
@@ -1818,7 +1964,7 @@ And data, 4×40×1 Array{Float64, 3}:
 @unstable function get_irf(𝓂::ℳ; 
                 periods::Int = DEFAULT_PERIODS, 
                 algorithm::Symbol = DEFAULT_ALGORITHM, 
-                parameters::ParameterType = nothing,
+                parameters::Union{ParameterType, BreakPointType} = nothing,
                 steady_state_function::SteadyStateFunctionType = missing,
                 variables::Union{Symbol_input,String_input} = DEFAULT_VARIABLE_SELECTION, 
                 shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}} = DEFAULT_SHOCK_SELECTION,
@@ -1852,13 +1998,42 @@ And data, 4×40×1 Array{Float64, 3}:
 
     # @timeit_debug timer "Wrangling inputs" begin
 
-    shocks, negative_shock, shock_size, periods, _, _ = process_shocks_input(shocks, negative_shock, shock_size, periods, 𝓂)
+    shocks, negative_shock, shock_size, periods_extended, shock_idx, shock_history = process_shocks_input(shocks, negative_shock, shock_size, periods, 𝓂)
     
     ignore_obc, occasionally_binding_constraints = process_ignore_obc_flag(ignore_obc, 𝓂)
 
     generalised_irf = adjust_generalised_irf_flag(generalised_irf, generalised_irf_warmup_iterations, generalised_irf_draws, algorithm, occasionally_binding_constraints, shocks)
 
     # end # timeit_debug
+
+    if parameters isa BreakPointType
+        deviations, steady_states, _ = compute_break_point_responses(𝓂,
+                                        parameters,
+                                        initial_state;
+                                        periods = periods,
+                                        shocks = shocks,
+                                        shock_idx = shock_idx,
+                                        shock_history = shock_history,
+                                        shock_size = shock_size,
+                                        negative_shock = negative_shock,
+                                        generalised_irf = generalised_irf,
+                                        generalised_irf_warmup_iterations = generalised_irf_warmup_iterations,
+                                        generalised_irf_draws = generalised_irf_draws,
+                                        enforce_obc = occasionally_binding_constraints,
+                                        algorithm = algorithm,
+                                        steady_state_function = steady_state_function,
+                                        opts = opts)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        T = 𝓂.constants.post_model_macro
+
+        var_idx = parse_variables_input_to_index(variables, 𝓂.constants) |> sort
+
+        shock_names = shocks isa AbstractMatrix{Float64} ? [:Shock_matrix] : shocks ∈ (:simulate, :none) ? [shocks] : T.exo[collect(Int, shock_idx)]
+
+        return KeyedArray((levels ? deviations .+ steady_states : deviations)[var_idx,:,:];  Variables = display_names(T.var[var_idx]), Periods = 1:size(deviations, 2), Shocks = display_names(shock_names))
+    end
     
     # @timeit_debug timer "Solve model" begin
 
@@ -1887,7 +2062,7 @@ And data, 4×40×1 Array{Float64, 3}:
                                         state_update,
                                         initial_state,
                                         level;
-                                        periods = periods,
+                                        periods = periods_extended,
                                         shocks = shocks,
                                         variables = variables,
                                         shock_size = shock_size,
@@ -4609,6 +4784,7 @@ If occasionally binding constraints are present in the model, they are not taken
 - $MODEL®
 - $DATA®
 - `parameter_values` [Type: `Vector`]: Parameter values.
+- $INITIAL_STATE® $INITIAL_STATE_OF_FILTERS®
 # Keyword Arguments
 - $STEADY_STATE_FUNCTION®
 - $ALGORITHM®
@@ -4616,7 +4792,6 @@ If occasionally binding constraints are present in the model, they are not taken
 - $WARMUP_ITERATIONS®
 - `presample_periods` [Default: `0`, Type: `Int`]: periods at the beginning of the retained data sample for which the loglikelihood is discarded. Values above the retained sample length are clamped down automatically with an informational message.
 - $INITIAL_COVARIANCE®
-- $INITIAL_STATE®
 - $ON_FAILURE_LOGLIKELIHOOD®
 - $RESCUE_SHOCKS®
 - `ivashchenko_gaussian_closure` [Default: `:exact`, Type: `Symbol`]: Gaussian covariance closure used by `filter = :ivashchenko_kalman`. `:linearized` retains the exact nonlinear mean and effective Jacobian covariance; `:diagonal` additionally retains second-order curvature variances while discarding their cross-covariances.
@@ -4757,6 +4932,32 @@ function get_loglikelihood(𝓂::ℳ,
     if !caching; invalidate_cache_validity!(𝓂); end
     orig_ws = 𝓂.workspaces
     if !use_workspaces; 𝓂.workspaces = fresh_workspaces(orig_ws); end
+
+    # These filters start from their ergodic distribution. The method for break points moves it to `initial_state`, here without any break point.
+    if filter ∈ HIGHER_ORDER_KALMAN_FILTERS && !is_default_initial_state(initial_state)
+        llh_given_state = get_loglikelihood(𝓂, data, reshape(parameter_values, :, 1), initial_state;
+                                            break_points = Int[],
+                                            steady_state_function = steady_state_function,
+                                            algorithm = algorithm,
+                                            filter = filter,
+                                            on_failure_loglikelihood = on_failure_loglikelihood,
+                                            warmup_iterations = warmup_iterations,
+                                            presample_periods = presample_periods,
+                                            initial_covariance = initial_covariance,
+                                            filter_algorithm = filter_algorithm,
+                                            measurement_error = measurement_error,
+                                            ivashchenko_gaussian_closure = ivashchenko_gaussian_closure,
+                                            tol = tol,
+                                            quadratic_matrix_equation_algorithm = quadratic_matrix_equation_algorithm,
+                                            lyapunov_algorithm = lyapunov_algorithm,
+                                            sylvester_algorithm = sylvester_algorithm,
+                                            verbose = verbose,
+                                            rescue_shocks = rescue_shocks)
+
+        if !use_workspaces; 𝓂.workspaces = orig_ws; end
+
+        return llh_given_state
+    end
 
     sylv²::Symbol = isa(sylvester_algorithm, Symbol) ? sylvester_algorithm : sylvester_algorithm[1]
     sylv³::Symbol = (isa(sylvester_algorithm, Symbol) || length(sylvester_algorithm) < 2) ?

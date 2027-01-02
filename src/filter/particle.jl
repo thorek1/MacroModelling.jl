@@ -286,7 +286,8 @@ end
 # matrix, or widen the cloud with `particle_initial_state_scaling`, if the
 # first-order spread is too tight for a strongly nonlinear model.
 function particle_initial_state_covariance(𝓂::ℳ, T, opts::CalculationOptions,
-                                           initial_covariance::Union{Symbol,AbstractMatrix{<:Real}})
+                                           initial_covariance::Union{Symbol,AbstractMatrix{<:Real}},
+                                           S₁::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix)
     nVars = T.nVars
 
     if initial_covariance isa AbstractMatrix && size(initial_covariance) == (nVars, nVars)
@@ -297,8 +298,6 @@ function particle_initial_state_covariance(𝓂::ℳ, T, opts::CalculationOption
 
     nPast = T.nPast_not_future_and_mixed
     past_idx = T.past_not_future_and_mixed_idx
-
-    S₁ = 𝓂.caches.first_order_solution_matrix
 
     A_full = zeros(Float64, nVars, nVars)
     @views A_full[:, past_idx] .= S₁[:, 1:nPast]
@@ -617,6 +616,27 @@ function build_particle_transition(::Val{algo}, 𝐒, T) where {algo}
     𝐒₂ = length(𝐒) >= 2 ? Matrix{Float64}(𝐒[2]) : empty
     𝐒₃ = length(𝐒) >= 3 ? Matrix{Float64}(𝐒[3]) : empty
     return ParticleTransition(𝐒₁, 𝐒₂, 𝐒₃, T.past_not_future_and_mixed_idx, nVars, nPast, nExo, naug)
+end
+
+# Solution of the model after a break point (see break_points.jl)
+struct ParticleRegime
+    first_period::Int
+    transition::ParticleTransition
+    first_order_solution::Matrix{Float64}
+    state_shift::Vector{Float64}           # difference between the NSSS of the previous and of this regime
+end
+
+# Regime which starts in period `t` or `nothing`. The particles keep the level of the variables when the
+# NSSS changes: only the first order component changes, the higher order components carry over.
+function start_particle_regime!(X::NTuple{K,Matrix{Float64}}, later_regimes::Vector{ParticleRegime}, t::Int)::Union{Nothing,ParticleRegime} where {K}
+    for regime in later_regimes
+        if regime.first_period == t
+            X[1] .+= regime.state_shift
+            return regime
+        end
+    end
+
+    return nothing
 end
 
 # Blocked augmented/Kronecker scratch for one worker task. Buffers an algorithm
@@ -1022,14 +1042,15 @@ alloc_cloud(::Val{K}, nVars::Int, N::Int) where {K} = ntuple(_ -> zeros(Float64,
 
 # Common setup every `run_particle_filter` method needs.
 function particle_filter_setup(::Val{algo}, 𝐒, T, 𝓂, measurement_error, n_particles,
-                               initial_state_prior_scaling_factor, initial_covariance, opts) where {algo}
+                               initial_state_prior_scaling_factor, initial_covariance, opts,
+                               first_order_solution) where {algo}
     me_var = build_particle_measurement_error(measurement_error)
     assert_positive_measurement_error(me_var)
 
     tr  = build_particle_transition(Val(algo), 𝐒, T)
     scr = build_batch_scratch(Val(algo), tr.naug, n_particles)
 
-    Σ, _ = particle_initial_state_covariance(𝓂, T, opts, initial_covariance)
+    Σ, _ = particle_initial_state_covariance(𝓂, T, opts, initial_covariance, first_order_solution)
     L = particle_initial_cloud_factor(Σ, Float64(initial_state_prior_scaling_factor))
 
     pws = ensure_particle_workspace!(𝓂.workspaces, T.nVars, T.nExo, n_particles)
@@ -1076,13 +1097,15 @@ function run_particle_filter(::Val{algo},
                              particle_mh_steps::Int = DEFAULT_TEMPERED_MH_STEPS,
                              particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
                              particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
+                             first_order_solution::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix,
+                             later_regimes::Vector{ParticleRegime} = ParticleRegime[],
                              opts::CalculationOptions = merge_calculation_options())::Float64 where {algo}
     T = constants.post_model_macro
     nT = size(data_in_deviations, 2)
 
     me_var, inv_me_var, tr, scr, L, pws =
         particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
-                              particle_initial_state_scaling, initial_covariance, opts)
+                              particle_initial_state_scaling, initial_covariance, opts, first_order_solution)
 
     K = pruned_components(Val(algo))
     nK = n_components(K)
@@ -1093,7 +1116,7 @@ function run_particle_filter(::Val{algo},
 
     init_cloud!(X, particle_rng, state, L, Fbuf)
 
-    return bootstrap_loop!(Val(algo), tr, scr, X, X_scratch, Fbuf, pws.E, pws.W, pws.logdens,
+    return bootstrap_loop!(Val(algo), tr, later_regimes, scr, X, X_scratch, Fbuf, pws.E, pws.W, pws.logdens,
                            pws.idx, pws.bins, nT, normalize_presample_periods(presample_periods, nT),
                            observables_index, data_in_deviations, obs_idx_per_t, has_missing,
                            me_var, inv_me_var, particle_resampling, particle_resampling_threshold,
@@ -1102,7 +1125,7 @@ end
 
 # Function barrier: the enclosing kwarg method body is too large for inference to
 # keep the cloud types, so the hot loop lives here and runs allocation-free.
-function bootstrap_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
+function bootstrap_loop!(::Val{algo}, tr, later_regimes, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
                          Fbuf, E, W, logdens, idx, bins, nT, presample_periods, observables_index,
                          data_in_deviations, obs_idx_per_t, has_missing, me_var, inv_me_var,
                          resampling, resampling_threshold, rng, on_failure_loglikelihood, log2pi) where {algo, K}
@@ -1111,6 +1134,11 @@ function bootstrap_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_s
     loglik = 0.0
 
     for t in 1:nT
+        regime = start_particle_regime!(X, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view data_in_deviations[:, t]
 
@@ -1191,9 +1219,7 @@ end
 # Getting this wrong is a matter of efficiency rather than correctness (the second
 # stage divides the preview back out either way), but too tight a spread makes the
 # preview reject almost every ancestor and collapses the cloud.
-function auxiliary_predictive_variance(𝓂::ℳ, T, observables_index, me_var)
-    nPast = T.nPast_not_future_and_mixed
-    S₁ = 𝓂.caches.first_order_solution_matrix
+function auxiliary_predictive_variance(S₁::AbstractMatrix, nPast::Int, observables_index, me_var)
     return Float64[sum(abs2, @view S₁[observables_index[i], nPast+1:end]) for i in eachindex(observables_index)] .+ me_diagonal(me_var)
 end
 
@@ -1220,15 +1246,17 @@ function run_particle_filter(::Val{algo},
                              particle_mh_steps::Int = DEFAULT_TEMPERED_MH_STEPS,
                              particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
                              particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
+                             first_order_solution::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix,
+                             later_regimes::Vector{ParticleRegime} = ParticleRegime[],
                              opts::CalculationOptions = merge_calculation_options())::Float64 where {algo}
     T = constants.post_model_macro
     nT = size(data_in_deviations, 2)
 
     me_var, inv_me_var, tr, scr, L, pws =
         particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
-                              particle_initial_state_scaling, initial_covariance, opts)
+                              particle_initial_state_scaling, initial_covariance, opts, first_order_solution)
 
-    pred_var = auxiliary_predictive_variance(𝓂, T, observables_index, me_var)
+    pred_var = auxiliary_predictive_variance(first_order_solution, T.nPast_not_future_and_mixed, observables_index, me_var)
 
     K = pruned_components(Val(algo))
     nK = n_components(K)
@@ -1240,7 +1268,7 @@ function run_particle_filter(::Val{algo},
 
     init_cloud!(X, particle_rng, state, L, Fbuf)
 
-    return auxiliary_loop!(Val(algo), tr, scr, X, X_scratch, anc, Fbuf, pws.E, pws.W, pws.logdens,
+    return auxiliary_loop!(Val(algo), tr, later_regimes, scr, X, X_scratch, anc, Fbuf, pws.E, pws.W, pws.logdens,
                            pws.logw, pws.lam, pws.idx, pws.bins, nT,
                            normalize_presample_periods(presample_periods, nT),
                            observables_index, data_in_deviations, obs_idx_per_t, has_missing,
@@ -1248,7 +1276,7 @@ function run_particle_filter(::Val{algo},
                            particle_rng, Float64(on_failure_loglikelihood), log(2π))
 end
 
-function auxiliary_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
+function auxiliary_loop!(::Val{algo}, tr, later_regimes, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
                          anc::NTuple{K,Matrix{Float64}}, Fbuf, E, W, logg̃, logw, lam, idx, bins,
                          nT, presample_periods, observables_index, data_in_deviations, obs_idx_per_t,
                          has_missing, me_var, inv_me_var, pred_var, inv_pred_var, resampling, rng,
@@ -1258,6 +1286,13 @@ function auxiliary_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_s
     loglik = 0.0
 
     for t in 1:nT
+        regime = start_particle_regime!(X, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+            pred_var = auxiliary_predictive_variance(regime.first_order_solution, tr.nPast, observables_index, me_var)
+            inv_pred_var = 1.0 ./ pred_var
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view data_in_deviations[:, t]
 
@@ -1813,13 +1848,15 @@ function run_particle_filter(::Val{algo},
                              particle_mh_steps::Int = DEFAULT_GUIDED_MH_STEPS,
                              particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
                              particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
+                             first_order_solution::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix,
+                             later_regimes::Vector{ParticleRegime} = ParticleRegime[],
                              opts::CalculationOptions = merge_calculation_options())::Float64 where {algo}
     T = constants.post_model_macro
     nT = size(data_in_deviations, 2)
 
     me_var, inv_me_var, tr, scr, L, pws =
         particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
-                              particle_initial_state_scaling, initial_covariance, opts)
+                              particle_initial_state_scaling, initial_covariance, opts, first_order_solution)
 
     K = pruned_components(Val(algo))
     nK = n_components(K)
@@ -1832,19 +1869,19 @@ function run_particle_filter(::Val{algo},
 
     init_cloud!(X, particle_rng, state, L, Fbuf)
 
-    return guided_loop!(Val(algo), tr, scr, X, X_scratch, anc, anc_scratch, Fbuf, pws.E, pws.E2, pws.Eprop,
+    return guided_loop!(Val(algo), tr, later_regimes, scr, X, X_scratch, anc, anc_scratch, Fbuf, pws.E, pws.E2, pws.Eprop,
                         pws.W, pws.logdens, pws.logw, pws.lam, pws.idx, pws.bins, nT,
                         normalize_presample_periods(presample_periods, nT),
                         observables_index, data_in_deviations, obs_idx_per_t, has_missing,
                         me_var, inv_me_var,
-                        𝓂.caches.first_order_solution_matrix, T.nPast_not_future_and_mixed,
+                        first_order_solution, T.nPast_not_future_and_mixed,
                         particle_resampling, Float64(particle_resampling_threshold),
                         particle_mh_steps, Float64(particle_mh_scale),
                         Float64(particle_target_ratio), particle_max_stages, particle_rng,
                         Float64(on_failure_loglikelihood), log(2π))
 end
 
-function guided_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
+function guided_loop!(::Val{algo}, tr, later_regimes, scr, X::NTuple{K,Matrix{Float64}}, X_scratch::NTuple{K,Matrix{Float64}},
                       anc::NTuple{K,Matrix{Float64}}, anc_scratch::NTuple{K,Matrix{Float64}},
                       Fbuf, E, Mu, Tmp, W, logλ, logw, lam,
                       idx, bins, nT, presample_periods, observables_index, data_in_deviations,
@@ -1871,6 +1908,13 @@ function guided_loop!(::Val{algo}, tr, scr, X::NTuple{K,Matrix{Float64}}, X_scra
     rebuild_guided_proposal!(gp, S₁, observables_index, nPast, me_var, eachindex(observables_index), log2pi)
 
     for t in 1:nT
+        regime = start_particle_regime!(X, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+            S₁ = regime.first_order_solution
+            gp_rows = Int[]     # the proposal depends on the solution
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view data_in_deviations[:, t]
 
@@ -2236,13 +2280,15 @@ function run_particle_filter(::Val{algo},
                              particle_mh_steps::Int = DEFAULT_TEMPERED_MH_STEPS,
                              particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
                              particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
+                             first_order_solution::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix,
+                             later_regimes::Vector{ParticleRegime} = ParticleRegime[],
                              opts::CalculationOptions = merge_calculation_options())::Float64 where {algo}
     T = constants.post_model_macro
     nT = size(data_in_deviations, 2)
 
     me_var, inv_me_var, tr, scr, L, pws =
         particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
-                              particle_initial_state_scaling, initial_covariance, opts)
+                              particle_initial_state_scaling, initial_covariance, opts, first_order_solution)
 
     K = pruned_components(Val(algo))
     nK = n_components(K)
@@ -2256,18 +2302,18 @@ function run_particle_filter(::Val{algo},
 
     init_cloud!(anc, particle_rng, state, L, Fbuf)
 
-    return tempered_loop!(Val(algo), tr, scr, anc, anc_scratch, St, St_scratch, parts_proposed, Fbuf,
+    return tempered_loop!(Val(algo), tr, later_regimes, scr, anc, anc_scratch, St, St_scratch, parts_proposed, Fbuf,
                           pws.E, pws.E2, pws.Eprop, pws.logw, pws.Wn, pws.dv, pws.dv2,
                           pws.idx, pws.bins, nT, normalize_presample_periods(presample_periods, nT),
                           observables_index, data_in_deviations, obs_idx_per_t, has_missing,
                           me_var, inv_me_var,
-                          𝓂.caches.first_order_solution_matrix, T.nPast_not_future_and_mixed,
+                          first_order_solution, T.nPast_not_future_and_mixed,
                           particle_resampling, Float64(particle_target_ratio),
                           Float64(particle_mh_scale), particle_mh_steps, particle_max_stages,
                           particle_rng, Float64(on_failure_loglikelihood), log(2π))
 end
 
-function tempered_loop!(::Val{algo}, tr, scr, anc::NTuple{K,Matrix{Float64}}, anc_scratch::NTuple{K,Matrix{Float64}},
+function tempered_loop!(::Val{algo}, tr, later_regimes, scr, anc::NTuple{K,Matrix{Float64}}, anc_scratch::NTuple{K,Matrix{Float64}},
                         St::NTuple{K,Matrix{Float64}}, St_scratch::NTuple{K,Matrix{Float64}},
                         parts_proposed::NTuple{K,Matrix{Float64}}, Fbuf, E, E_scratch, Eprop, logw, Wn, dv, dv_scratch,
                         idx, bins, nT, presample_periods, observables_index, data_in_deviations,
@@ -2281,6 +2327,12 @@ function tempered_loop!(::Val{algo}, tr, scr, anc::NTuple{K,Matrix{Float64}}, an
     loglik = 0.0
 
     for t in 1:nT
+        regime = start_particle_regime!(anc, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+            S₁ = regime.first_order_solution
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view data_in_deviations[:, t]
         d_obs = length(rows)
@@ -2445,47 +2497,11 @@ end
     _, _, 𝐒, state, solved = get_relevant_steady_state_and_state_update(Val(algo), 𝓂.parameter_values, 𝓂, opts = opts)
     @assert solved "Could not solve the model for `algorithm = $(algo)`; cannot run the particle filter."
 
-    me_var, inv_me_var, tr, scr, L, pws =
-        particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
-                              particle_initial_state_scaling, initial_covariance, opts)
-
-    # storage for the filtered moments
-    variables  = zeros(nVars, nT)
-    stds       = zeros(nVars, nT)
-    shocks_out = zeros(nExo, nT)
-
-    K = pruned_components(Val(algo))
-    nK = n_components(K)
-    pools = ensure_particle_pools!(pws, 6 * nK + 1)
-    parts  = cloud_group(pools, 1, K)
-    parts2 = cloud_group(pools, 2, K)
-    anc    = cloud_group(pools, 3, K)
-    anc2   = cloud_group(pools, 4, K)
-    parts_proposed  = cloud_group(pools, 5, K)
-    sprop2 = cloud_group(pools, 6, K)
-    Fbuf   = pools[6 * nK + 1]
-
-    init_cloud!(parts, particle_rng, state, L, Fbuf)
-
-    if pf == :guided_particle
-        guided_estimates_loop!(Val(algo), tr, scr, parts, parts2, anc, parts_proposed, sprop2, Fbuf, pws,
-                               variables, stds, shocks_out, nT, observables_index, dat,
-                               obs_idx_per_t, has_missing, me_var, inv_me_var,
-                               𝓂.caches.first_order_solution_matrix, T.nPast_not_future_and_mixed,
-                               particle_resampling, Float64(particle_resampling_threshold),
-                               particle_mh_steps, Float64(particle_mh_scale),
-                               Float64(particle_target_ratio), particle_max_stages,
-                               particle_rng, smooth, log(2π))
-    else
-        particle_estimates_loop!(Val(algo), Val(pf == :tempered_particle), tr, scr,
-                                 parts, parts2, anc, anc2, parts_proposed, Fbuf, pws,
-                                 variables, stds, shocks_out, nT, observables_index, dat,
-                                 obs_idx_per_t, has_missing, me_var, inv_me_var,
-                                 𝓂.caches.first_order_solution_matrix, T.nPast_not_future_and_mixed,
-                                 particle_resampling, Float64(particle_resampling_threshold),
-                                 Float64(particle_target_ratio), Float64(particle_mh_scale),
-                                 particle_mh_steps, particle_max_stages, particle_rng, smooth, log(2π))
-    end
+    variables, shocks_out, stds, tr, scr = particle_estimates(Val(algo), Val(pf), 𝐒, state, dat, obs_idx_per_t, has_missing, observables_index, 𝓂;
+                                                              smooth, measurement_error, initial_covariance, opts,
+                                                              n_particles, particle_resampling, particle_resampling_threshold,
+                                                              particle_initial_state_scaling, particle_rng, particle_target_ratio,
+                                                              particle_mh_steps, particle_max_stages, particle_mh_scale)
 
     # ── Shock decomposition ──────────────────────────────────────────────────
     # A decomposition needs a shock path; the particle filter supplies one (the
@@ -2561,9 +2577,84 @@ end
     return variables, shocks_out, stds, decomposition
 end
 
+# Filtered or smoothed moments of the particle cloud: variables, shocks, and standard deviations of the
+# variables. The transition and its buffers are returned for the shock decomposition.
+@unstable function particle_estimates(::Val{algo},
+    ::Val{pf},
+    𝐒,
+    state,
+    dat::Matrix{Float64},
+    obs_idx_per_t::Vector{Vector{Int}},
+    has_missing::Bool,
+    observables_index::Vector{Int},
+    𝓂::ℳ;
+    smooth::Bool,
+    measurement_error::Union{AbstractVector{<:Real},AbstractMatrix{<:Real}},
+    initial_covariance::Union{Symbol,AbstractMatrix{<:Real}} = :theoretical,
+    opts::CalculationOptions = merge_calculation_options(),
+    n_particles::Int = DEFAULT_N_PARTICLES,
+    particle_resampling::Symbol = DEFAULT_PARTICLE_RESAMPLING,
+    particle_resampling_threshold::Real = DEFAULT_PARTICLE_RESAMPLING_THRESHOLD,
+    particle_initial_state_scaling::Real = DEFAULT_PARTICLE_INITIAL_STATE_SCALING,
+    particle_rng::Random.AbstractRNG = Random.default_rng(),
+    particle_target_ratio::Real = DEFAULT_PARTICLE_TARGET_RATIO,
+    particle_mh_steps::Int = DEFAULT_TEMPERED_MH_STEPS,
+    particle_max_stages::Int = DEFAULT_PARTICLE_MAX_STAGES,
+    particle_mh_scale::Real = DEFAULT_PARTICLE_MH_SCALE,
+    first_order_solution::AbstractMatrix{<:Real} = 𝓂.caches.first_order_solution_matrix,
+    later_regimes::Vector{ParticleRegime} = ParticleRegime[]) where {algo, pf}
+    T = 𝓂.constants.post_model_macro
+
+    me_var, inv_me_var, tr, scr, L, pws =
+        particle_filter_setup(Val(algo), 𝐒, T, 𝓂, measurement_error, n_particles,
+                              particle_initial_state_scaling, initial_covariance, opts, first_order_solution)
+
+    nVars, nExo, nT = T.nVars, T.nExo, size(dat, 2)
+
+    # storage for the filtered moments
+    variables  = zeros(nVars, nT)
+    stds       = zeros(nVars, nT)
+    shocks_out = zeros(nExo, nT)
+
+    K = pruned_components(Val(algo))
+    nK = n_components(K)
+    pools = ensure_particle_pools!(pws, 6 * nK + 1)
+    parts  = cloud_group(pools, 1, K)
+    parts2 = cloud_group(pools, 2, K)
+    anc    = cloud_group(pools, 3, K)
+    anc2   = cloud_group(pools, 4, K)
+    parts_proposed  = cloud_group(pools, 5, K)
+    sprop2 = cloud_group(pools, 6, K)
+    Fbuf   = pools[6 * nK + 1]
+
+    init_cloud!(parts, particle_rng, state, L, Fbuf)
+
+    if pf == :guided_particle
+        guided_estimates_loop!(Val(algo), tr, later_regimes, scr, parts, parts2, anc, parts_proposed, sprop2, Fbuf, pws,
+                               variables, stds, shocks_out, nT, observables_index, dat,
+                               obs_idx_per_t, has_missing, me_var, inv_me_var,
+                               first_order_solution, T.nPast_not_future_and_mixed,
+                               particle_resampling, Float64(particle_resampling_threshold),
+                               particle_mh_steps, Float64(particle_mh_scale),
+                               Float64(particle_target_ratio), particle_max_stages,
+                               particle_rng, smooth, log(2π))
+    else
+        particle_estimates_loop!(Val(algo), Val(pf == :tempered_particle), tr, later_regimes, scr,
+                                 parts, parts2, anc, anc2, parts_proposed, Fbuf, pws,
+                                 variables, stds, shocks_out, nT, observables_index, dat,
+                                 obs_idx_per_t, has_missing, me_var, inv_me_var,
+                                 first_order_solution, T.nPast_not_future_and_mixed,
+                                 particle_resampling, Float64(particle_resampling_threshold),
+                                 Float64(particle_target_ratio), Float64(particle_mh_scale),
+                                 particle_mh_steps, particle_max_stages, particle_rng, smooth, log(2π))
+    end
+
+    return variables, shocks_out, stds, tr, scr
+end
+
 # The forward pass shared by every particle variant. `Val(tempered)` selects the
 # within-period tempering stages; the rest of the recursion is identical.
-function particle_estimates_loop!(::Val{algo}, ::Val{tempered}, tr, scr,
+function particle_estimates_loop!(::Val{algo}, ::Val{tempered}, tr, later_regimes, scr,
                                   parts::NTuple{K,Matrix{Float64}}, parts_scratch::NTuple{K,Matrix{Float64}},
                                   anc::NTuple{K,Matrix{Float64}}, anc_scratch::NTuple{K,Matrix{Float64}},
                                   parts_proposed::NTuple{K,Matrix{Float64}}, Fbuf, pws,
@@ -2602,6 +2693,12 @@ function particle_estimates_loop!(::Val{algo}, ::Val{tempered}, tr, scr,
     comp_scratch = tempered ? collect(1:n_particles) : Int[]
 
     for t in 1:nT
+        regime = start_particle_regime!(parts, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+            S₁ = regime.first_order_solution
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view dat[:, t]
 
@@ -2753,7 +2850,7 @@ end
 # behind μ is exact, so the residual bias is of the same (second) order as the
 # proposal's own approximation error. Switched by `DEFAULT_GUIDED_RAO_BLACKWELL`.
 
-function guided_estimates_loop!(::Val{algo}, tr, scr, parts::NTuple{K,Matrix{Float64}},
+function guided_estimates_loop!(::Val{algo}, tr, later_regimes, scr, parts::NTuple{K,Matrix{Float64}},
                                 parts_scratch::NTuple{K,Matrix{Float64}}, anc::NTuple{K,Matrix{Float64}},
                                 parts_proposed::NTuple{K,Matrix{Float64}}, sprop2::NTuple{K,Matrix{Float64}},
                                 Fbuf, pws, variables, stds, shocks_out, nT, observables_index, dat,
@@ -2795,6 +2892,13 @@ function guided_estimates_loop!(::Val{algo}, tr, scr, parts::NTuple{K,Matrix{Flo
     n_scored = 0
 
     for t in 1:nT
+        regime = start_particle_regime!(parts, later_regimes, t)
+        if regime !== nothing
+            tr = regime.transition
+            S₁ = regime.first_order_solution
+            gp_rows = Int[]     # the proposal depends on the solution
+        end
+
         rows = has_missing ? obs_idx_per_t[t] : eachindex(observables_index)
         data_col = @view dat[:, t]
 

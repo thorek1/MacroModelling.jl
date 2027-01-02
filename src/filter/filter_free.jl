@@ -15,13 +15,8 @@ function normalize_estimation_options(filter::Symbol,
                                         algorithm::Symbol,
                                         shock_decomposition::Bool,
                                         warmup_iterations::Int,
-                                        filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}},
-                                        initial_state::Union{Vector{Vector{Float64}},Vector{Float64}})
+                                        filter_free_shocks::Union{Nothing,AbstractMatrix{<:Real}})
     filter_free = !isnothing(filter_free_shocks)
-
-    if !filter_free && !is_default_initial_state(initial_state)
-        @info "`initial_state` is only used together with `filter_free_shocks`. Ignoring input." maxlog = DEFAULT_MAXLOG
-    end
 
     filter, smooth, algorithm, shock_decomposition, pruning, warmup_iterations = normalize_filtering_options(filter_free ? :inversion : filter, !filter_free && smooth, algorithm, shock_decomposition, warmup_iterations)
 
@@ -94,6 +89,40 @@ function expand_measurement_error_std(measurement_error_std::Union{Real,Abstract
     return (std_matrix .* ones(n_obs, n_periods))[:, period_range]
 end
 
+# State before the first period (including warmup periods), with the solution matrices and the
+# relevant steady state of the current parameters. Same conventions as the filter-free likelihood:
+# one vector is in levels, a vector of vectors holds the (pruned) states in deviations.
+@unstable function filter_free_start(𝓂::ℳ,
+                                ::Val{algo},
+                                initial_state::Union{Vector{Vector{Float64}},Vector{Float64}},
+                                opts::CalculationOptions) where algo
+    _, SS_and_pars, 𝐒, steady_state, solved = get_relevant_steady_state_and_state_update(Val(algo), 𝓂.parameter_values, 𝓂, opts = opts)
+
+    @assert solved "No solution for these parameters."
+
+    state = starting_state(initial_state, steady_state, SS_and_pars[1:𝓂.constants.post_model_macro.nVars], algo)
+
+    return algo == :first_order ? (state[1], 𝐒, steady_state[1]) : (state, 𝐒, steady_state)
+end
+
+# State at the start of the sample in deviations from the NSSS: `initial_state` replaces the state of the solution (`steady_state`). It
+# contains levels (one vector) or deviations from the NSSS (one vector per component of the state).
+@unstable function starting_state(initial_state, steady_state, NSSS::Vector{<:Real}, algorithm::Symbol)
+    is_default_initial_state(initial_state) && return steady_state
+
+    nVars = length(NSSS)
+
+    state = if initial_state isa AbstractVector{<:Real}
+        @assert length(initial_state) == nVars "initial_state must have length equal to the total number of variables ($nVars, see `show(model)`), got $(length(initial_state))."
+        adjust_initial_state(initial_state, algorithm, nVars, is_pruned(algorithm) ? -state_components(steady_state)[2] : zeros(nVars), NSSS)
+    else
+        @assert !isempty(initial_state) && all(v -> length(v) == nVars, initial_state) "Each vector in initial_state must have length equal to the total number of variables ($nVars, see `show(model)`), got lengths $(length.(initial_state))."
+        is_pruned(algorithm) ? merge_initial_state(state_components(steady_state), initial_state, promote_type(eltype(NSSS), eltype(initial_state[1]))) : initial_state[1]
+    end
+
+    return algorithm == :first_order ? [state] : state
+end
+
 @unstable function filter_data_with_model(𝓂::ℳ,
                                 data_in_deviations::KeyedArray{Float64},
                                 ::Val{algo}, # algo
@@ -110,25 +139,9 @@ end
     n_warm = max(warmup_iterations - 1, 0)
     pruning = algo ∈ (:pruned_second_order, :pruned_third_order)
 
-    _, SS_and_pars, 𝐒, steady_state, solved = get_relevant_steady_state_and_state_update(Val(algo), 𝓂.parameter_values, 𝓂, opts = opts)
-
-    @assert solved "No solution for these parameters."
+    state, 𝐒, steady_state = filter_free_start(𝓂, Val(algo), initial_state, opts)
 
     state_update, _ = parse_algorithm_to_state_update(algo, 𝓂)
-
-    if algo == :first_order steady_state = steady_state[1] end
-
-    # Same conventions as the filter-free likelihood: one vector is in levels,
-    # a vector of vectors holds the (pruned) states in deviations.
-    state = if is_default_initial_state(initial_state)
-        steady_state
-    elseif initial_state isa Vector{Float64}
-        @assert length(initial_state) == T.nVars "initial_state must have length equal to the total number of variables ($(T.nVars), see `show(model)`), got $(length(initial_state))."
-        adjust_initial_state(initial_state, algo, T.nVars, pruning ? -steady_state[2] : zeros(T.nVars), SS_and_pars[1:T.nVars])
-    else
-        @assert all(v -> length(v) == T.nVars, initial_state) "Each vector in initial_state must have length equal to the total number of variables ($(T.nVars), see `show(model)`), got lengths $(length.(initial_state))."
-        pruning ? merge_initial_state(steady_state, initial_state, Float64) : initial_state[1]
-    end
 
     for t in 1:n_warm
         state = state_update(state, structural_shocks[:, t])

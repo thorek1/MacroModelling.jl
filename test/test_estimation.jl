@@ -213,6 +213,69 @@ end
     end
 end
 
+# ---------------------------------------------------------------------------
+# Estimate the standard deviations of the shocks before and after a break point.
+# Standalone correctness tests for break points live in test_break_points.jl.
+# ---------------------------------------------------------------------------
+break_point = 100
+
+changing_parameters = indexin(["z_e_a", "z_e_m"], get_parameters(FS2000))
+
+Turing.@model function FS2000_break_point_function(data, m, break_points, changing_parameters, on_failure_loglikelihood)
+    all_params ~ Turing.product_distribution(dists)
+    params_after_break ~ Turing.product_distribution(dists[changing_parameters])
+
+    all_params_after_break = copy(all_params)
+    all_params_after_break[changing_parameters] = params_after_break
+
+    Turing.@addlogprob! get_loglikelihood(m,
+                                          data,
+                                          hcat(all_params, all_params_after_break),
+                                          break_points = break_points,
+                                          on_failure_loglikelihood = on_failure_loglikelihood)
+end
+
+initial_params_break_point = (; all_params = FS2000.parameter_values, params_after_break = FS2000.parameter_values[changing_parameters])
+
+FS2000_loglikelihood_break_point = FS2000_break_point_function(data, FS2000, [break_point], changing_parameters, -Inf)
+
+samps_break_point = @time sample(FS2000_loglikelihood_break_point, NUTS(adtype = AutoMooncake(; config=nothing)), n_samples, progress = true, initial_params = Turing.InitFromParams(initial_params_break_point))
+posterior_summary_break_point = FlexiChains.summarystats(samps_break_point)
+show(stdout, MIME"text/plain"(), posterior_summary_break_point)
+println()
+
+sample_nuts_break_point = collect(values(FlexiChains.mean(samps_break_point); parameters_only = true))
+sample_before_break = sample_nuts_break_point[eachindex(FS2000.parameter_values)]
+sample_after_break = sample_nuts_break_point[length(FS2000.parameter_values)+1:end]
+println("Mean variable values (Mooncake, break point): $(sample_nuts_break_point)")
+
+modeFS2000_break_point = Turing.maximum_a_posteriori(FS2000_loglikelihood_break_point,
+                                        Optim.LBFGS(linesearch = LineSearches.BackTracking(order = 3)),
+                                        adtype = AutoMooncake(; config=nothing),
+                                        initial_params = Turing.InitFromParams(initial_params_break_point))
+
+println("Mode variable values (break point): $(modeFS2000_break_point.params); Mode loglikelihood: $(modeFS2000_break_point.lp)")
+
+@testset "Estimation results (break point)" begin
+    @test all(isfinite, sample_nuts_break_point)
+    @test length(sample_after_break) == length(changing_parameters)
+
+    mode_params, mode_params_after_break = values(NamedTuple(modeFS2000_break_point.params))
+
+    # the parameters of the second regime add to the fit
+    parameters_at_mode(after_break) = begin
+        parameters_after_break = copy(mode_params)
+        parameters_after_break[changing_parameters] = after_break
+        hcat(mode_params, parameters_after_break)
+    end
+
+    @test get_loglikelihood(FS2000, data, parameters_at_mode(mode_params_after_break), break_points = [break_point]) >
+          get_loglikelihood(FS2000, data, parameters_at_mode(mode_params[changing_parameters]), break_points = [break_point])
+end
+
+plot_model_estimates(FS2000, data, parameters = Dict(0 => get_parameters(FS2000) .=> sample_before_break,
+                                                    break_point => ["z_e_a", "z_e_m"] .=> sample_after_break))
+
 plot_model_estimates(FS2000, data, parameters = sample_nuts)
 plot_shock_decomposition(FS2000, data)
 

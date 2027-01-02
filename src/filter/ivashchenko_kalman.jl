@@ -381,7 +381,9 @@ function build_pruned_ivashchenko_kalman_system_from_constants(cons, 𝐒,
                 end
             end
         end
+    end
 
+    if !isnothing(original_S3) && !isnothing(effective_S3)
         @inbounds for i in 1:original_dv, j in 1:i, k in 1:j
             original_column = compressed_triple_index(i, j, k, original_dv)
             effective_column = compressed_triple_index(
@@ -1307,6 +1309,7 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
                                  workspaces = nothing,
                                  lyapunov_algorithm::Symbol = :doubling,
                                  gaussian_closure::Symbol = :exact,
+                                 final_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing,
                                  record::Bool = false)
     n_obs, nT = size(data_in_deviations)
     presample_periods = normalize_presample_periods(presample_periods, nT)
@@ -1528,12 +1531,15 @@ function ivashchenko_filter_pass(sys, data_in_deviations::AbstractMatrix{<:Real}
         end
     end
 
+    if final_state !== nothing
+        copyto!(final_state[1], mean_state)
+        copyto!(final_state[2], covariance_state)
+    end
+
     if !record
         return ll
     end
     return ll, (; initialization_tape, input_means, input_covariances, moment_tapes,
-                initial_mean = Vector{scalar_type}(initial_mean),
-                initial_covariance = copy(input_covariances[1]),
                 predicted_means, predicted_covariances, post_means, post_covariances,
                 output_means, output_covariances, transitions, shock_loadings,
                 innovations, inverse_innovation_covariances, gains, cross_covariances,
@@ -1977,13 +1983,17 @@ function ivashchenko_lyapunov_pullback(A, B, P, covariance_bar; lyapunov_algorit
     return adjoint_A, adjoint_B
 end
 
+# `final_mean_bar` and `final_covariance_bar` are the cotangents of the updated state of the last period.
+# The cotangents of the initial mean and covariance are returned last.
 function ivashchenko_filter_pullback(sys, tape, solution_matrices, scale;
                                      initial_covariance = :theoretical,
+                                     final_mean_bar::AbstractVector{<:Real} = zeros(sys.nPast),
+                                     final_covariance_bar::AbstractMatrix{<:Real} = zeros(sys.nPast, sys.nPast),
                                      lyapunov_algorithm::Symbol = :doubling)
     nT = length(tape.post_means)
-    scalar_type = eltype(tape.post_means[1])
-    mean_bar = zeros(scalar_type, sys.nPast)
-    covariance_bar = zeros(scalar_type, sys.nPast, sys.nPast)
+    scalar_type = eltype(eltype(tape.post_means))
+    mean_bar = Vector{scalar_type}(final_mean_bar)
+    covariance_bar = Matrix{scalar_type}(final_covariance_bar)
     data_bar = zeros(scalar_type, size(tape.data))
     gS1 = zeros(scalar_type, size(sys.S1))
     gS2 = zeros(scalar_type, size(sys.S2))
@@ -2135,7 +2145,7 @@ function ivashchenko_filter_pullback(sys, tape, solution_matrices, scale;
     end
     state_bar = zeros(scalar_type, sys.nVars)
     state_bar[sys.past] .= mean_bar
-    return solution_bar, data_bar, state_bar
+    return solution_bar, data_bar, state_bar, mean_bar, covariance_bar
 end
 
 function ivashchenko_covariance_right_division!(matrix, covariance)
@@ -2291,54 +2301,10 @@ function ivashchenko_filter_data_with_model(𝓂::ℳ,
                                    workspaces = 𝓂.workspaces,
                                    lyapunov_algorithm = opts.lyapunov_algorithm,
                                    record = true)
-    pass[2] === nothing && return variables, shocks, standard_deviations, decomposition
-    if smooth
-        if !pruned
-            return ivashchenko_smooth_pass(sys, pass[2])[1:4]
-        end
-        internal_variables, shocks, _, _, _, smoothed_covariances =
-            ivashchenko_smooth_pass(sys, pass[2])
-        variables = zeros(Float64, T.nVars, nT)
-        standard_deviations = zeros(Float64, T.nVars, nT)
-        @inbounds for t in 1:nT
-            variables[:, t] .= sum((view(internal_variables,
-                                         (stage - 1) * sys.nKeep .+ (1:T.nVars), t)
-                                     for stage in 1:sys.nStages))
-            predicted_covariance = pass[2].predicted_covariances[t]
-            state_regression = copy(pass[2].output_covariances[t][:, sys.state_position])
-            ivashchenko_covariance_right_division!(state_regression, predicted_covariance)
-            conditional = pass[2].output_covariances[t] -
-                          state_regression * predicted_covariance * state_regression'
-            smoothed_output_covariance = conditional +
-                state_regression * smoothed_covariances[t] * state_regression'
-            for variable in 1:T.nVars
-                row_indices = [(stage - 1) * sys.nKeep + variable for stage in 1:sys.nStages]
-                standard_deviations[variable, t] = sqrt(abs(sum(smoothed_output_covariance[row_indices, row_indices])))
-            end
-        end
-    end
+    tape = pass[2]
+    tape === nothing && return variables, shocks, standard_deviations, decomposition
 
-    if !smooth
-        tape = pass[2]
-        @inbounds for t in 1:nT
-            output_mean, output_covariance, filtered_shocks =
-                ivashchenko_filtered_output_at(sys, tape, t)
-            shocks[:, t] .= filtered_shocks
-            if pruned
-                for stage in 1:sys.nStages
-                    variables[:, t] .+= output_mean[(stage - 1) * sys.nKeep .+ (1:T.nVars)]
-                end
-                for variable in 1:T.nVars
-                    output_rows = [(stage - 1) * sys.nKeep + variable for stage in 1:sys.nStages]
-                    standard_deviations[variable, t] =
-                        sqrt(abs(sum(output_covariance[output_rows, output_rows])))
-                end
-            else
-                variables[:, t] .= output_mean
-                standard_deviations[:, t] .= sqrt.(abs.(ℒ.diag(output_covariance)))
-            end
-        end
-    end
+    variables, shocks, standard_deviations = ivashchenko_estimates(sys, tape, T.nVars, pruned; smooth = smooth)
 
     if pruned
         sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
@@ -2350,6 +2316,61 @@ function ivashchenko_filter_data_with_model(𝓂::ℳ,
         decomposition[:, end - 1, :] .= variables
     end
     return variables, shocks, standard_deviations, decomposition
+end
+
+# Smoothed or filtered variables, shocks, and standard deviations from the tape of the filter
+function ivashchenko_estimates(sys, tape, nVars::Int, pruned::Bool; smooth::Bool)
+    nT = length(tape.post_means)
+    variables = zeros(Float64, nVars, nT)
+    shocks = zeros(Float64, sys.nExo, nT)
+    standard_deviations = zeros(Float64, nVars, nT)
+
+    if smooth
+        if !pruned
+            return ivashchenko_smooth_pass(sys, tape)[1:3]
+        end
+        internal_variables, shocks, _, _, _, smoothed_covariances =
+            ivashchenko_smooth_pass(sys, tape)
+        @inbounds for t in 1:nT
+            variables[:, t] .= sum((view(internal_variables,
+                                         (stage - 1) * sys.nKeep .+ (1:nVars), t)
+                                     for stage in 1:sys.nStages))
+            predicted_covariance = tape.predicted_covariances[t]
+            state_regression = copy(tape.output_covariances[t][:, sys.state_position])
+            ivashchenko_covariance_right_division!(state_regression, predicted_covariance)
+            conditional = tape.output_covariances[t] -
+                          state_regression * predicted_covariance * state_regression'
+            smoothed_output_covariance = conditional +
+                state_regression * smoothed_covariances[t] * state_regression'
+            for variable in 1:nVars
+                row_indices = [(stage - 1) * sys.nKeep + variable for stage in 1:sys.nStages]
+                standard_deviations[variable, t] = sqrt(abs(sum(smoothed_output_covariance[row_indices, row_indices])))
+            end
+        end
+    end
+
+    if !smooth
+        @inbounds for t in 1:nT
+            output_mean, output_covariance, filtered_shocks =
+                ivashchenko_filtered_output_at(sys, tape, t)
+            shocks[:, t] .= filtered_shocks
+            if pruned
+                for stage in 1:sys.nStages
+                    variables[:, t] .+= output_mean[(stage - 1) * sys.nKeep .+ (1:nVars)]
+                end
+                for variable in 1:nVars
+                    output_rows = [(stage - 1) * sys.nKeep + variable for stage in 1:sys.nStages]
+                    standard_deviations[variable, t] =
+                        sqrt(abs(sum(output_covariance[output_rows, output_rows])))
+                end
+            else
+                variables[:, t] .= output_mean
+                standard_deviations[:, t] .= sqrt.(abs.(ℒ.diag(output_covariance)))
+            end
+        end
+    end
+
+    return variables, shocks, standard_deviations
 end
 
 @unstable function filter_data_with_model(𝓂::ℳ,

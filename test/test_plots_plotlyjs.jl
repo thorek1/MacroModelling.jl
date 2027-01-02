@@ -80,6 +80,20 @@ import PlotlyJS
         check_figures(plot_model_estimates!(FS2000, data_dates, parameters = :alp => 0.3, show_plots = false), legend = true)
         check_figures(plot_shock_decomposition(FS2000, data, show_plots = false), legend = true, bars = true)
 
+        # with break points
+        break_points = Dict(3 => :alp => 0.4, 8 => [:alp => 0.356, :rho => 0.2])
+
+        check_figures(plot_irf(FS2000, shocks = :e_a, parameters = break_points, show_plots = false), legend = false)
+        figures = plot_irf!(FS2000, shocks = :e_a, show_plots = false)
+        check_figures(figures, legend = true)
+        # one text per value in the table below the legend
+        @test ["alp = 0.4 (t = 3)", "alp = 0.356 (t = 8)", "rho = 0.2 (t = 8)"] ⊆ [annotation[:text] for annotation in layout_of(figures[1])[:annotations]]
+        check_figures(plot_irf!(FS2000, shocks = :e_m, parameters = break_points, plot_type = :stack, show_plots = false), legend = true, bars = true)
+        check_figures(plot_conditional_forecast(FS2000, conditions, parameters = break_points, show_plots = false), legend = true)
+        check_figures(plot_conditional_forecast!(FS2000, conditions, show_plots = false), legend = true)
+        check_figures(plot_model_estimates(FS2000, data_dates, parameters = Dict(Date(1970, 1, 1) => :alp => 0.36, Date(1980, 1, 1) => :alp => 0.356), shock_decomposition = true, show_plots = false), legend = true, bars = true)
+        check_figures(plot_model_estimates!(FS2000, data_dates, show_plots = false), legend = true)
+
         path = mktempdir()
 
         for format in (:png, :pdf, :svg, :html)

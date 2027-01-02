@@ -72,6 +72,128 @@ function check_isapprox(left, right; kwargs...)
     return result
 end
 
+# Break points for all functions which accept them. Break points without a change must reproduce the standard output.
+function check_break_points(m; algorithm = :first_order, filters = [:inversion], plots = true)
+    old_params = copy(m.parameter_values)
+    parameter_names = m.constants.post_complete_parameters.parameters
+
+    no_change = Dict(3 => parameter_names[1] => old_params[1])
+
+    break_points = [Dict(3 => parameter_names[1] => old_params[1] * 1.0001),
+                    Dict(2 => string(parameter_names[1]) => old_params[1] * 1.0001,
+                         4 => Tuple(string.(parameter_names[1:2]) .=> old_params[1:2] .* 0.9999)),
+                    KeyedArray([old_params[1] * 1.0001 nothing; nothing old_params[2] * 0.9999], Parameters = parameter_names[1:2], Periods = [2, 4])]
+
+    get_irf(m, algorithm = algorithm, parameters = old_params)
+
+    @testset "get_irf and simulate" begin
+        for shocks in [:all, :none]
+            standard = get_irf(m, algorithm = algorithm, shocks = shocks, periods = 10, levels = true)
+            unchanged = get_irf(m, algorithm = algorithm, shocks = shocks, periods = 7, levels = true, parameters = no_change)
+            @test check_isapprox(standard, unchanged, rtol = 1e-6)
+        end
+
+        for parameters in break_points
+            @test size(get_irf(m, algorithm = algorithm, parameters = parameters), 2) == 40 + (parameters === break_points[1] ? 3 : 4)
+            simulate(m, algorithm = algorithm, parameters = parameters)
+            algorithm == :first_order || get_girf(m, algorithm = algorithm, parameters = parameters)
+        end
+
+        @test m.parameter_values == old_params
+    end
+
+    solution = get_solution(m)
+    n_shocks_influence_var = vec(sum(abs.(solution[end-length(m.constants.post_model_macro.exo)+1:end,:]) .> eps(), dims = 1))
+    var_idx = findfirst(n_shocks_influence_var .== maximum(n_shocks_influence_var))
+
+    conditions = Matrix{Union{Nothing, Float64}}(nothing, length(m.constants.post_model_macro.var), 2)
+    conditions[var_idx, 1] = .01
+
+    @testset "get_conditional_forecast" begin
+        options = (algorithm = algorithm, conditions_in_levels = false)
+
+        # two periods with conditions, three until the break point
+        standard = get_conditional_forecast(m, conditions; periods = 9, options...)
+        unchanged = get_conditional_forecast(m, conditions; periods = 8, parameters = no_change, options...)
+        @test check_isapprox(standard, unchanged, rtol = 1e-6)
+
+        for parameters in break_points
+            get_conditional_forecast(m, conditions; parameters = parameters, options...)
+        end
+
+        @test m.parameter_values == old_params
+    end
+
+    Random.seed!(418023)
+
+    simulation = simulate(m, algorithm = algorithm)
+    observable = m.constants.post_model_macro.var[var_idx]
+    data = simulation([axiskeys(simulation, 1) isa Vector{String} ? MacroModelling.replace_indices_in_symbol(observable) : observable], 1:20, :simulate)
+
+    @testset "estimates and loglikelihood: $filter" for filter in filters
+        options = (algorithm = algorithm, filter = filter)
+
+        for estimate in (get_estimated_variables, get_estimated_shocks)
+            @test check_isapprox(estimate(m, data; options...), estimate(m, data; parameters = no_change, options...), rtol = 1e-6)
+        end
+
+        for parameters in break_points
+            get_model_estimates(m, data; parameters = parameters, options...)
+            algorithm in [:second_order, :third_order] || get_shock_decomposition(m, data; parameters = parameters, options...)
+            filter == :kalman && get_estimated_variable_standard_deviations(m, data; parameters = parameters)
+        end
+
+        # given shocks instead of a filter
+        shock_path = get_estimated_shocks(m, data; options...)
+
+        for estimate in (get_estimated_variables, get_estimated_shocks)
+            @test check_isapprox(estimate(m, data, shock_path; algorithm = algorithm), estimate(m, data, shock_path; algorithm = algorithm, parameters = no_change), rtol = 1e-6)
+        end
+
+        for parameters in break_points
+            get_model_estimates(m, data, shock_path; algorithm = algorithm, parameters = parameters)
+            algorithm in [:second_order, :third_order] || get_shock_decomposition(m, data, shock_path; algorithm = algorithm, parameters = parameters)
+        end
+
+        standard(x) = get_loglikelihood(m, data, x; options...)
+        unchanged(x) = get_loglikelihood(m, data, hcat(x, x); break_points = [10], options...)
+
+        @test isfinite(standard(old_params))
+        @test check_isapprox(standard(old_params), unchanged(old_params), rtol = 1e-6)
+
+        @test check_isapprox(Zygote.gradient(standard, old_params)[1], Zygote.gradient(unchanged, old_params)[1], rtol = 1e-5)
+        @test check_isapprox(DifferentiationInterface.gradient(standard, functionality_test_ad(config = nothing), old_params),
+                            DifferentiationInterface.gradient(unchanged, functionality_test_ad(config = nothing), old_params), rtol = 1e-5)
+
+        @test m.parameter_values == old_params
+    end
+
+    if plots
+        @testset "plots" begin
+            for parameters in break_points
+                plot_irf(m, algorithm = algorithm, parameters = parameters)
+                plot_irf!(m, algorithm = algorithm)
+                plot_simulation(m, algorithm = algorithm, parameters = parameters)
+
+                plot_conditional_forecast(m, conditions, algorithm = algorithm, conditions_in_levels = false, parameters = parameters)
+                plot_conditional_forecast!(m, conditions, algorithm = algorithm, conditions_in_levels = false)
+
+                for filter in filters
+                    plot_model_estimates(m, data, algorithm = algorithm, filter = filter, parameters = parameters)
+                    plot_model_estimates!(m, data, algorithm = algorithm, filter = filter)
+                end
+
+                shock_path = get_estimated_shocks(m, data, algorithm = algorithm)
+
+                plot_model_estimates(m, data, shock_path, 0.01, algorithm = algorithm, parameters = parameters)
+                plot_model_estimates!(m, data, shock_path, algorithm = algorithm)
+            end
+
+            @test m.parameter_values == old_params
+        end
+    end
+end
+
 function functionality_test(m, m2; algorithm = :first_order, plots = true)
     rndnmbr = rand(max(length(m.parameter_values),2))
     old_params = copy(m.parameter_values)
@@ -2478,6 +2600,12 @@ function functionality_test(m, m2; algorithm = :first_order, plots = true)
     end
 
 
+
+    @testset "break points" begin
+        m.parameter_values .= old_params
+        clear_solution_caches!(m, algorithm)
+        check_break_points(m, algorithm = algorithm, filters = algorithm == :first_order ? filters : [:inversion], plots = plots)
+    end
 
     @testset "get_solution" begin
         sol = get_solution(m, algorithm = algorithm)

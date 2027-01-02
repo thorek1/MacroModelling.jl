@@ -89,6 +89,20 @@ function pruned_state_update_3rd_order!(
     return nothing
 end
 
+# Break points: `later_regimes` holds the first period, the solution matrices, and the state shift of every
+# regime after the first one. Returns the solution matrices of period `t`. The state shift does not depend on
+# the shocks, so the tangents do not change.
+function start_pruned_regime!(s₁, 𝐒, later_regimes, t::Int)
+    for (first_period, 𝐒⁺, state_shift) in later_regimes
+        if first_period == t
+            s₁ .+= state_shift
+            return 𝐒⁺
+        end
+    end
+
+    return 𝐒
+end
+
 function advance_aumann_shapley_pruned_2nd_warmup!(
         s₁, s₂, s₁⁺, s₂⁺,
         ds₁ᵢ, ds₂ᵢ, ds₁ᵢ⁺, ds₂ᵢ⁺,
@@ -213,6 +227,7 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
         T,
         nE::Int;
         verbose::Bool = false,
+        later_regimes = (),
         warmup_shocks::Union{Nothing,AbstractMatrix} = nothing) where R <: Real
     n_nodes = 2
     max_error = aumann_shapley_shock_decomposition_pruned_2nd_order!(decomposition,
@@ -223,7 +238,8 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
                                                                       T,
                                                                       nE,
                                                                       n_nodes;
-                                                                      warmup_shocks = warmup_shocks)
+                                                                      warmup_shocks = warmup_shocks,
+                                                                      later_regimes = later_regimes)
     if verbose
         println("Aumann-Shapley second-order shock decomposition closure error with ", n_nodes, " nodes: ", max_error)
     end
@@ -241,7 +257,8 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
                                                                           T,
                                                                           nE,
                                                                           n_nodes;
-                                                                          warmup_shocks = warmup_shocks)
+                                                                          warmup_shocks = warmup_shocks,
+                                                                          later_regimes = later_regimes)
         if verbose
             println("Aumann-Shapley second-order shock decomposition closure error with ", n_nodes, " nodes: ", max_error)
         end
@@ -258,6 +275,7 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
         T,
         nE::Int,
     n_nodes::Int;
+    later_regimes = (),
     warmup_shocks::Union{Nothing,AbstractMatrix} = nothing) where R <: Real
     nᵥ = T.nVars
     iₚ = T.past_not_future_and_mixed_idx
@@ -305,8 +323,10 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
         end
     end
     # Propagate the baseline path with all shocks set to zero.
+    𝐒ₜ = 𝐒
     for t in 1:nₜ
-        pruned_state_update_2nd_order!(s₁⁺, s₂⁺, s₁, s₂, iₚ, ε₀, ε₀, a₁, a₂, k₁₁, 𝐒)
+        𝐒ₜ = start_pruned_regime!(s₁, 𝐒ₜ, later_regimes, t)
+        pruned_state_update_2nd_order!(s₁⁺, s₂⁺, s₁, s₂, iₚ, ε₀, ε₀, a₁, a₂, k₁₁, 𝐒ₜ)
         @inbounds for v in 1:nᵥ
             decomposition[v, nE + 1, t] = s₁⁺[v] + s₂⁺[v]
         end
@@ -342,10 +362,12 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
         end
 
         # March forward one period at a time, updating the primal path and all tangents.
+        𝐒ₜ = 𝐒
         for t in 1:nₜ
+            𝐒ₜ = start_pruned_regime!(s₁, 𝐒ₜ, later_regimes, t)
             εₜ = @view shocks[:, t]
             ε̄ₜ .= sₖ .* εₜ
-            pruned_state_update_2nd_order!(s₁⁺, s₂⁺, s₁, s₂, iₚ, ε̄ₜ, ε₀, a₁, a₂, k₁₁, 𝐒)
+            pruned_state_update_2nd_order!(s₁⁺, s₂⁺, s₁, s₂, iₚ, ε̄ₜ, ε₀, a₁, a₂, k₁₁, 𝐒ₜ)
 
             # For each shock direction i, propagate tangent recursions and
             # accumulate node-weighted directional derivatives.
@@ -365,10 +387,10 @@ function aumann_shapley_shock_decomposition_pruned_2nd_order!(
                 compressed_kron²!(dk₁₁, da₁, a₁)
 
                 # Plain form: ds₁ᵢ⁺ = S1 * da₁
-                mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+                mul_dense!(ds₁ᵢ⁺[i], 𝐒ₜ[1], da₁)
                 # The outer 1/2 cancels the derivative's factor of 2.
-                mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
-                mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒ₜ[1], da₂)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒ₜ[2], dk₁₁, 1.0, 1.0)
 
                 @inbounds for v in 1:nᵥ
                     decomposition[v, i, t] += wₖ * (ds₁ᵢ⁺[i][v] + ds₂ᵢ⁺[i][v])
@@ -412,6 +434,7 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
         T,
         nE::Int;
     verbose::Bool = false,
+    later_regimes = (),
     warmup_shocks::Union{Nothing,AbstractMatrix} = nothing) where R <: Real
     n_nodes = 3
     max_error = aumann_shapley_shock_decomposition_pruned_3rd_order!(decomposition,
@@ -422,7 +445,8 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
                                                                       T,
                                                                       nE,
                                       n_nodes;
-                                      warmup_shocks = warmup_shocks)
+                                      warmup_shocks = warmup_shocks,
+                                      later_regimes = later_regimes)
     if verbose
         println("Aumann-Shapley third-order shock decomposition closure error with ", n_nodes, " nodes: ", max_error)
     end
@@ -440,7 +464,8 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
                                                                           T,
                                                                           nE,
                                                                           n_nodes;
-                                                                          warmup_shocks = warmup_shocks)
+                                                                          warmup_shocks = warmup_shocks,
+                                                                          later_regimes = later_regimes)
         if verbose
             println("Aumann-Shapley third-order shock decomposition closure error with ", n_nodes, " nodes: ", max_error)
         end
@@ -457,6 +482,7 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
         T,
         nE::Int,
     n_nodes::Int;
+    later_regimes = (),
     warmup_shocks::Union{Nothing,AbstractMatrix} = nothing) where R <: Real
     nᵥ = T.nVars
     iₚ = T.past_not_future_and_mixed_idx
@@ -523,9 +549,11 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
         end
     end
     # Propagate the baseline path with all shocks set to zero.
+    𝐒ₜ = 𝐒
     for t in 1:nₜ
+        𝐒ₜ = start_pruned_regime!(s₁, 𝐒ₜ, later_regimes, t)
         pruned_state_update_3rd_order!(s₁⁺, s₂⁺, s₃⁺, s₁, s₂, s₃, iₚ, ε₀, ε₀,
-                                       a₁, a₁⁰, a₂, a₃, k₁₁, k₁₂⁰, k₁₁₁, 𝐒)
+                                       a₁, a₁⁰, a₂, a₃, k₁₁, k₁₂⁰, k₁₁₁, 𝐒ₜ)
         @inbounds for v in 1:nᵥ
             decomposition[v, nE + 1, t] = s₁⁺[v] + s₂⁺[v] + s₃⁺[v]
         end
@@ -565,12 +593,14 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
         end
 
         # March forward one period at a time, updating the primal path and all tangents.
+        𝐒ₜ = 𝐒
         for t in 1:nₜ
+            𝐒ₜ = start_pruned_regime!(s₁, 𝐒ₜ, later_regimes, t)
             εₜ = @view shocks[:, t]
             ε̄ₜ .= sₖ .* εₜ
 
             pruned_state_update_3rd_order!(s₁⁺, s₂⁺, s₃⁺, s₁, s₂, s₃, iₚ, ε̄ₜ, ε₀,
-                                           a₁, a₁⁰, a₂, a₃, k₁₁, k₁₂⁰, k₁₁₁, 𝐒)
+                                           a₁, a₁⁰, a₂, a₃, k₁₁, k₁₂⁰, k₁₁₁, 𝐒ₜ)
 
             # For each shock direction i, propagate first/second/third-order
             # tangents and accumulate the node-weighted contribution.
@@ -602,16 +632,16 @@ function aumann_shapley_shock_decomposition_pruned_3rd_order!(
                 compressed_kron³!(dk₁₁₁, da₁, a₁, a₁)
 
                 # Plain form: ds₁ᵢ⁺ = S1 * da₁
-                mul_dense!(ds₁ᵢ⁺[i], 𝐒[1], da₁)
+                mul_dense!(ds₁ᵢ⁺[i], 𝐒ₜ[1], da₁)
                 # Plain form: ds₂ᵢ⁺ = S1 * da₂ + 0.5 * S2 * d(a₁⊗a₁)
-                mul_dense!(ds₂ᵢ⁺[i], 𝐒[1], da₂)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒ₜ[1], da₂)
                 # The outer 1/2 cancels the pair derivative's factor of 2.
-                mul_dense!(ds₂ᵢ⁺[i], 𝐒[2], dk₁₁, 1.0, 1.0)
+                mul_dense!(ds₂ᵢ⁺[i], 𝐒ₜ[2], dk₁₁, 1.0, 1.0)
                 # Plain form: ds₃ᵢ⁺ = S1 * da₃ + S2 * d(a₁⁰⊗a₂) + (1/6) * S3 * d(a₁⊗a₁⊗a₁)
-                mul_dense!(ds₃ᵢ⁺[i], 𝐒[1], da₃)
-                mul_dense!(ds₃ᵢ⁺[i], 𝐒[2], dk₁₂⁰, 1.0, 1.0)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒ₜ[1], da₃)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒ₜ[2], dk₁₂⁰, 1.0, 1.0)
                 # The outer 1/6 times the cubic derivative's factor of 3 is 1/2.
-                mul_dense!(ds₃ᵢ⁺[i], 𝐒[3], dk₁₁₁, 1/2, 1.0)
+                mul_dense!(ds₃ᵢ⁺[i], 𝐒ₜ[3], dk₁₁₁, 1/2, 1.0)
 
                 @inbounds for v in 1:nᵥ
                     decomposition[v, i, t] += wₖ * (

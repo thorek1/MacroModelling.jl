@@ -114,6 +114,11 @@ const ParameterType = Union{Nothing,
                             Matrix{Real},
                             Vector{Float64} } where S <: AbstractString
 
+# Break points: parameter values by period, either with parameters in rows and periods in
+# columns, or as a dictionary from period to parameter values. Periods are integers, dates, or
+# (as a `KeyedArray`) any other label of the periods in the data.
+const BreakPointType = Union{KeyedArray, AbstractDict{<:Union{Int, Dates.TimeType}}}
+
 # Type for steady state function argument
 # Accepts a function, `nothing` (explicitly clear)
 const SteadyStateFunctionType = Union{Nothing, Function, Missing}
@@ -176,6 +181,7 @@ include("./filter/quadratic_kalman.jl")
 include("./filter/cubic_kalman.jl")
 include("./filter/ivashchenko_kalman.jl")
 include("./filter/filter_free.jl")
+include("./filter/break_points.jl")
 
 
 export @model, @parameters, solve!

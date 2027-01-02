@@ -1420,12 +1420,10 @@ function kalman_loglikelihood_dual(observables_index::Vector{Int},
         end
     end
 
-    # Initial mean: honour `state[1]` (set by the get_loglikelihood
-    # `initial_state` override). Pre-edit this was unconditionally zero, which
-    # silently dropped ForwardDiff Duals supplied via `initial_state`.
+    # Initial mean: the prediction for the first period from `state[1]`, the
+    # state before it (set by the get_loglikelihood `initial_state` override).
     DT = eltype(A)
-    u_raw = state[1][observables_and_states]
-    u = u_raw isa Vector{DT} ? copy(u_raw) : convert(Vector{DT}, u_raw)
+    u = A * convert(Vector{DT}, state[1][observables_and_states])
     z = C * u
     n_obs_total = 0
     loglik = zero(eltype(A))

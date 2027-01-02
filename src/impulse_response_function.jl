@@ -43,6 +43,14 @@ end
 
 
 
+# The state update of an IRF returns the new state and whether it is a solution.
+@unstable function irf_state_update(𝓂::ℳ, state_update::Function, algorithm::Symbol, enforce_obc::Bool)
+    enforce_obc && return piecewise_obc_state_update(𝓂, algorithm)
+
+    return (states, shocks) -> (state_update(states, shocks), true)
+end
+
+
 @unstable function compute_irf_responses(𝓂::ℳ,
                                 state_update::Function,
                                 initial_state::Union{Vector{Vector{Float64}},Vector{Float64}},
@@ -58,12 +66,7 @@ end
                                 enforce_obc::Bool,
                                 algorithm::Symbol)
 
-    # The state update returns the new state and whether it is a solution.
-    update = if enforce_obc
-        piecewise_obc_state_update(𝓂, algorithm)
-    else
-        (states, shocks) -> (state_update(states, shocks), true)
-    end
+    update = irf_state_update(𝓂, state_update, algorithm, enforce_obc)
 
     if generalised_irf
         return girf(update,
@@ -88,6 +91,266 @@ end
                     variables = variables,
                     negative_shock = negative_shock)
     end
+end
+
+
+# Period of a break point as a count of the periods. `data_periods` are the labels of the periods in the data.
+break_point_period(period::Integer, data_periods)::Int = period
+
+# The first period of the data at or after the date
+function break_point_period(date::Dates.TimeType, data_periods)::Int
+    @assert eltype(data_periods) <: Dates.TimeType "Break points can only be dates if the periods of the data are dates. Provided break point: $date."
+
+    period = findfirst(>=(date), data_periods)
+
+    @assert !isnothing(period) "Break points must not be after the last period of the data ($(last(data_periods))). Provided: $date."
+
+    return period
+end
+
+function break_point_period(label, data_periods)::Int
+    period = findfirst(isequal(label), data_periods)
+
+    @assert !isnothing(period) "Break points must be integers or labels of the periods in the data. Provided break point: $(repr(label))."
+
+    return period
+end
+
+
+# The functions for break points also work without any.
+const NO_BREAK_POINTS = Dict{Int, Vector{Pair{Symbol, Float64}}}()
+
+
+# Break points as (period, parameter values) pairs in chronological order. The first entry is
+# always period 0, i.e. the parameters which apply before the first break point.
+@unstable function parse_break_points(break_points::BreakPointType; data_periods = Int[])
+    values_by_period = Dict{Int, Dict{Symbol, Float64}}(0 => Dict{Symbol, Float64}())
+
+    if break_points isa KeyedArray
+        @assert ndims(break_points) == 2 "Break points must have two dimensions: parameters in rows and periods in columns."
+
+        entries = [label => [name => break_points[i, t] for (i, name) in enumerate(axiskeys(break_points, 1))] for (t, label) in enumerate(axiskeys(break_points, 2))]
+    else
+        entries = [label => (values isa Pair ? [values] : collect(values)) for (label, values) in sort!(collect(break_points), by = first)]
+    end
+
+    for (label, values) in entries
+        period = break_point_period(label, data_periods)
+
+        @assert period >= 0 "Break points must not have negative periods. Provided period: $period."
+
+        for value in values
+            @assert value isa Pair "Break points must be given as pairs of parameter name and value (e.g. `Dict(5 => :α => 0.4)`)."
+
+            (isnothing(value[2]) || ismissing(value[2]) || isnan(value[2])) && continue
+
+            get!(values_by_period, period, Dict{Symbol, Float64}())[replace_indices(string(value[1]))] = value[2]
+        end
+    end
+
+    return sort!(collect(values_by_period), by = first)
+end
+
+
+# Break points of a specific model
+@unstable function parse_break_points(break_points::BreakPointType, 𝓂::ℳ; data_periods = Int[])
+    @assert isempty(𝓂.constants.post_complete_parameters.missing_parameters) "Define all parameters before using break points. Missing: $(𝓂.constants.post_complete_parameters.missing_parameters)."
+
+    regimes = parse_break_points(break_points, data_periods = data_periods)
+
+    unknown_parameters = setdiff(union(keys.(last.(regimes))...), 𝓂.constants.post_complete_parameters.parameters)
+
+    @assert isempty(unknown_parameters) "Break points contain names which are not parameters of the model: $(replace_indices_in_symbol.(unknown_parameters)). Use `get_parameters(𝓂)` to list valid parameter names."
+
+    return regimes
+end
+
+
+# Solve the model for one regime after the other and call `f(k)` while the model holds the solution
+# of regime `k`. The parameter values of the model are the same before and after the call.
+@unstable function solve_by_regime(f::Function,
+                                𝓂::ℳ,
+                                regimes;
+                                algorithm::Symbol,
+                                steady_state_function::SteadyStateFunctionType,
+                                opts::CalculationOptions)
+    model_parameters = 𝓂.constants.post_complete_parameters.parameters
+
+    initial_parameter_values = copy(𝓂.parameter_values)
+
+    try
+        for (k, (period, values)) in enumerate(regimes)
+            solve!(𝓂,
+                    parameters = values,
+                    steady_state_function = k == 1 ? steady_state_function : missing,
+                    opts = opts,
+                    dynamics = true,
+                    algorithm = algorithm)
+
+            @assert all(𝓂.parameter_values[findfirst(==(name), model_parameters)] == value for (name, value) in values) "Parameter values of the break point in period $period are out of bounds."
+
+            f(k)
+        end
+    finally
+        copyto!(𝓂.parameter_values, initial_parameter_values)
+    end
+
+    return nothing
+end
+
+
+# Keep the level of the variables when the non-stochastic steady state changes. With pruning
+# only the first order component changes, the higher order components carry over.
+shift_state(state::Vector{<:Real}, ΔNSSS::Vector{<:Real}) = state + ΔNSSS
+
+shift_state(state::Vector{<:Vector{<:Real}}, ΔNSSS::Vector{<:Real}) = [state[1] + ΔNSSS, state[2:end]...]
+
+# Deviation of the variables from the non-stochastic steady state for a given state
+deviation_from_NSSS(state::Vector{<:Real}) = state
+
+deviation_from_NSSS(state::Vector{<:Vector{<:Real}}) = sum(state)
+
+
+"""
+Simulate the model with parameters that change at given periods. The model is solved and
+simulated regime by regime, because enforcing occasionally binding constraints relies on the
+solution cached in the model.
+
+Generalised IRFs are the average over random draws of the difference between the path with
+shocks and break points and the path without both.
+
+Returns the deviations from the relevant steady state of the respective regime (variables,
+periods, shocks), this steady state (variables, periods), and the relevant steady state before
+the first break point.
+"""
+@unstable function compute_break_point_responses(𝓂::ℳ,
+                                break_points::BreakPointType,
+                                initial_state::Union{Vector{<:Vector{<:Real}},Vector{<:Real}};
+                                periods::Int,
+                                shocks::Union{Symbol_input,String_input,Matrix{Float64},KeyedArray{Float64}},
+                                shock_idx,
+                                shock_history::Matrix{Float64},
+                                shock_size::Real,
+                                negative_shock::Bool,
+                                generalised_irf::Bool,
+                                generalised_irf_warmup_iterations::Int,
+                                generalised_irf_draws::Int,
+                                enforce_obc::Bool,
+                                algorithm::Symbol,
+                                steady_state_function::SteadyStateFunctionType,
+                                opts::CalculationOptions)
+    T = 𝓂.constants.post_model_macro
+
+    regimes = parse_break_points(break_points, 𝓂)
+
+    provided_shock_periods = shocks isa AbstractMatrix{Float64} ? size(shocks, 2) : 0
+
+    total_periods = periods + max(provided_shock_periods, regimes[end][1])
+
+    if shocks isa AbstractMatrix{Float64}
+        shock_histories = [hcat(shock_history[:, 1:provided_shock_periods], zeros(T.nExo, total_periods - provided_shock_periods))]
+    elseif shocks == :simulate
+        shock_histories = [randn(T.nExo, total_periods) * shock_size]
+    elseif shocks == :none
+        shock_histories = [zeros(T.nExo, total_periods)]
+    else
+        shock_histories = [zeros(T.nExo, total_periods) for _ in shock_idx]
+
+        for (history, idx) in zip(shock_histories, shock_idx)
+            history[idx, 1] = negative_shock ? -shock_size : shock_size
+        end
+    end
+
+    draws = generalised_irf ? generalised_irf_draws : 1
+
+    # The random shocks of a draw hit the paths with and without shocks and break points alike.
+    noise = [generalised_irf ? randn(T.nExo, total_periods) : zeros(T.nExo, total_periods) for _ in 1:draws]
+    baselines = [zeros(T.nVars, total_periods) for _ in 1:draws]
+
+    deviations = fill(NaN, T.nVars, total_periods, length(shock_histories), draws)
+    solved = fill(true, length(shock_histories), draws)
+    states = Matrix{Any}(undef, length(shock_histories), draws)
+
+    steady_states = zeros(T.nVars, total_periods)
+    initial_steady_state = zeros(T.nVars)
+    previous_NSSS = zeros(T.nVars)
+
+    solve_by_regime(𝓂, regimes; algorithm = algorithm, steady_state_function = steady_state_function, opts = opts) do k
+        reference_steady_state, NSSS, SSS_delta = get_relevant_steady_states(𝓂, algorithm, opts = opts)
+
+        state_update, _ = parse_algorithm_to_state_update(algorithm, 𝓂)
+
+        update = irf_state_update(𝓂, state_update, algorithm, enforce_obc)
+
+        function advance(state, shock)
+            next_state, success = update(state, shock)
+
+            return next_state, success && (!generalised_irf || all(isfinite, deviation_from_NSSS(next_state)))
+        end
+
+        if k == 1
+            initial_steady_state .= reference_steady_state
+
+            for d in 1:draws
+                state = adjust_initial_state(initial_state, algorithm, 𝓂, SSS_delta, reference_steady_state)
+                success = true
+
+                if generalised_irf
+                    for _ in 1:generalised_irf_warmup_iterations + 1
+                        state, success = advance(state, randn(T.nExo))
+                        success || break
+                    end
+                end
+
+                states[:, d] .= Ref(state)
+
+                if generalised_irf
+                    for t in 1:total_periods
+                        success || break
+                        state, success = advance(state, noise[d][:, t])
+                        baselines[d][:, t] = deviation_from_NSSS(state) + SSS_delta
+                    end
+                end
+
+                solved[:, d] .= success
+            end
+        else
+            for i in eachindex(states)
+                states[i] = shift_state(states[i], previous_NSSS - NSSS)
+            end
+        end
+
+        previous_NSSS .= NSSS
+
+        for t in max(regimes[k][1], 1):(k == length(regimes) ? total_periods : regimes[k + 1][1] - 1)
+            steady_states[:, t] = reference_steady_state
+
+            for d in 1:draws, (i, history) in enumerate(shock_histories)
+                solved[i, d] || continue
+
+                states[i, d], solved[i, d] = advance(states[i, d], history[:, t] + noise[d][:, t])
+
+                if !solved[i, d]
+                    generalised_irf || @warn "No solution in period: $t"
+                    continue
+                end
+
+                deviations[:, t, i, d] = deviation_from_NSSS(states[i, d]) + SSS_delta - baselines[d][:, t]
+            end
+        end
+    end
+
+    if !generalised_irf
+        return deviations[:, :, :, 1], steady_states, initial_steady_state
+    end
+
+    if !all(solved)
+        @info "$(minimum(sum(solved, dims = 2))) of $draws draws accepted."
+    end
+
+    average_deviations = [sum(deviations[:, :, i, solved[i, :]], dims = 3)[:, :, 1] / sum(solved[i, :]) for i in eachindex(shock_histories)]
+
+    return cat(average_deviations..., dims = 3), steady_states, initial_steady_state
 end
 
 

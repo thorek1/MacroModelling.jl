@@ -274,7 +274,7 @@ function lyapunov_residual!(residual::Matrix{T}, XA::Matrix{T}, A, C, X)::T wher
     ℒ.axpy!(1, C, residual)
     ℒ.axpy!(-1, X, residual)
 
-    return relative_residual(ℒ.norm(residual), ℒ.norm(X))
+    return relative_residual(ℒ.norm(residual), T(ℒ.norm(X)))
 end
 
 

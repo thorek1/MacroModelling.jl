@@ -66,6 +66,9 @@ Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_solutio
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}} where {T<:Base.IEEEFloat} true
 # 4-arg positional path (AD through initial_state)
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
+# Parameters by regime (one column each) with the periods of the break points as keyword argument
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
 # Nested Vector{Vector} initial_state needs a manual rrule!! below because Mooncake
 # cannot increment rdata for Vector{Vector{Float64}} through @from_rrule.
 
@@ -78,10 +81,17 @@ Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_irf), M
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, T} where {T<:Base.IEEEFloat} true
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, Vector{T}} where {T<:Base.IEEEFloat} true
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, Matrix{T}} where {T<:Base.IEEEFloat} true
+# Parameters by regime with the periods of the break points as keyword argument
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, T} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, Vector{T}} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, Matrix{T}} where {T<:Base.IEEEFloat} true
 # 6-arg positional path (AD through initial_state)
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, T, Vector{Float64}} where {T<:Base.IEEEFloat} true
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, Vector{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
 Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Vector{T}, Matrix{T}, Matrix{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, T, Vector{Float64}} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, Vector{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
+Mooncake.@from_rrule Mooncake.DefaultCtx Tuple{typeof(MacroModelling.get_loglikelihood), MacroModelling.ℳ, KeyedArray{Float64}, Matrix{T}, Matrix{T}, Matrix{T}, Vector{Float64}} where {T<:Base.IEEEFloat} true
 # Nested Vector{Vector} initial_state forms are implemented manually below.
 
 # ── DynamicPPL compatibility: wider @is_primitive declarations ──
@@ -212,7 +222,7 @@ function Mooncake.rrule!!(
     f_cd::CoDual{typeof(MacroModelling.get_loglikelihood)},
     model_cd::CoDual{MacroModelling.ℳ},
     data_cd::CoDual{<:KeyedArray{Float64}},
-    params_cd::CoDual{Vector{T}},
+    params_cd::CoDual{<:VecOrMat{T}},
     initial_state_cd::CoDual{Vector{Vector{I}}},
 ) where {T<:Base.IEEEFloat,I<:Base.IEEEFloat}
     fargs = (f_cd, model_cd, data_cd, params_cd, initial_state_cd)
@@ -233,7 +243,7 @@ function Mooncake.rrule!!(
     f_cd::CoDual{typeof(MacroModelling.get_loglikelihood)},
     model_cd::CoDual{MacroModelling.ℳ},
     data_cd::CoDual{<:KeyedArray{Float64}},
-    params_cd::CoDual{Vector{T}},
+    params_cd::CoDual{<:VecOrMat{T}},
     initial_state_cd::CoDual{Vector{Vector{I}}},
 ) where {T<:Base.IEEEFloat,I<:Base.IEEEFloat}
     kwargs = Mooncake.primal(kwargs_cd)
@@ -264,7 +274,7 @@ function Mooncake.rrule!!(
     f_cd::CoDual{typeof(MacroModelling.get_loglikelihood)},
     model_cd::CoDual{MacroModelling.ℳ},
     data_cd::CoDual{<:KeyedArray{Float64}},
-    params_cd::CoDual{Vector{T}},
+    params_cd::CoDual{<:VecOrMat{T}},
     shocks_cd::CoDual{Matrix{T}},
     measurement_error_std_cd::CoDual{M},
     initial_state_cd::CoDual{Vector{Vector{I}}},
@@ -287,7 +297,7 @@ function Mooncake.rrule!!(
     f_cd::CoDual{typeof(MacroModelling.get_loglikelihood)},
     model_cd::CoDual{MacroModelling.ℳ},
     data_cd::CoDual{<:KeyedArray{Float64}},
-    params_cd::CoDual{Vector{T}},
+    params_cd::CoDual{<:VecOrMat{T}},
     shocks_cd::CoDual{Matrix{T}},
     measurement_error_std_cd::CoDual{M},
     initial_state_cd::CoDual{Vector{Vector{I}}},

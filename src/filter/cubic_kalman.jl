@@ -1131,6 +1131,41 @@ function cubic_kalman_stationary_adjoint(𝒜, Λnoise, Ψ, noise_state_indices,
           "within $max_iterations iterations.")
 end
 
+# Adjoint of the ergodic mean and covariance which start the recursion. Adds to the cotangents of the
+# augmented system.
+function cubic_kalman_stationary_pullback!(𝒜̄, c̄, c̄₀, Λ̄, z̄₀, Σ̄₀, 𝒜, Λ, Λnoise, Ψ, C₀, z₀, Σ₀, noise_state_indices;
+                                           workspaces = nothing,
+                                           lyapunov_algorithm::Symbol = :doubling)
+    nz, N = size(C₀)
+
+    # Σ₀ = 𝒜Σ₀𝒜' + C̄ΨC̄' + K(Σ₀).  The adjoint is the corresponding
+    # coupled fixed point, so this remains the exact pullback of the
+    # state-dependent stationary covariance.
+    X = cubic_kalman_stationary_adjoint(𝒜, Λnoise, Ψ, noise_state_indices,
+                                        Σ̄₀; workspaces = workspaces,
+                                        lyapunov_algorithm = lyapunov_algorithm)
+    𝒜̄ .+= 2 .* (X * 𝒜 * Σ₀)
+    Q̄₀ = (X + X') / 2
+    C̄₀ = 2 .* (Q̄₀ * C₀ * Ψ)
+    vC̄₀ = vec(C̄₀)
+    c̄₀ .+= vC̄₀
+    Λ̄ .+= vC̄₀ * z₀'
+    z̄₀ = z̄₀ .+ Λ' * vC̄₀
+    P₀ = Σ₀[noise_state_indices, noise_state_indices]
+    @inbounds for i in 1:length(noise_state_indices)
+        Dmix = reshape(Λnoise * view(P₀, :, i), nz, N)
+        D̄ = 2 .* (Q̄₀ * Dmix * Ψ)
+        Λ̄[:, noise_state_indices[i]] .+= vec(D̄)
+    end
+
+    # z₀ = (I − 𝒜)⁻¹ c
+    y = (Matrix{Float64}(ℒ.I(nz)) - 𝒜)' \ z̄₀
+    c̄ .+= y
+    𝒜̄ .+= y * z₀'
+
+    return nothing
+end
+
 """
 Adjoint of `build_cubic_kalman_system`. The build is linear in the collected step
 evaluations — `C(z) = F(z) W`, then `c = C(0)m`, `c₀ = vec C(0)`,
@@ -1180,14 +1215,18 @@ Kalman recursion on the cubic augmented state. Mirrors `run_quadratic_kalman`:
 the noise covariance is rebuilt from the current state estimate every period,
 because it depends on the state exactly as `G(z)G(z)'` does at second order —
 here as `C(z) Ψ C(z)'`, with `C` affine in `z`, so a period costs one matvec and
-two gemms rather than a quadrature sweep.
+two gemms rather than a quadrature sweep. With `initial_state = (mean, covariance)`
+the filter starts there instead of at the ergodic distribution, and `final_state`
+receives the mean and covariance after the last period.
 """
 function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
                           measurement_error::Union{Nothing,Real,AbstractVector{<:Real},AbstractMatrix{<:Real}} = nothing,
                           presample_periods::Int = 0,
                           on_failure_loglikelihood::Real = -Inf,
                           workspaces = nothing,
-                          lyapunov_algorithm::Symbol = :doubling)
+                          lyapunov_algorithm::Symbol = :doubling,
+                          initial_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing,
+                          final_state::Union{Nothing,Tuple{AbstractVector,AbstractMatrix}} = nothing)
     nz = sys.nz
     n_obs, nT = size(data_in_deviations)
     presample_periods = normalize_presample_periods(presample_periods, nT)
@@ -1232,11 +1271,15 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
                                        mixAll = mixAll)
     end
 
-    z = (Matrix{Tv}(ℒ.I(nz)) - 𝒜) \ c
-    Cbar = reshape(c₀ + Λ * z, nz, N)
-    Σ = cubic_kalman_initial_covariance(𝒜, Cbar, Λnoise, Ψ, noise_state_indices;
-                                        workspaces = workspaces,
-                                        lyapunov_algorithm = lyapunov_algorithm)
+    if initial_state === nothing
+        z = (Matrix{Tv}(ℒ.I(nz)) - 𝒜) \ c
+        Cbar = reshape(c₀ + Λ * z, nz, N)
+        Σ = cubic_kalman_initial_covariance(𝒜, Cbar, Λnoise, Ψ, noise_state_indices;
+                                            workspaces = workspaces,
+                                            lyapunov_algorithm = lyapunov_algorithm)
+    else
+        z, Σ = Vector{Tv}(initial_state[1]), initial_state[2]
+    end
 
     # Preallocate the recursion's working matrices once, as the quadratic filter
     # does: the covariance propagation is the whole cost, and allocating an nz×nz
@@ -1323,6 +1366,12 @@ function run_cubic_kalman(sys, data_in_deviations::AbstractMatrix{<:Real};
             Pc[i, j] = m; Pc[j, i] = m
         end
     end
+
+    if final_state !== nothing
+        copyto!(final_state[1], z)
+        copyto!(final_state[2], Pc)
+    end
+
     return ll
 end
 
@@ -1360,7 +1409,37 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
                                                       constants.post_complete_parameters.SS_and_pars_names))
     sys = build_cubic_kalman_system_from_constants(constants, 𝐒[1], 𝐒[2], 𝐒[3], observables_index;
                                                    keep_all_rows = true)
-    n_obs = size(data_in_deviations, 1)
+    variables, shocks, standard_deviations = cubic_kalman_estimates([sys], [1:nT], T.nVars, collect(data_in_deviations),
+                                                                    measurement_error, 𝓂.workspaces;
+                                                                    initial_covariance = initial_covariance,
+                                                                    opts = opts)
+
+    sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
+                                           initial_state, 𝐒, T, T.nExo;
+                                           third_order = true,
+                                           marginal_contribution = marginal_contribution,
+                                           verbose = opts.verbose)
+    return variables, shocks, standard_deviations, decomposition
+end
+
+# Filtered variables, shocks, and standard deviations. With break points there is one system per
+# regime and `state_shifts[k] = (𝒯, 𝒹)` maps the state at the end of regime k - 1 to deviations from
+# the steady state of regime k.
+function cubic_kalman_estimates(systems::Vector{<:NamedTuple},
+                                regimes::Vector{UnitRange{Int}},
+                                nVars::Int,
+                                data::Matrix{Float64},
+                                measurement_error,
+                                workspaces::workspaces;
+                                state_shifts::Vector{Tuple{Matrix{Float64},Vector{Float64}}} = Tuple{Matrix{Float64},Vector{Float64}}[],
+                                start::Function = tuple,
+                                initial_covariance = :theoretical,
+                                opts::CalculationOptions = merge_calculation_options())
+    sys = systems[1]
+    n_obs, nT = size(data)
+    variables = zeros(Float64, nVars, nT)
+    shocks = zeros(Float64, sys.nExo, nT)
+    standard_deviations = zeros(Float64, nVars, nT)
     Hm = if measurement_error === nothing
         zeros(Float64, n_obs, n_obs)
     elseif measurement_error isa Real
@@ -1389,7 +1468,7 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
     Cbar = reshape(cvec, sys.nz, N)
     Σ = cubic_kalman_initial_covariance(𝒜, Cbar, Λnoise, basis.Ψ,
                                         sys.noise_state_indices;
-                                        workspaces = 𝓂.workspaces,
+                                        workspaces = workspaces,
                                         lyapunov_algorithm = opts.lyapunov_algorithm)
     if initial_covariance isa AbstractMatrix
         size(initial_covariance) == (sys.nz, sys.nz) ||
@@ -1400,6 +1479,8 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
     elseif initial_covariance !== :theoretical
         throw(ArgumentError("Unsupported cubic_kalman initial_covariance: $initial_covariance"))
     end
+
+    z::Vector{Float64}, Σ::Matrix{Float64} = start(z, Σ)
 
     Pp = zeros(Float64, sys.nz, sys.nz)
     Tm = similar(Pp)
@@ -1416,9 +1497,16 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
     mixΨ = zeros(Float64, sys.nz, N)
     mixAll = zeros(Float64, sys.nz * N, max(1, min(length(sys.noise_state_indices), 16)))
     shock_loading = zeros(Float64, sys.nz, sys.nExo)
-    data = collect(data_in_deviations)
 
-    for t in 1:nT
+    for (k, regime) in enumerate(regimes), t in regime
+        if k > 1 && t == first(regime)
+            sys = systems[k]
+            𝒜, c, c₀, Λ = build_cubic_kalman_system(sys, basis; ws = cubic_kalman_workspace(sys))
+            Λnoise = Matrix(Λ[:, sys.noise_state_indices])
+            𝒯, 𝒹 = state_shifts[k]
+            z = 𝒯 * z + 𝒹
+            Pc = 𝒯 * Pc * 𝒯'
+        end
         copyto!(cvec, c₀)
         mul_dense!(cvec, Λ, z, 1.0, 1.0)
         C = reshape(cvec, sys.nz, N)
@@ -1473,12 +1561,7 @@ function cubic_kalman_filter_data_with_model(𝓂::ℳ,
         end
     end
 
-    sequential_pruned_shock_decomposition!(decomposition, variables, shocks,
-                                           initial_state, 𝐒, T, T.nExo;
-                                           third_order = true,
-                                           marginal_contribution = marginal_contribution,
-                                           verbose = opts.verbose)
-    return variables, shocks, standard_deviations, decomposition
+    return variables, shocks, standard_deviations
 end
 
 @unstable function filter_data_with_model(𝓂::ℳ,
@@ -1597,15 +1680,17 @@ function cubic_kalman_recursion_taped(𝒜, c, c₀, Λ, Ψ, Hm, Y, 𝒞, z0, Σ
         copyto!(Cs[t], C); copyto!(vs[t], v); copyto!(CPs[t], CP)
         copyto!(Fis[t], Fi); copyto!(Ks[t], K)
     end
-    return ll, (; zs, Ps, Cs, Pas, vs, CPs, Fis, Ks)
+    return ll, (; zs, Ps, Cs, Pas, vs, CPs, Fis, Ks, final_mean = z, final_covariance = Pc)
 end
 
 function cubic_kalman_recursion_pullback(tape, 𝒜, c, c₀, Λ, Ψ, 𝒞, nz, N, n_obs, nT,
-                                         presample_periods, ∂ll, noise_state_indices)
+                                         presample_periods, ∂ll, noise_state_indices;
+                                         ∂final_mean::Vector{Float64} = zeros(nz),
+                                         ∂final_covariance::Matrix{Float64} = zeros(nz, nz))
     (; zs, Ps, Cs, Pas, vs, CPs, Fis, Ks) = tape
     𝒜̄ = zeros(nz, nz); c̄ = zeros(nz); c̄₀ = zeros(length(c₀)); Λ̄ = zeros(size(Λ))
     H̄m = zeros(n_obs, n_obs); Ȳ = zeros(n_obs, nT)
-    z̄ = zeros(nz); P̄ = zeros(nz, nz)
+    z̄ = copy(∂final_mean); P̄ = (∂final_covariance + ∂final_covariance') / 2
     nI = length(noise_state_indices)
     Λnoise = view(Λ, :, noise_state_indices)
     P̄noise = zeros(nI, nI)
@@ -1807,30 +1892,9 @@ function rrule(::typeof(calculate_loglikelihood),
             cubic_kalman_recursion_pullback(tape, 𝒜, c, c₀, Λ, Ψ, 𝒞, nz, N, n_obs, nT,
                                             presample, ∂llh, noise_state_indices)
 
-        # Σ₀ = 𝒜Σ₀𝒜' + C̄ΨC̄' + K(Σ₀).  The adjoint is the corresponding
-        # coupled fixed point, so this remains the exact pullback of the
-        # state-dependent stationary covariance.
-        X = cubic_kalman_stationary_adjoint(𝒜, Λnoise, Ψ, noise_state_indices,
-                                            Σ̄₀; workspaces = workspaces,
-                                            lyapunov_algorithm = lyapunov_algorithm)
-        𝒜̄ .+= 2 .* (X * 𝒜 * Σ₀)
-        Q̄₀ = (X + X') / 2
-        C̄₀ = 2 .* (Q̄₀ * C₀ * Ψ)
-        vC̄₀ = vec(C̄₀)
-        c̄₀ = c̄₀ .+ vC̄₀
-        Λ̄ = Λ̄ .+ vC̄₀ * z₀'
-        z̄₀ = z̄₀ .+ Λ' * vC̄₀
-        P₀ = Σ₀[noise_state_indices, noise_state_indices]
-        @inbounds for i in 1:length(noise_state_indices)
-            Dmix = reshape(Λnoise * view(P₀, :, i), nz, N)
-            D̄ = 2 .* (Q̄₀ * Dmix * Ψ)
-            Λ̄[:, noise_state_indices[i]] .+= vec(D̄)
-        end
-
-        # z₀ = (I − 𝒜)⁻¹ c
-        y = (Matrix{Float64}(ℒ.I(nz)) - 𝒜)' \ z̄₀
-        c̄ = c̄ .+ y
-        𝒜̄ .+= y * z₀'
+        cubic_kalman_stationary_pullback!(𝒜̄, c̄, c̄₀, Λ̄, z̄₀, Σ̄₀, 𝒜, Λ, Λnoise, Ψ, C₀, z₀, Σ₀, noise_state_indices;
+                                          workspaces = workspaces,
+                                          lyapunov_algorithm = lyapunov_algorithm)
 
         ∂ = cubic_kalman_cotangents(sys)
         build_cubic_kalman_system_pullback!(∂, sys, basis, 𝒜̄, c̄, c̄₀, Λ̄; ws = ws)

@@ -68,12 +68,12 @@ function calculate_loglikelihood(::Val{:kalman},
             get_initial_covariance(Val(initial_covariance), A, 𝐁, lyap_ws, opts = opts)
     end
 
-    # Initial mean for the Kalman recursion. `state` is the deviation from
-    # the steady state at which the filter is initialised; pre-edit this was
-    # implicitly zero, and that remains the default (state[1] = zeros(nVars)
-    # for :first_order). A non-zero state[1] reflects a user-supplied
-    # initial_state at the get_loglikelihood level.
-    u₀ = state[1][observables_and_states]
+    # Initial mean for the Kalman recursion: the prediction for the first period
+    # from `state`, the deviation from the steady state before the first period.
+    # It is zero by default (state[1] = zeros(nVars) for :first_order). A
+    # non-zero state[1] reflects a user-supplied initial_state at the
+    # get_loglikelihood level.
+    u₀ = A * state[1][observables_and_states]
 
     return run_kalman_iterations(A, 𝐁, C, P, data_in_deviations, kalman_ws, u₀, presample_periods = presample_periods, verbose = opts.verbose, on_failure_loglikelihood = on_failure_loglikelihood, measurement_error = measurement_error)
     # timer = timer,
@@ -125,7 +125,7 @@ function calculate_loglikelihood_with_missing(::Val{:kalman},
         convert(Matrix{S}, initial_covariance) :
         get_initial_covariance(Val(initial_covariance), A, 𝐁, lyap_ws, opts = opts)
 
-    u₀ = state[1][observables_and_states]
+    u₀ = A * state[1][observables_and_states]
 
     return run_kalman_iterations_missing(A, 𝐁, C, P, data_in_deviations,
                                           obs_idx_per_t, kalman_ws, u₀,
@@ -567,9 +567,8 @@ function filter_and_smooth(𝓂::ℳ,
     kalman_ws = ensure_kalman_workspaces!(𝓂.workspaces, n_obs_C, n_states)
 
     v = zeros(n_obs_C, n_obs)
-    μ = zeros(n_states, n_obs+1) # filtered_states
-    P = zeros(n_states, n_states, n_obs+1) # filtered_covariances
-    σ = zeros(n_states, n_obs) # filtered_standard_deviations
+    μ = zeros(n_states, n_obs+1) # predicted_states
+    P = zeros(n_states, n_states, n_obs+1) # predicted_covariances
     iF= zeros(n_obs_C, n_obs_C, n_obs)
     L = zeros(n_states, n_states, n_obs)
     ϵ = zeros(size(B,2), n_obs) # filtered_shocks
@@ -599,7 +598,6 @@ function filter_and_smooth(𝓂::ℳ,
             L[:, :, t] .= A
             μ[:, t+1]  .= A * μ[:, t]
             P[:, :, t+1] .= A * P[:, :, t] * A' .+ 𝐁
-            σ[:, t]    .= sqrt.(abs.(ℒ.diag(P[:, :, t+1])))
             continue
         end
 
@@ -626,7 +624,6 @@ function filter_and_smooth(𝓂::ℳ,
             PCiF         = P[:, :, t] * C' * iF_t
             L[:, :, t]  .= A - A * PCiF * C
             P[:, :, t+1].= A * P[:, :, t] * L[:, :, t]' + 𝐁
-            σ[:, t]     .= sqrt.(abs.(ℒ.diag(P[:, :, t+1])))
             μ[:, t+1]   .= A * (μ[:, t] + PCiF * v[:, t])
             ϵ[:, t]     .= B' * C' * iF_t * v[:, t]
         else
@@ -651,7 +648,6 @@ function filter_and_smooth(𝓂::ℳ,
             PCiF = P[:, :, t] * Cv' * iF_m              # n_states × m
             L[:, :, t]  .= A - A * PCiF * Cv
             P[:, :, t+1].= A * P[:, :, t] * L[:, :, t]' + 𝐁
-            σ[:, t]     .= sqrt.(abs.(ℒ.diag(P[:, :, t+1])))
             μ[:, t+1]   .= A * (μ[:, t] + PCiF * v_m)
             ϵ[:, t]     .= B' * Cv' * iF_m * v_m
 
@@ -667,11 +663,20 @@ function filter_and_smooth(𝓂::ℳ,
         end
     end
 
+    # States given the data up to and including period t
+    μ̂ = zeros(n_states, n_obs) # filtered_states
+    σ̂ = zeros(n_states, n_obs) # filtered_standard_deviations
+
+    for t in 1:n_obs
+        PCiF = P[:, :, t] * C' * iF[:, :, t]
+        μ̂[:, t] .= μ[:, t] + PCiF * v[:, t]
+        σ̂[:, t] .= sqrt.(abs.(ℒ.diag(P[:, :, t] - PCiF * C * P[:, :, t]))) # can go negative
+    end
 
     # Historical shock decompositionm (filter)
     filter_decomposition = zeros(size(A,1), size(B,2)+2, n_obs)
 
-    filter_decomposition[:,end,:] .= μ[:, 2:end]
+    filter_decomposition[:,end,:] .= μ̂
     @inbounds for j in axes(B, 2), i in axes(B, 1)
         filter_decomposition[i, j, 1] = B[i, j] * ϵ[j, 1]
     end
@@ -718,7 +723,7 @@ function filter_and_smooth(𝓂::ℳ,
         smooth_decomposition[:,end-1,i] .= smooth_decomposition[:,end,i] - sum(smooth_decomposition[:,1:end-2,i],dims=2)
     end
 
-    return μ̄, σ̄, ϵ̄, smooth_decomposition, μ[:, 2:end], σ, ϵ, filter_decomposition
+    return μ̄, σ̄, ϵ̄, smooth_decomposition, μ̂, σ̂, ϵ, filter_decomposition
 end
 
 
