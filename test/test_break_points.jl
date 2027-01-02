@@ -580,7 +580,9 @@ end
         _, data = simulated_data(algorithm)
         options = (algorithm = algorithm, show_plots = false)
 
-        @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...))
+        decomposition = plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = true, forecast_periods = 5, options...)
+        # the bars start at the steady state before the breaks, which the legend says
+        @test "Steady state before breaks" in [string(series[:label]) for series in decomposition[1].series_list]
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shocks = :eps_z, shock_decomposition = true, options...))
         @test !isempty(plot_model_estimates(𝓂, data; parameters = break_points, shock_decomposition = false, presample_periods = 3, options...))
         comparison = plot_model_estimates!(𝓂, data; forecast_periods = 5, options...)

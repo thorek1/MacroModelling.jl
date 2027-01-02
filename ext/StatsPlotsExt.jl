@@ -1351,6 +1351,9 @@ function plot_model_estimates(𝓂::ℳ,
         end
     end
 
+    # with break points the legend has the wide entry "Steady state before breaks"
+    if has_break_points && shock_decomposition legend_columns = min(legend_columns, 3) end
+
     if data_in_levels
         data_in_deviations = MacroModelling.missing_data_to_nan(data) .- NSSS[obs_idx]
     else
@@ -1746,7 +1749,8 @@ function plot_model_estimates(𝓂::ℳ,
             end
 
             if !isnothing(steady_state_path)
-                StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
+                # the bars of the shock decomposition start at the steady state before the breaks
+                StatsPlots.plot!(pl, [NaN], label = shock_decomposition ? "Steady state before breaks" : "Steady state", color = :black)
             end
 
             if shock_decomposition
@@ -1834,7 +1838,8 @@ function plot_model_estimates(𝓂::ℳ,
         end
 
         if !isnothing(steady_state_path)
-            StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
+            # the bars of the shock decomposition start at the steady state before the breaks
+            StatsPlots.plot!(pl, [NaN], label = shock_decomposition ? "Steady state before breaks" : "Steady state", color = :black)
         end
 
 
