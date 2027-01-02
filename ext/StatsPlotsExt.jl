@@ -792,6 +792,22 @@ function annotate_tol_diff!(annotate_diff_input, container)
     end
 end
 
+# Legend entries for the steady state lines of a comparison with break points: the black
+# line is the steady state before the first break, the dotted line of a run steps with it.
+function add_steady_state_legend!(pl, runs, annotate_diff_input, plt_lab_switch::Bool, pal)
+    runs_with_breaks = findall(k -> !isnothing(k[:steady_state_path]), runs)
+
+    isempty(runs_with_breaks) && return
+
+    StatsPlots.plot!(pl, [NaN], label = "Steady state before breaks", color = :black)
+
+    for i in runs_with_breaks
+        run_label = plt_lab_switch ? runs[i][:label] : annotate_diff_input[2][2][i]
+
+        StatsPlots.plot!(pl, [NaN], label = "Steady state $run_label", linestyle = :dot, color = pal[mod1(i, length(pal))])
+    end
+end
+
 # The legend shows the values of the only input which differs. Otherwise, and if a value
 # has several lines (break points), it shows the plot labels and a table has the values.
 function should_use_label_switch(annotate_diff_input, container)
@@ -1695,6 +1711,10 @@ function plot_model_estimates(𝓂::ℳ,
                 add_data_std_band_legend!(pl, shock_decomposition ? data_color : pal[2])
             end
 
+            if !isnothing(steady_state_path)
+                StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
+            end
+
             if shock_decomposition
                 additional_labels_prefix = ["Initial value"]
                 additional_labels_suffix = pruning && !mc ? ["Nonlinearities"] : String[]
@@ -1777,6 +1797,10 @@ function plot_model_estimates(𝓂::ℳ,
 
         if !isnothing(measurement_error_std)
             add_data_std_band_legend!(pl, shock_decomposition ? data_color : pal[2])
+        end
+
+        if !isnothing(steady_state_path)
+            StatsPlots.plot!(pl, [NaN], label = "Steady state", color = :black)
         end
 
 
@@ -2422,6 +2446,8 @@ function plot_model_estimates!(𝓂::ℳ,
     if any(k -> !isnothing(k[:measurement_error_std]), model_estimates_active_plot_container)
         add_data_std_band_legend!(legend_plot, haskey(diffdict, :data) || haskey(diffdict, :presample_periods) ? :gray : data_color)
     end
+
+    add_steady_state_legend!(legend_plot, model_estimates_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
 
     sort!(joint_shocks, by = normalize_superscript)
     sort!(joint_variables, by = normalize_superscript)
@@ -3849,6 +3875,10 @@ function plot_irf!(𝓂::ℳ;
         single_shock_per_irf = single_shock_per_irf && length(k[:shock_names]) == 1
 
         max_periods = max(max_periods, size(k[:plot_data],2))
+    end
+
+    if plot_type == :compare
+        add_steady_state_legend!(legend_plot, irf_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
     end
     
     sort!(joint_shocks, by = normalize_superscript)
@@ -5688,6 +5718,10 @@ function plot_conditional_forecast(𝓂::ℳ,
                                         markerstrokewidth = 0,
                                         framestyle = :none, 
                                         legend = :inside)
+
+                if !isnothing(steady_state_path)
+                    StatsPlots.plot!(pp, [NaN], label = "Steady state", color = :black, legend_columns = 2)
+                end
                                         
                 p = StatsPlots.plot(ppp,pp, 
                                         layout = StatsPlots.grid(2, 1, heights=[0.99, 0.01]),
@@ -5725,6 +5759,10 @@ function plot_conditional_forecast(𝓂::ℳ,
                                 markerstrokewidth = 0,
                                 framestyle = :none, 
                                 legend = :inside)
+
+        if !isnothing(steady_state_path)
+            StatsPlots.plot!(pp, [NaN], label = "Steady state", color = :black, legend_columns = 2)
+        end
                                 
         p = StatsPlots.plot(ppp,pp, 
                                 layout = StatsPlots.grid(2, 1, heights=[0.99, 0.01]),
@@ -6300,7 +6338,11 @@ function plot_conditional_forecast!(𝓂::ℳ,
 
         end
     end
-    
+
+    if plot_type == :compare
+        add_steady_state_legend!(legend_plot, conditional_forecast_active_plot_container, annotate_diff_input, plt_lab_switch, pal)
+    end
+
     sort!(joint_variables, by = normalize_superscript)
     sort!(joint_shocks, by = normalize_superscript)
 
